@@ -6,6 +6,7 @@ import { recipes, runStatus, stoppedWorkers } from './agents.mjs';
 import { markdownToHtml, readShelfItem } from './shelf.mjs';
 import { ensureToday, studyProgress } from './tools.mjs';
 import { addonList } from './addons.mjs';
+import { explainApproval } from './explain.mjs';
 import { blockedOnly, chains, dutyOf, isReady, stepState } from './relay.mjs';
 import { KNOWN, SKILL, SOURCE, installedSkills, skillUrl } from './skills.mjs';
 import path from 'node:path';
@@ -220,13 +221,21 @@ export function renderDashboard(store, { live = false } = {}) {
   const toolsCard = addons.length ? `<section class="card"><div class="card-h"><h2>Your tools</h2><span class="meta">${addons.length}</span></div><ul class="addons">${addons.map(addonRow).join('')}</ul>${addons.some((a) => a.url) ? '<p class="note">Open works on this computer; the phone link cannot reach these pages.</p>' : ''}</section>` : '';
   const recentCard = `<section class="card"><div class="card-h"><h2>Recent</h2><span class="meta">last 5</span></div>${recent || '<p class="note">Nothing yet.</p>'}<button class="link" type="button" data-go="details">See everything in Details →</button></section>`;
 
-  const approvalCards = [
-    ...approvals.map((x) => `<div class="ap" data-ap="${esc(x.id)}">
-      <div class="ap-main"><div class="qt">${esc(x.action)}</div><div class="note" style="margin:2px 0 0">${esc(x.why || '')}</div>
-      ${x.command ? `<div class="cmd"><span>Will run exactly:</span><code>${esc(x.command)}</code></div>` : ''}
+  const approvalRow = (x) => {
+    const e = explainApproval(x);
+    const why = e.says ? `<p class="ap-says"><b>${e.fromGuard ? 'The chat describes it as' : 'The chat\'s reason'}:</b> ${esc(e.says)}</p>` : '<p class="ap-says note">The chat gave no reason. Ask it before you approve.</p>';
+    const risks = e.risks.map((r) => `<li>${r.title === e.title ? '' : `<b>${esc(r.title)}.</b> `}${esc(r.meaning)}${r.line ? `<span class="ap-line"><span>Asked because of</span><code>${esc(r.line)}</code></span>` : ''}</li>`).join('');
+    return `<div class="ap" data-ap="${esc(x.id)}">
+      <div class="ap-main"><div class="qt">${esc(e.title)}</div>
+      ${x.type === 'rule' ? `<div class="note" style="margin:2px 0 0">${esc(x.why || '')}</div>` : why}
+      ${risks ? `<ul class="ap-risks">${risks}</ul>` : ''}
+      ${x.command ? `<details class="cmd"><summary>Show the full command that will run</summary><code>${esc(x.command)}</code></details>` : ''}
       <div class="meta">${esc(x.id)} · asked by ${esc(x.agent)} · ${esc(x.asked)}</div></div>
       <div class="ap-btns"><button class="send" type="button" data-approve="${esc(x.id)}" data-yes="1">Approve</button><button class="ghost" type="button" data-approve="${esc(x.id)}" data-yes="0">Deny</button></div>
-      <span class="note out"></span></div>`),
+      <span class="note out"></span></div>`;
+  };
+  const approvalCards = [
+    ...approvals.map(approvalRow),
     ...judged.map((g) => `<div class="ap">
       <div class="ap-main"><div class="qt">Goal: ${esc(g.title)}</div>
       <div class="note" style="margin:2px 0 0">Commander recommends <b>${esc(g.verdict?.recommendation)}</b> — ${esc(g.verdict?.reason || '')}${g.verdict?.strongerVersion && g.verdict.strongerVersion !== 'none' ? `. Improved version: ${esc(g.verdict.strongerVersion)}` : ''}</div></div>
@@ -349,7 +358,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);pa
 .approve{border-color:#e2a64f88;box-shadow:0 0 0 1px #e2a64f22 inset,0 8px 30px #e2a64f14}
 .ap{display:grid;grid-template-columns:1fr auto;gap:10px 16px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}.ap:first-of-type{border-top:0;padding-top:0}
 .ap-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.ap .out{grid-column:1/-1}
-.cmd{margin:8px 0 4px;display:grid;gap:4px}.cmd span{font-size:12px;color:var(--warn);font-weight:600}.cmd code{display:block;white-space:pre-wrap;word-break:break-all;font-size:12.5px;padding:8px 10px;border:1px solid #e2a64f55}
+.cmd{margin:8px 0 4px}.cmd summary::before{content:"▸ "}.cmd[open] summary::before{content:"▾ "}.cmd summary{cursor:pointer;font-size:12px;color:var(--muted);margin-bottom:4px}.ap-main{min-width:0}.ap-says{margin:4px 0}.ap-risks{margin:6px 0;padding-left:18px;display:grid;gap:6px}.ap-line{display:grid;gap:2px;margin-top:3px}.ap-line span{font-size:12px;color:var(--warn);font-weight:600}.ap-line code{display:block;white-space:pre-wrap;word-break:break-all;font-size:12.5px}.cmd code{max-height:260px;overflow:auto;display:block;white-space:pre-wrap;word-break:break-all;font-size:12.5px;padding:8px 10px;border:1px solid #e2a64f55}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.ghost{border:1px solid var(--line);background:var(--surface2);color:var(--ink);border-radius:10px;padding:9px 14px;font-weight:500}
 @media (max-width:560px){.ap{grid-template-columns:1fr}.ap-btns{justify-content:stretch}.ap-btns button{flex:1;padding:12px}}
 .divider{height:1px;background:var(--line);margin:16px 0}

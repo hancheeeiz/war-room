@@ -52,11 +52,11 @@ const apPayload = (ap) => `approval|${ap.id}|${ap.type || 'action'}|${ap.command
 const rulePayload = (m) => `rule|${m.id}|${m.kind}|${m.text}`;
 export const ruleInForce = (m) => ['rule', 'never'].includes(m.kind) && m.status === 'active' && verify(rulePayload(m), m.sig);
 
-export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId }) {
+export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about }) {
   return store.update('approvals', (approvals) => {
     const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId)));
     if (open) return open;
-    const ap = { id: nextId(approvals, 'a'), type, agent, action, why, command, memoryId, status: 'pending', asked: now(), askedMs: Date.now() };
+    const ap = { id: nextId(approvals, 'a'), type, agent, action, why, command, memoryId, about: about ? String(about).slice(0, 300) : undefined, status: 'pending', asked: now(), askedMs: Date.now() };
     approvals.push(ap);
     store.log({ agent, event: 'approval_requested', id: ap.id, text: action });
     return ap;

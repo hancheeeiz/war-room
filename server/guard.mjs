@@ -54,6 +54,29 @@ const FOUNDER_YES = [
 ];
 const RISKY_TOOL = /(deploy|publish|delete|remove|trash|send_message|send_email|charge|payment|refund|purchase|transfer)/i;
 
+// Looking at the war room's files is fine; only changing them needs the founder. A plain ls/cat/head/tail/grep/wc
+// with no redirect, pipe, chain or substitution cannot change anything, and the per-user secret stays guarded.
+const isReadOnly = (command) => /^\s*(ls|cat|head|tail|wc|grep)\b[^;&|<>`$\n]*$/.test(command) && !/\.config\/war-room|WAR_ROOM_HOME/.test(command);
+const applies = (command, why) => !(why.startsWith('approving, answering') && isReadOnly(command));
+
+// Every rule a command trips, with the line that tripped it, so the founder's page can say what to look at.
+export function commandRisks(command) {
+  const text = String(command || '');
+  const found = new Map();
+  for (const [re, why] of FOUNDER_YES) {
+    const m = applies(text, why) && text.match(re);
+    if (!m || found.has(why)) continue;
+    // The end of a match is the telling part (the delete call inside typed code, not the word "python").
+    const at = m.index + Math.max(m[0].trimEnd().length - 1, 0);
+    const from = text.lastIndexOf('\n', at - 1) + 1;
+    const to = text.indexOf('\n', at);
+    const line = text.slice(from, to < 0 ? text.length : to);
+    const start = Math.max(0, Math.min(at - from - 90, line.length - 180));
+    found.set(why, `${start ? '…' : ''}${line.slice(start, start + 180).trim()}${start + 180 < line.length ? '…' : ''}`);
+  }
+  return [...found].map(([why, line]) => ({ why, line }));
+}
+
 export function founderYesReason(input) {
   const name = input.tool_name || '';
   // Windows paths use backslashes; the checks below are written with forward slashes.
@@ -61,10 +84,7 @@ export function founderYesReason(input) {
   const ti = { ...raw, ...(raw.file_path ? { file_path: String(raw.file_path).replace(/\\/g, '/') } : {}), ...(raw.notebook_path ? { notebook_path: String(raw.notebook_path).replace(/\\/g, '/') } : {}) };
   if (name === 'Bash') {
     const command = ti.command || '';
-    // Looking at the war room's files is fine; only changing them needs the founder. A plain ls/cat/head/tail/grep/wc
-    // with no redirect, pipe, chain or substitution cannot change anything, and the per-user secret stays guarded.
-    const readOnly = /^\s*(ls|cat|head|tail|wc|grep)\b[^;&|<>`$\n]*$/.test(command) && !/\.config\/war-room|WAR_ROOM_HOME/.test(command);
-    const hit = FOUNDER_YES.find(([re, why]) => re.test(command) && !(readOnly && why.startsWith('approving, answering')));
+    const hit = FOUNDER_YES.find(([re, why]) => re.test(command) && applies(command, why));
     if (hit) return hit[1];
     return scriptReason(command, input.cwd || process.cwd());
   }
@@ -152,7 +172,7 @@ export function runGuard(input, { store, notify = () => {} }) {
   if (command && store.exists() && store.config().remoteApprovals === true) {
     const ok = consumeApproval(store, command);
     if (ok) return decision('allow', `War room: founder approved ${ok.id} for this exact command at ${ok.decided}.`);
-    const ap = requestApproval(store, { agent: process.env.WAR_ROOM_AGENT || 'unnamed chat', action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command });
+    const ap = requestApproval(store, { agent: process.env.WAR_ROOM_AGENT || 'unnamed chat', action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description });
     notify(store, `Approval needed: ${ap.id} ${reason}`);
     return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved.`);
   }

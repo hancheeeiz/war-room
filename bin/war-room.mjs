@@ -10,6 +10,7 @@ import { LABEL, autoFindSkills, commanderCall, keepState, enginePidFile, engineP
 import { resumeAfterApproval, setAccess, shellSpec, wakeCommander, wakeMember } from '../server/agents.mjs';
 import { runGuardSafely } from '../server/guard.mjs';
 import { notify } from '../server/notify.mjs';
+import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
 import { autoRemember, brief, callTool, dailyCheck, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
 
@@ -470,6 +471,30 @@ switch (cmd) {
     } else console.log(`Keep running: ${keepState(store)}`);
     break;
   }
+  case 'app': {
+    // A double-click Mac app for this war room: war-room app [--name "..."]. The app itself runs it with --launch.
+    if (process.platform !== 'darwin') { console.log('The app is for Mac only. On this computer, start the page with: war-room up'); break; }
+    const dir = flag('project', process.env.WAR_ROOM_DIR || path.dirname(store.root));
+    const quiet = rest.includes('--no-open');
+    try {
+      if (rest.includes('--launch')) {
+        const url = await launchApp(dir, { cli: path.resolve(process.argv[1]) });
+        console.log(url);
+        if (!quiet) execFile('open', [url], () => {});
+        break;
+      }
+      const made = createApp(dir, { name: flag('name'), out: flag('out') });
+      console.log(`App made: ${made.app}
+Double-click it to start this war room and open its page. Drag it to the Dock to keep it there.
+While the war room runs, its commander may start by itself (once each morning plus up to 6 times a day), which uses your plan. It runs until you restart this computer or ask a chat to stop it.
+If macOS asks to let it use your project folder, choose Allow.`);
+    } catch (e) {
+      console.error(e.message);
+      if (rest.includes('--launch') && !quiet) alertBox(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'engine': {
     // The always-on engine. install/uninstall need the founder (the guard asks); run is what macOS starts at login.
     const sub = rest[0] || 'status';
@@ -665,6 +690,7 @@ switch (cmd) {
   default:
     console.log(`war-room <command>
   up [--phone] [--no-open]        start the page and the watcher (one command)
+  app [--name "..."]              make a double-click Mac app for this war room
   keep [--yes|--no]               keep this war room (only) running when no chat is open (asks first)
   engine install [--project DIR]  keep your war rooms running in the background, from login (asks first)
   engine status | add | remove | uninstall   which war rooms the engine keeps running

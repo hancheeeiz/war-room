@@ -131,6 +131,14 @@ war-room dashboard       # or write a static .warroom/dashboard.html
 
 Under `serve`, answers and thoughts save straight into the war room and the page refreshes itself when anything changes. The static file shows a copy-and-run command instead.
 
+## A Mac app for your war room
+
+```bash
+war-room app             # or ask the commander: "make me an app"
+```
+
+It puts **War Room - <project>** in your Applications folder (the one in your user folder). Double-click it: it starts that war room if needed and opens the page in your browser. Each project gets its own app. While the war room runs, its commander may start by itself (once each morning plus up to 6 times a day), the same as `war-room up`; it runs until you restart the computer or ask a chat to stop it. To remove the app, move it to the Bin. Mac only.
+
 ## The shelf
 
 Memory holds one plain sentence per item. For anything longer you want to reread — a learning note, your project's laws, a decision write-up — there is a shelf. Ask the commander ("put docs/notes/01-event-sourcing.md on the shelf"), or run it yourself from the project folder:

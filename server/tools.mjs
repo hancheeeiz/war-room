@@ -52,6 +52,21 @@ const apPayload = (ap) => `approval|${ap.id}|${ap.type || 'action'}|${ap.command
 const rulePayload = (m) => `rule|${m.id}|${m.kind}|${m.text}`;
 export const ruleInForce = (m) => ['rule', 'never'].includes(m.kind) && m.status === 'active' && verify(rulePayload(m), m.sig);
 
+// A request nobody answered for a day is dead: the chat has moved on. It clears itself as "expired", which is never a
+// yes; a chat that still needs the step asks again. Proposed rules wait until the founder decides.
+export const APPROVAL_WAIT_HOURS = 24;
+export function expireApprovals(store) {
+  const limit = (Number(store.config().approvalExpireHours) || APPROVAL_WAIT_HOURS) * 3600e3;
+  const stale = (x) => x.status === 'pending' && x.type !== 'rule' && x.askedMs && Date.now() - x.askedMs > limit;
+  if (!store.read('approvals').some(stale)) return 0;
+  return store.update('approvals', (approvals) => {
+    const old = approvals.filter(stale);
+    for (const ap of old) { ap.status = 'expired'; ap.expired = now(); }
+    if (old.length) store.log({ agent: 'war room', event: 'approvals_expired', text: old.map((x) => x.id).join(', ') });
+    return old.length;
+  });
+}
+
 export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about }) {
   return store.update('approvals', (approvals) => {
     const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId)));
@@ -66,6 +81,7 @@ export function requestApproval(store, { agent, action, why, command, type = 'ac
 // Only the founder's page and terminal call this. The signature uses the per-user key, so a copied or
 // hand-edited approvals file cannot fake a yes.
 export function resolveApproval(store, { id, yes, by = 'founder', note }) {
+  expireApprovals(store);
   const ap = store.update('approvals', (approvals) => {
     const ap = approvals.find((x) => x.id === id);
     if (!ap) throw new Refused(`No approval ${id}.`);
@@ -316,6 +332,7 @@ export function brief(store, agent) {
     if (qs.length) out.push('', '## Waiting on the founder', ...qs.map((m) => `- [${m.id}] ${m.text}`));
     const unconfirmed = memory.filter((m) => ['rule', 'never'].includes(m.kind) && ['active', 'proposed'].includes(m.status) && !ruleInForce(m));
     if (unconfirmed.length) out.push('', `## ${unconfirmed.length} rule(s) NOT in force (not confirmed by the founder on this computer)`, ...unconfirmed.slice(0, 5).map((m) => `- [${m.id}] ${m.text.slice(0, 120)}`));
+    expireApprovals(store);
     const aps = store.read('approvals').filter((x) => x.status === 'pending');
     if (aps.length) out.push('', '## Approvals waiting on the founder', ...aps.map((x) => `- ${x.id} ${x.agent}: ${x.action}`));
     const stopped = stoppedWorkers(store);
@@ -487,6 +504,7 @@ export const TOOLS = [
     description: 'Check whether the founder approved or denied an approval request.',
     inputSchema: { type: 'object', properties: { id: str('Approval id, e.g. a3.') }, required: ['id'] },
     run: (store, a) => {
+      expireApprovals(store);
       const ap = store.read('approvals').find((x) => x.id === a.id);
       if (!ap) throw new Refused(`No approval ${a.id}.`);
       return ap;

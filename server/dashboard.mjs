@@ -245,7 +245,7 @@ export function renderDashboard(store, { live = false } = {}) {
       <span class="note out"></span></div>`),
   ].join('');
   const approveCard = toApprove ? `<section class="card approve"><div class="card-h"><h2>Approve</h2><span class="pill warn">${toApprove}</span></div>${approvalCards}
-    <p class="note">One approval covers that one action, once, for 30 minutes. A request left for a day clears itself and nothing runs.</p></section>` : '';
+    <p class="note">These come from team members working in the background; a chat you are in asks you right there. One approval covers that one action, once, for 30 minutes. A request left for a day clears itself and nothing runs.</p></section>` : '';
 
   // Debates: every agent's final answer side by side, with the company behind it.
   const debateCard = (d, full) => {

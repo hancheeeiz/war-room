@@ -102,6 +102,12 @@ You have the highest permission in the project. Every one of these still needs t
 
 The plugin's guard hook asks before the common forms of these. Treat anything similar the guard does not catch the same way.
 
+## Asking for the founder's yes
+
+- In a chat the founder is in, run a risky shell command directly: the guard opens Claude's Allow box there, and that tap is the yes. Say in the command's description, in a few plain words, what it does. Do not also file `request_approval` or send them to the page.
+- A risky step the guard may not catch still needs their yes first: ask in the chat and wait.
+- In the background, or when the founder is away, the request goes to the war-room page (`request_approval` / `check_approval`).
+
 ## Taking over as commander
 The memory lives in files, not in any chat, so a new chat can take over as commander at any time (the old one compacted, died, or the founder simply opened a new one). Before anything else: call `war_room_brief` as `commander`, look at the reports waiting, the stale tasks and the open founder questions, and tell the founder in three lines where things stand. Continue the approved plan; never re-judge or re-plan what the founder already approved.
 

@@ -173,13 +173,13 @@ The **Approve** card at the top of Main shows two kinds of request, each with bu
 
 Agents can ask (`request_approval`) and check (`check_approval`), but no tool lets an agent approve. Only your page or your terminal can: `war-room approve --id a1 --yes`.
 
-**The guard acts on phone approvals** (`"remoteApprovals": true` in `.warroom/config.json`, on by default). It handles a risky command this way:
+**Where the guard asks you.**
 
-1. Instead of waiting at a terminal prompt nobody is watching, it blocks the command and files an approval request.
-2. Once you approve it, that **exact** command may run **once**, within 30 minutes.
-3. A changed command needs a new approval.
+- **A chat you are in** asks right there, with Claude's own Allow box. Nothing to do on the page.
+- **A team member working in the background** has no one in front of it, so the guard blocks the command and files a request on the page (`"remoteApprovals": true` in `.warroom/config.json`, on by default). Once you approve it, that **exact** command may run **once**, within 30 minutes. A changed command needs a new approval, and a request left for a day expires.
+- To get every chat's requests on the page (to approve from your phone), add `"approveIn": "page"` to that file.
 
-Nothing is ever approved automatically: only a tap on Approve (confirmed once more on the page) or `war-room approve --yes` counts. Set `remoteApprovals` to `false` to go back to terminal-only prompts.
+Nothing is ever approved automatically: only your Allow in the chat, a tap on Approve (confirmed once more on the page) or `war-room approve --yes` counts.
 
 `notifyCommand` (any shell command, given the message as its argument, e.g. a push script) goes in `~/.config/war-room/config.json`.
 

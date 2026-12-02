@@ -67,6 +67,15 @@ export function expireApprovals(store) {
   });
 }
 
+// A page request for a command that is now being asked some other way: it must not linger as if still waiting.
+export function retireRequest(store, command, note) {
+  const waiting = (x) => x.status === 'pending' && x.command === command;
+  if (!store.read('approvals').some(waiting)) return;
+  store.update('approvals', (approvals) => {
+    for (const ap of approvals.filter(waiting)) Object.assign(ap, { status: 'expired', expired: now(), note });
+  });
+}
+
 export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about }) {
   return store.update('approvals', (approvals) => {
     const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId)));
@@ -492,7 +501,7 @@ export const TOOLS = [
   },
   {
     name: 'request_approval',
-    description: 'Ask the founder to approve one exact action (a deploy, push, publish, payment, deletion or key use) from the war-room page, even when they are away from the computer. Put the exact shell command in "command" when there is one. One approval covers that one action once, for 30 minutes. You can never approve it yourself.',
+    description: 'For background chats, or when the founder is away: ask them to approve one exact action (a deploy, push, publish, payment, deletion or key use) from the war-room page. In a chat the founder is in, do not file this for a shell command: run it, and Claude\'s Allow box asks them right there. Put the exact shell command in "command" when there is one. One approval covers that one action once, for 30 minutes. You can never approve it yourself.',
     inputSchema: { type: 'object', properties: { agent: AGENT, action: str('Plain words: what will happen.'), why: str('Why it is needed now.'), command: str('The exact command that will run, if any.') }, required: ['agent', 'action', 'why'] },
     run: (store, a) => {
       const ap = requestApproval(store, a);

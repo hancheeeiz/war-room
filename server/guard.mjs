@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { consumeApproval, requestApproval } from './tools.mjs';
+import { consumeApproval, requestApproval, retireRequest } from './tools.mjs';
+import { explainApproval } from './explain.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template|dist)$)(\.[\w-]+)?|id_(rsa|ed25519|ecdsa)|[^/]+\.(pem|p8|p12))$/;
@@ -168,16 +169,22 @@ export function runGuard(input, { store, notify = () => {} }) {
   const reason = founderYesReason(input);
   if (!reason) return '';
   const command = input.tool_input?.command;
-  // Remote approvals (opt-in): the founder approves this exact command on the war-room page, once, within 30 min.
+  // Where the founder is asked. A chat they sit in asks right there, with Claude's own Allow box. A member the war
+  // room started in the background has no one in front of it, so its request goes to the war-room page, where one
+  // approval covers that exact command once, within 30 min. "approveIn": "page" sends every chat to the page.
   if (command && store.exists() && store.config().remoteApprovals === true) {
     const ok = consumeApproval(store, command);
     if (ok) return decision('allow', `War room: founder approved ${ok.id} for this exact command at ${ok.decided}.`);
-    const ap = requestApproval(store, { agent: process.env.WAR_ROOM_AGENT || 'unnamed chat', action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description });
-    notify(store, `Approval needed: ${ap.id} ${reason}`);
-    return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved.`);
+    if (process.env.WAR_ROOM_AGENT || store.config().approveIn === 'page') {
+      const ap = requestApproval(store, { agent: process.env.WAR_ROOM_AGENT || 'unnamed chat', action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description });
+      notify(store, `Approval needed: ${ap.id} ${reason}`);
+      return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved.`);
+    }
+    retireRequest(store, command, 'asked in the chat instead');
   }
   if (store.exists()) store.log({ agent: process.env.WAR_ROOM_AGENT, event: 'founder_yes_asked', reason });
-  return decision('ask', `War room: ${reason} needs the founder's yes for this exact action.`);
+  const plain = command ? explainApproval({ action: `${reason}: ${command}`, command }).risks.map((r) => `${r.title}. ${r.meaning}`).join(' ') : '';
+  return decision('ask', `War room: ${plain ? `${plain} ` : ''}(${reason} needs the founder's yes for this exact action.)`);
 }
 
 // A guard that breaks must block, not wave things through. Exit code 2 is the only failure that stops the tool call.

@@ -10,6 +10,7 @@ import { LABEL, autoFindSkills, commanderCall, keepState, enginePidFile, engineP
 import { resumeAfterApproval, setAccess, shellSpec, wakeCommander, wakeMember } from '../server/agents.mjs';
 import { runGuardSafely } from '../server/guard.mjs';
 import { notify } from '../server/notify.mjs';
+import { STANDING_KINDS, grantStanding, revokeStanding, standingList } from '../server/standing.mjs';
 import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
 import { autoRemember, brief, callTool, dailyCheck, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
@@ -418,6 +419,26 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exitCode = 1; }
     break;
   }
+  case 'allow': {
+    // Standing yeses: war-room allow [KIND [--per-day N] --yes | KIND --off]. Founder only (the guard asks a chat first).
+    if (!store.exists()) { console.log('No war room here. Start one with /war-room.'); break; }
+    try {
+      const kind = rest[0];
+      if (!kind) {
+        const live = standingList(store);
+        console.log(live.length ? live.map((s) => `${s.kind}: on, ${s.usedToday}/${s.perDay} used today. ${s.meaning}`).join('\n') : 'No standing yeses. Every risky action asks you.');
+        console.log(`\nKinds you can allow: ${Object.entries(STANDING_KINDS).map(([k, v]) => `${k} (${v.title})`).join(', ')}.\nOn: war-room allow KIND [--per-day N] --yes · Off: war-room allow KIND --off`);
+      } else if (rest.includes('--off')) {
+        console.log(revokeStanding(store, { kind }) ? `${kind} is off. Those actions ask you again.` : `${kind} was not on.`);
+      } else if (rest.includes('--yes')) {
+        const s = grantStanding(store, { kind, perDay: Number(flag('per-day')) || undefined });
+        console.log(`${s.id} on: ${s.action}. ${STANDING_KINDS[kind].meaning} Each use is logged and sent to your notifier. Off: war-room allow ${kind} --off`);
+      } else {
+        console.log(`${STANDING_KINDS[kind]?.meaning || `No standing yes called "${kind}".`}\nAdd --yes to switch it on.`);
+      }
+    } catch (e) { console.error(e.message); process.exitCode = 1; }
+    break;
+  }
   case 'tick': {
     // The founder ticks today's goal number N (as shown on the page) from the terminal: war-room tick --item 2 [--undo]
     if (!store.exists()) { console.log('No war room here.'); break; }
@@ -703,6 +724,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
   access [NAME read|edit|run]     what each team member's background chat may do
   connect codex|gemini|cursor [--yes]   join another agent to the war room
   rules [--off sN --yes | --on sN --yes]   starter rules and your rules
+  allow [KIND [--per-day N] --yes | KIND --off]   standing yeses (e.g. email-replies): chats go ahead without asking
   approve --id A --yes|--no · answer --question ID --text "..." · confirm-rules [--yes]
   addon [--name N --approve|--off] [--start]   your add-ons: list, approve, switch off, start
   daily                           make today's list and send the daily summary now

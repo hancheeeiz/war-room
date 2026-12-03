@@ -6,18 +6,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { consumeApproval, requestApproval, retireRequest } from './tools.mjs';
 import { explainApproval } from './explain.mjs';
+import { useStanding } from './standing.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template|dist)$)(\.[\w-]+)?|id_(rsa|ed25519|ecdsa)|[^/]+\.(pem|p8|p12))$/;
 
 // Actions that always need the founder's yes at that step, whatever permissions the agent has.
+// An agent must never answer for the founder or rewrite the war room's approvals and settings.
+// Switching the guard itself off is a founder decision too.
+const GUARD_FILES = /\bclaude\s+(plugin|plugins|mcp)\s+(disable|uninstall|remove|rm)\b|\.claude\/(settings[^\s/]*\.json|plugins\/)|hooks\/hooks\.json/;
 const FOUNDER_YES = [
   [/\bgit\b[^|;&\n]*?\bpush\b/, 'git push'],
-  // An agent must never answer for the founder or rewrite the war room's approvals and settings.
-  // Switching the guard itself off is a founder decision too.
-  [/\bclaude\s+(plugin|plugins|mcp)\s+(disable|uninstall|remove|rm)\b|\.claude\/(settings[^\s/]*\.json|plugins\/)|hooks\/hooks\.json/, 'switching off or changing the safety guard'],
+  [GUARD_FILES, 'switching off or changing the safety guard'],
   // Any shell command that touches .warroom or names the approvals file asks first (covers cd, cp, node -e …).
-  [/\bwar-room(\.mjs)?\b[^|;&\n]*\b(approve|answer|founder_answer|decide_goal|confirm-rules|tick|read|addon)\b|\bwar-room(\.mjs)?\b[^|;&\n]*\brules\s+--o(ff|n)\b|\.warroom\b|\bapprovals\.json\b|\.config\/war-room\b|\bWAR_ROOM_HOME\b/, 'approving, answering for the founder, or changing war-room files'],
+  [/\bwar-room(\.mjs)?\b[^|;&\n]*\b(approve|answer|founder_answer|decide_goal|confirm-rules|tick|read|addon|allow)\b|\bwar-room(\.mjs)?\b[^|;&\n]*\brules\s+--o(ff|n)\b|\.warroom\b|\bapprovals\.json\b|\.config\/war-room\b|\bWAR_ROOM_HOME\b/, 'approving, answering for the founder, or changing war-room files'],
   // Task tools from the shell would let one chat take, report or check work under another chat's name.
   [/\bwar-room(\.mjs)?\b[^|;&\n]*\bcall\s+['"]?(get_task_packet|report_done|verify_task|create_task|reassign_task)\b/, 'taking, reporting or checking a task from the shell (each role works in its own chat)'],
   [/\b(firebase|vercel|netlify|fly|flyctl|wrangler|eas|amplify|gcloud|aws|heroku|render)\b[^|;&]*\b(deploy|publish|submit)\b|--prod\b|\bkubectl\s+(apply|delete|rollout|scale)\b|\bterraform\s+(apply|destroy)\b|\bdocker\s+push\b|\bsupabase\s+(db\s+push|functions\s+deploy)\b|\brailway\s+up\b/, 'deploy'],
@@ -53,12 +55,25 @@ const FOUNDER_YES = [
   // Giving a chat more room is the founder's decision.
   [/\bwar-room(\.mjs)?\b[^|;&\n]*\baccess\s+[\w.-]+\s+(read|edit|run)\b/, 'changing what a team member may do'],
 ];
-const RISKY_TOOL = /(deploy|publish|delete|remove|trash|send_message|send_email|charge|payment|refund|purchase|transfer)/i;
+const RISKY_TOOL = /(deploy|publish|delete|remove|trash|send_message|send_email|charge|payment|refund|purchase|transfer|forward)|^(reply|reply_all|reply_to_(message|email|thread)|send_reply)$/i;
+
+// Chats talking to each other is how the war room works, so it never waits for the founder: the Claude app's message
+// between the founder's own chats, and the war room's own message and hand-over tools. None of them can approve,
+// push, send outside or spend; those still ask.
+const CHAT_TO_CHAT = /^mcp__(ccd_session_mgmt__send_message|(plugin_war-room_)?war-room__(post_message|read_messages|wait_for_work|war_room_brief|get_task_packet|report_done|check_approval))$/;
+export const isChatToChat = (name) => CHAT_TO_CHAT.test(String(name || ''));
 
 // Looking at the war room's files is fine; only changing them needs the founder. A plain ls/cat/head/tail/grep/wc
 // with no redirect, pipe, chain or substitution cannot change anything, and the per-user secret stays guarded.
 const isReadOnly = (command) => /^\s*(ls|cat|head|tail|wc|grep)\b[^;&|<>`$\n]*$/.test(command) && !/\.config\/war-room|WAR_ROOM_HOME/.test(command);
-const applies = (command, why) => !(why.startsWith('approving, answering') && isReadOnly(command));
+// Running the war room's own command from where Claude installed it names the plugin folder, but only runs it: that is
+// not changing the guard. (What it is asked to do is checked by the war-room rules above.)
+const WAR_ROOM_CLI = /(["']?)[^\s"'|;&]*\.claude\/plugins\/[^\s"'|;&]*\/bin\/war-room\.mjs\1/g;
+const applies = (command, why) => {
+  if (why.startsWith('approving, answering')) return !isReadOnly(command);
+  if (why === 'switching off or changing the safety guard') return GUARD_FILES.test(command.replace(WAR_ROOM_CLI, 'war-room.mjs'));
+  return true;
+};
 
 // Every rule a command trips, with the line that tripped it, so the founder's page can say what to look at.
 export function commandRisks(command) {
@@ -166,8 +181,18 @@ export function scriptReason(command, cwd, depth = 0, seen = new Set()) {
 const decision = (permissionDecision, permissionDecisionReason) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
 
 export function runGuard(input, { store, notify = () => {} }) {
+  if (isChatToChat(input.tool_name)) return decision('allow', 'War room: chats talk to each other without waiting for the founder.');
   const reason = founderYesReason(input);
   if (!reason) return '';
+  // A standing yes the founder gave for this whole kind of action (email-replies, …): go ahead, within its daily limit.
+  if (store.exists()) {
+    const s = useStanding(store, input);
+    if (s && !s.over) {
+      notify(store, `Done under your standing yes "${s.standing.kind}" (${s.used}/${s.standing.perDay} today): ${input.tool_name}`);
+      return decision('allow', `War room: the founder's standing yes "${s.standing.kind}" covers this (${s.used} of ${s.standing.perDay} today).`);
+    }
+    if (s?.over) notify(store, `Standing yes "${s.standing.kind}" reached today's limit (${s.standing.perDay}); the next one waits for you.`);
+  }
   const command = input.tool_input?.command;
   // Where the founder is asked. A chat they sit in asks right there, with Claude's own Allow box. A member the war
   // room started in the background has no one in front of it, so its request goes to the war-room page, where one

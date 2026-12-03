@@ -7,6 +7,7 @@ import { beat, blockedOnly, blocker, isReady, mayStartCli, resultsText, sameFile
 import { installedSkills, matchSkills, searchCatalogue, skillsText, suggest } from './skills.mjs';
 import { firstHeading, readShelfItem, resolveShelfPath } from './shelf.mjs';
 import { starterRules } from './starter-rules.mjs';
+import { STANDING_KINDS, standingSign } from './standing.mjs';
 import { MEMORY_KINDS, nextId, now, overlap, sameTopic, sign, verify, words } from './store.mjs';
 
 const str = (description) => ({ type: 'string', description });
@@ -76,11 +77,23 @@ export function retireRequest(store, command, note) {
   });
 }
 
-export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about }) {
+export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about, standing, perDay }) {
+  // A standing yes covers a whole kind of action from now on; its words come from the plugin, not from the chat.
+  let extra = {};
+  if (standing) {
+    const k = STANDING_KINDS[standing];
+    if (!k) throw new Refused(`No standing yes called "${standing}". Known: ${Object.keys(STANDING_KINDS).join(', ')}.`);
+    const limit = Number.isInteger(perDay) && perDay > 0 && perDay <= 500 ? perDay : k.defaultPerDay;
+    extra = { kind: standing, perDay: limit };
+    type = 'standing';
+    command = undefined;
+    action = `Standing yes: ${k.title} (up to ${limit} a day, until you switch it off)`;
+    why = `${k.meaning}${why ? ` The chat says: ${why}` : ''}`;
+  }
   return store.update('approvals', (approvals) => {
-    const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId)));
+    const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId) || (extra.kind && x.type === 'standing' && x.kind === extra.kind)));
     if (open) return open;
-    const ap = { id: nextId(approvals, 'a'), type, agent, action, why, command, memoryId, about: about ? String(about).slice(0, 300) : undefined, status: 'pending', asked: now(), askedMs: Date.now() };
+    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, about: about ? String(about).slice(0, 300) : undefined, status: 'pending', asked: now(), askedMs: Date.now() };
     approvals.push(ap);
     store.log({ agent, event: 'approval_requested', id: ap.id, text: action });
     return ap;
@@ -97,6 +110,11 @@ export function resolveApproval(store, { id, yes, by = 'founder', note }) {
     if (ap.status !== 'pending') throw new Refused(`${id} is already ${ap.status}.`);
     Object.assign(ap, { status: yes ? 'approved' : 'denied', by, note, decided: now(), decidedMs: Date.now() });
     ap.sig = sign(apPayload(ap));
+    if (ap.type === 'standing' && yes) {
+      for (const old of approvals.filter((x) => x !== ap && x.type === 'standing' && x.kind === ap.kind && x.status === 'approved')) Object.assign(old, { status: 'revoked', revoked: now() });
+      ap.standingSig = standingSign(ap);
+      store.log({ agent: by, event: 'standing_yes_granted', id: ap.id, text: ap.action });
+    }
     store.log({ agent: by, event: yes ? 'approved' : 'denied', id, text: ap.action });
     return ap;
   });
@@ -501,8 +519,8 @@ export const TOOLS = [
   },
   {
     name: 'request_approval',
-    description: 'For background chats, or when the founder is away: ask them to approve one exact action (a deploy, push, publish, payment, deletion or key use) from the war-room page. In a chat the founder is in, do not file this for a shell command: run it, and Claude\'s Allow box asks them right there. Put the exact shell command in "command" when there is one. One approval covers that one action once, for 30 minutes. You can never approve it yourself.',
-    inputSchema: { type: 'object', properties: { agent: AGENT, action: str('Plain words: what will happen.'), why: str('Why it is needed now.'), command: str('The exact command that will run, if any.') }, required: ['agent', 'action', 'why'] },
+    description: 'For background chats, or when the founder is away: ask them to approve one exact action (a deploy, push, publish, payment, deletion or key use) from the war-room page. In a chat the founder is in, do not file this for a shell command: run it, and Claude\'s Allow box asks them right there. Put the exact shell command in "command" when there is one. One approval covers that one action once, for 30 minutes. Or, when the same kind of action keeps waiting on the founder, ask once for a standing yes ("standing": "email-replies" lets chats answer people who emailed first, without asking each time, up to a daily limit). You can never approve it yourself.',
+    inputSchema: { type: 'object', properties: { agent: AGENT, action: str('Plain words: what will happen.'), why: str('Why it is needed now.'), command: str('The exact command that will run, if any.'), standing: { type: 'string', enum: Object.keys(STANDING_KINDS), description: 'Ask for a standing yes for this whole kind of action instead of one action.' }, perDay: { type: 'number', description: 'With standing: the most per day (default 50).' } }, required: ['agent', 'action', 'why'] },
     run: (store, a) => {
       const ap = requestApproval(store, a);
       return { approval: ap, next: `Wait for the founder. Check with check_approval id ${ap.id}; nothing happens until it says approved.` };

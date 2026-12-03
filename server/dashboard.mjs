@@ -7,6 +7,7 @@ import { markdownToHtml, readShelfItem } from './shelf.mjs';
 import { ensureToday, expireApprovals, studyProgress } from './tools.mjs';
 import { addonList } from './addons.mjs';
 import { explainApproval } from './explain.mjs';
+import { standingList } from './standing.mjs';
 import { blockedOnly, chains, dutyOf, isReady, stepState } from './relay.mjs';
 import { KNOWN, SKILL, SOURCE, installedSkills, skillUrl } from './skills.mjs';
 import path from 'node:path';
@@ -261,7 +262,10 @@ export function renderDashboard(store, { live = false } = {}) {
   const latestDebate = debates[debates.length - 1];
   const mainDebate = latestDebate && (latestDebate.status !== 'done' || String(latestDebate.finished || latestDebate.created).startsWith(today)) ? debateCard(latestDebate, false) : '';
 
-  const mainPane = `${approveCard}
+  // Standing yeses in force: what chats may do without asking, how much of today's limit is used, and how to stop it.
+  const standing = standingList(store);
+  const standingCard = standing.length ? `<section class="card"><div class="card-h"><h2>Standing yes</h2><span class="pill">${standing.length}</span></div>${standing.map((x) => `<p class="note"><b>${esc(x.title)}</b> · ${x.usedToday}/${x.perDay} today. ${esc(x.meaning)} Off: <code>war-room allow ${esc(x.kind)} --off</code></p>`).join('')}</section>` : '';
+  const mainPane = `${approveCard}${standingCard}
     <div class="grid g-main"><div class="col">${talk}${stepsCard}${board}</div><div class="col">${goalPanel}${todayPanel}${skillsCard}${toolsCard}${recentCard}</div></div>
     ${mainDebate}`;
 

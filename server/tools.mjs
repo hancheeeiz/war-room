@@ -8,6 +8,7 @@ import { installedSkills, matchSkills, searchCatalogue, skillsText, suggest } fr
 import { firstHeading, readShelfItem, resolveShelfPath } from './shelf.mjs';
 import { starterRules } from './starter-rules.mjs';
 import { STANDING_KINDS, standingSign } from './standing.mjs';
+import { chatList, findChat, pastDue, setCommanderChat } from './chats.mjs';
 import { MEMORY_KINDS, nextId, now, overlap, sameTopic, sign, verify, words } from './store.mjs';
 
 const str = (description) => ({ type: 'string', description });
@@ -317,7 +318,12 @@ export function brief(store, agent) {
   if (inbox.length) out.push('', `## Messages for you (${allInbox.length} open${allInbox.length > 5 ? '; newest 5 shown, read_messages for all' : ''})`, ...inbox.map((m) => `- #${m.id} from ${m.from} [${m.kind}]: ${m.text.slice(0, 200)}`));
   if (agent === cfg.commander) {
     out.push('', 'Hand out work so it starts without the founder\'s tap: send it to a chat that already exists (SendMessage / post_message), or to a chat standing by (wait_for_work), or create_task + start_worker. Open a brand-new app chat only when none fits: started by you it becomes a card the founder must click.');
+    const chats = chatList(store);
+    if (chats.length) out.push('', `## The founder's chats (from the Claude app, last 7 days; ${chats.filter((c) => c.now === 'working').length} working now)`, 'This is how the founder really works. Give each a name, the group it belongs to and its app id (the "local_…" id from the app\'s session list, matched by title) with name_chat, once; then plan from what these chats are doing.', ...chats.slice(0, 25).map((c) => `- ${c.now}${c.commander ? ' · YOU (commander)' : ''} · ${c.title || '(no title)'}${c.name ? ` [${c.name}]` : ''}${c.group ? ` · ${c.group}` : ''} · ${c.folder}${c.branch ? ` @ ${c.branch}` : ''} · last ${c.last} · id ${c.id}${c.appId ? ` · app local_${c.appId}` : ' · app id not set'}`), ...(chats.length > 25 ? [`- … ${chats.length - 25} more (war-room chats)`] : []));
+    if (!cfg.commanderChat) out.push('', 'No chat is set as the commander, so the war room may start a background commander next to you. If you are the founder\'s commander chat, call name_chat with your own id (from your session start) and commander: true.');
     const active = goals.filter((g) => !['done', 'dropped'].includes(g.status));
+    const late = active.filter((g) => ['approved', 'active'].includes(g.status) && pastDue(g));
+    if (late.length) out.push('', '## Goals past their own dates (the page marks them; bring them up to date)', ...late.map((g) => `- ${g.id} ${g.title}: last date ${pastDue(g)} has passed. Ask the founder in one line whether it still stands; then set new dates with set_plan, or propose_goal for what the chats are really working on now, and set the old one aside with decide_goal "later" (quote the founder\'s words).`));
     if (active.length) out.push('', '## Goals', ...active.map((g) => { const p = progress(g, tasks, store.read('shelf')); return `- ${g.id} [${g.status}] ${g.title} — ${p.percent}% (${p.verifiedChecks} checks verified)${p.study ? `; founder has read ${p.study.read} of ${p.study.total} learning notes` : ''}`; }));
     const planned = active.filter((g) => g.milestones?.length);
     const behind = planned.flatMap((g) => progress(g, tasks).milestones.filter((m) => m.overdue).map((m) => `- ${m.id} ${m.title}: due ${m.due}, ${m.percent}% done`));
@@ -602,7 +608,7 @@ export const TOOLS = [
   },
   {
     name: 'decide_goal',
-    description: 'Commander only: record the founder\'s choice on a judged goal. Planning is allowed only after "keep" or "improve".',
+    description: 'Commander only: record the founder\'s choice on a judged goal. Planning is allowed only after "keep" or "improve". A goal already under way can be set aside with "later" or "drop" on the founder\'s word.',
     inputSchema: {
       type: 'object',
       properties: { agent: AGENT, goalId: str('Goal id.'), choice: { type: 'string', enum: ['keep', 'improve', 'later', 'drop'] }, founderWords: str('The founder\'s words, quoted.') },
@@ -613,7 +619,9 @@ export const TOOLS = [
       return store.update('goals', (goals) => {
         const g = goals.find((x) => x.id === a.goalId);
         if (!g) throw new Refused(`No goal ${a.goalId}.`);
-        if (g.status !== 'judged') throw new Refused('Judge the goal (judge_goal) before the founder decides.');
+        // A goal already under way can still be set aside ("later") or dropped on the founder's word, e.g. when its dates passed.
+        const setAside = ['later', 'drop'].includes(a.choice) && ['approved', 'active'].includes(g.status);
+        if (g.status !== 'judged' && !setAside) throw new Refused('Judge the goal (judge_goal) before the founder decides.');
         if (a.choice === 'improve' && g.verdict?.strongerVersion && g.verdict.strongerVersion !== 'none') g.improved = g.verdict.strongerVersion;
         g.status = { keep: 'approved', improve: 'approved', later: 'later', drop: 'dropped' }[a.choice];
         g.decision = { choice: a.choice, founderWords: a.founderWords, date: now() };
@@ -852,6 +860,29 @@ export const TOOLS = [
       });
       if (a.kind === 'conflict') autoRemember(store, { kind: 'problem', text: `${a.agent} reported a conflict: ${a.text}`, source: a.agent });
       return m;
+    },
+  },
+  {
+    name: 'name_chat',
+    description: 'Give one of the founder\'s real chats (listed in your brief and on the page) a war-room name and a group, like the founder\'s own sidebar groups, so the page reads the way they work. commander: true makes that chat the commander: the war room then stops starting a background commander, and what the founder types on the page reaches that chat at its next turn.',
+    inputSchema: { type: 'object', properties: { agent: AGENT, chat: str('The chat\'s id (with or without "local_"), its war-room name, or a piece of its title.'), name: str('Short war-room name for it, e.g. "website" (post_message to this name reaches that chat).'), group: str('Group it belongs to, e.g. "🌐 Forge 網站".'), appId: str('The chat\'s id in the Claude app ("local_…", from the app\'s list of sessions), when it differs from the war-room id; lets the founder open it from the page.'), commander: { type: 'boolean', description: 'Make this chat the commander.' } }, required: ['agent', 'chat'] },
+    run: (store, a) => {
+      const found = findChat(store, a.chat);
+      if (!found) throw new Refused(`No chat "${a.chat}" seen yet. A chat shows up after its next message.`);
+      if (a.name && !/^[\w.-]{1,40}$/.test(a.name)) throw new Refused('name: letters, digits, dot, dash or underscore (max 40).');
+      if (a.name && Object.values(store.read('chats')).some((c) => c.name === a.name && c.id !== found.id)) throw new Refused(`Another chat is already called "${a.name}".`);
+      if (a.appId && !/^(local_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.appId)) throw new Refused('appId: the app\'s chat id, like local_0123abcd-….');
+      const c = store.update('chats', (chats) => {
+        const x = chats[found.id];
+        if (a.name !== undefined) x.name = a.name || undefined;
+        if (a.group !== undefined) x.group = String(a.group).slice(0, 60) || undefined;
+        if (a.appId) x.appId = String(a.appId).replace(/^local_/, '');
+        return x;
+      });
+      if (a.commander === true) setCommanderChat(store, c.id, a.agent);
+      if (a.commander === false && store.config().commanderChat === c.id) setCommanderChat(store, null, a.agent);
+      store.log({ agent: a.agent, event: 'chat_named', id: c.id, text: [c.title, c.name, c.group, a.commander ? 'commander' : ''].filter(Boolean).join(' · ') });
+      return { ok: true, chat: { id: c.id, title: c.title, name: c.name, group: c.group, appId: c.appId, commander: store.config().commanderChat === c.id } };
     },
   },
   {

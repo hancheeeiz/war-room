@@ -8,6 +8,7 @@ import { ensureToday, expireApprovals, studyProgress } from './tools.mjs';
 import { addonList } from './addons.mjs';
 import { explainApproval } from './explain.mjs';
 import { standingList } from './standing.mjs';
+import { appLink, chatList, commanderChat, pastDue } from './chats.mjs';
 import { blockedOnly, chains, dutyOf, isReady, stepState } from './relay.mjs';
 import { KNOWN, SKILL, SOURCE, installedSkills, skillUrl } from './skills.mjs';
 import path from 'node:path';
@@ -67,6 +68,11 @@ export function renderDashboard(store, { live = false } = {}) {
   const approvals = store.read('approvals').filter((x) => x.status === 'pending');
   const judged = goals.filter((g) => g.status === 'judged');
   const toApprove = approvals.length + judged.length;
+  // The founder's real chats (reported by the hooks), and which one is the commander.
+  const chats = chatList(store);
+  const cmdChat = commanderChat(store);
+  const chatsWorking = chats.filter((c) => c.now === 'working' && !c.commander);
+  const workingCount = working.size + chatsWorking.length + (cmdChat && chats.find((c) => c.commander)?.now === 'working' ? 1 : 0);
 
   // ── MAIN TAB ─────────────────────────────────────────
   let goalPanel = '<section class="card"><h2>Main goal</h2><p class="note">No goal yet. Start one with <code>/war-room your goal</code>.</p></section>';
@@ -87,6 +93,7 @@ export function renderDashboard(store, { live = false } = {}) {
     goalPanel = `<section class="hud goal-panel">
       <div class="panel-k">Main goal</div>
       <div class="boss-top"><span class="boss-name">${esc(main.title)}</span>${main.intake?.byWhen ? `<span class="boss-cd">⏳ ${esc(main.intake.byWhen)}</span>` : ''}</div>
+      ${pastDue(main) ? `<p class="lv-due late past-due">⚠ Dates passed (last ${esc(shortDay(pastDue(main)))}). This goal no longer matches the work: tell the commander what you are aiming for now, or that it still stands.</p>` : ''}
       <div class="hp"><span style="width:${goalPct}%"></span></div>
       <div class="boss-sub">${goalPct}% · ${done} of ${checks.length} checks verified</div>
       <div class="panel-k" style="margin-top:20px">Milestones</div>
@@ -98,6 +105,7 @@ export function renderDashboard(store, { live = false } = {}) {
         ? `<li class="${i.ok ? 'ok' : ''}" title="Ticks itself when task ${esc(i.taskId)} is verified"><span class="box">${i.ok ? '✓' : ''}</span><span>${i.at ? `<b class="at">${esc(i.at)}</b> ` : ''}${esc(i.text)} <span class="meta">${esc(i.taskId)}${i.carried ? ' · from yesterday' : ''}</span></span></li>`
         : `<li class="${i.ok ? 'ok' : ''}"><button type="button" class="box tick" data-tick="${n}" data-goal="${esc(main.id)}" data-text="${esc(i.text)}" data-done="${i.ok ? 1 : 0}" aria-label="${i.ok ? 'Mark not done' : 'Mark done'}: ${esc(i.text)}">${i.ok ? '✓' : ''}</button><span>${i.at ? `<b class="at">${esc(i.at)}</b> ` : ''}${esc(i.text)}${i.carried ? ' <span class="meta">from yesterday</span>' : ''}</span></li>`)).join('') || '<li class="none">Nothing left in the plan for today.</li>'}</ul>
       ${main.dailyAuto?.[today] ? '<p class="note">Made by the war room from your plan this morning.</p>' : ''}
+      ${items.length && items.every((i) => i.carried && !i.ok) ? '<p class="note late">Everything here is carried over from earlier days: the plan may be out of date.</p>' : ''}
       ${items.some((i) => !i.taskId) ? '<p class="note">Tap a box to tick a goal yourself. Goals linked to a task tick themselves once the task is checked.</p>' : ''}<span class="note out" id="tickOut"></span></section>`;
   }
 
@@ -178,14 +186,34 @@ export function renderDashboard(store, { live = false } = {}) {
       ${s.status === 'suggested' ? `<div class="btns"><button type="button" data-skill="${esc(s.id)}" data-skill-on="1">Install for all agents</button><button type="button" class="ghost" data-skill="${esc(s.id)}" data-skill-on="0">No</button></div><div class="out" id="skOut-${esc(s.id)}"></div>` : `<div class="meta">${esc({ installing: 'Installing… (if this stays for over 15 minutes, approve it again from the terminal)', installed: 'Installed ✓', failed: `Install failed${s.note ? `: ${s.note}` : ''}` }[s.status] || s.status)}</div>`}</div>`).join('')}</section>` : '';
   const cmdRun = runs.filter((r) => r.name === cfg.commander).pop();
   const cmdBusy = cmdRun && runStatus(cmdRun) === 'running';
-  const board = `<section class="card board-card"><div class="card-h"><h2>Your team</h2><span class="meta">${working.size} working · ${names.length} member${names.length === 1 ? '' : 's'}</span></div>
+  // Each real chat opens in the Claude app; chats are grouped the way the commander filed them (else by folder).
+  const chatLabel = { working: 'Working now', idle: 'Waiting for you', quiet: 'Quiet for days', ended: 'Closed' };
+  const ago2 = (c) => ago(Date.now() - (c.lastMs || 0));
+  const opener = (c, cls, title) => (appLink(c) ? `<a class="${cls}" href="${esc(appLink(c))}" title="${title}">` : `<div class="${cls}">`);
+  const closer = (c) => (appLink(c) ? '</a>' : '</div>');
+  const chatNode = (c) => `${opener(c, `node chat s-${c.now === 'working' ? 'working' : c.now === 'idle' ? 'duty' : 'wait'}`, 'Open this chat in the Claude app')}
+      <span class="n-role">${esc(c.title || c.name || `Chat ${c.id.slice(0, 8)}`)}</span><span class="n-name">${esc(c.folder)}${c.branch ? ` · ${esc(c.branch)}` : ''}${c.name ? `<i>${esc(c.name)}</i>` : ''}</span>
+      <span class="n-state"><span class="dot"></span>${esc(chatLabel[c.now])} · ${esc(ago2(c))}</span>${closer(c)}`;
+  const others = chats.filter((c) => !c.commander);
+  const groups = [];
+  for (const c of others) { const k = c.group || String(c.folder).split(' · ')[0]; (groups.find((g) => g.k === k) || groups[groups.push({ k, list: [] }) - 1]).list.push(c); }
+  const chatTiers = groups.map((g) => `<div class="chat-group"><div class="panel-k">${esc(g.k)} <span class="meta">${g.list.filter((c) => c.now === 'working').length}/${g.list.length} working</span></div><div class="tier team">${g.list.map(chatNode).join('')}</div></div>`).join('');
+  const cmdC = chats.find((c) => c.commander);
+  const cmdNode = cmdC
+    ? `<div class="tier">${opener(cmdC, `node boss ${cmdC.now === 'working' ? 's-working' : 's-duty'}`, 'Open your commander chat')}<span class="n-role">Commander · ${esc(cmdC.title || cmdC.id.slice(0, 8))}</span><span class="n-name">your chat · plans, hands out work, checks it</span><span class="n-state"><span class="dot"></span>${cmdC.now === 'working' ? 'Working now' : `Waiting for you · ${esc(ago2(cmdC))}`}${questions.length ? ` · ${questions.length} question${questions.length > 1 ? 's' : ''} for you` : ''}</span>${closer(cmdC)}</div>`
+    : null;
+  const board = `<section class="card board-card"><div class="card-h"><h2>Your team</h2><span class="meta">${workingCount} working · ${names.length + chats.length} chat${names.length + chats.length === 1 ? '' : 's'}</span></div>
     <p class="why">You only talk to the commander. It picks who does each job, checks the work, and tells you when something needs your yes. Tap anyone to talk to them directly.</p>
     <div class="org">
       <div class="tier"><div class="node me"><span class="n-role">You</span><span class="n-name">the founder</span></div></div>
-      <div class="tier"><button type="button" class="node boss ${cmdBusy ? 's-working' : ''}" data-to="commander"><span class="n-role">Commander</span><span class="n-name">${esc(cfg.commander)} · plans, hands out work, checks it</span><span class="n-state"><span class="dot"></span>${cmdBusy ? 'Reading your message and routing it' : questions.length ? `Waiting on you (${questions.length} question${questions.length > 1 ? 's' : ''})` : reports.length ? `${reports.length} report${reports.length > 1 ? 's' : ''} to check` : 'Ready'}</span></button></div>
-      ${nodes ? `<div class="tier team">${nodes}</div>` : '<p class="note center">No team yet. Tell the commander your goal; it hires the roles it needs (designer, backend, reviewer…) and they show up here.</p>'}
+      ${cmdNode || `<div class="tier"><button type="button" class="node boss ${cmdBusy ? 's-working' : ''}" data-to="commander"><span class="n-role">Commander</span><span class="n-name">${esc(cfg.commander)} · plans, hands out work, checks it</span><span class="n-state"><span class="dot"></span>${cmdBusy ? 'Reading your message and routing it' : questions.length ? `Waiting on you (${questions.length} question${questions.length > 1 ? 's' : ''})` : reports.length ? `${reports.length} report${reports.length > 1 ? 's' : ''} to check` : 'Ready'}</span></button></div>`}
+      ${nodes ? `<div class="tier team">${nodes}</div>` : ''}
+      ${chatTiers}
+      ${!nodes && !chats.length ? '<p class="note center">No chats seen yet. Each chat you have open in Claude shows here after its next message (restart the Claude app once after updating the plugin).</p>' : ''}
     </div>
-    <p class="note">Step-by-step work shows as <b>t2 after t1</b>: the next member starts by itself once the step before is checked.</p></section>`;
+    ${chats.length ? `<p class="note">These are your own chats in the Claude app. Blue waits for you, green is working.${chats.some((c) => appLink(c)) ? ' Tap one to open it.' : ''}</p>` : ''}
+    ${!cmdC && chats.length ? '<p class="note">None of these is set as the commander yet, so the war room may start a background commander of its own. Tell your commander chat: "call name_chat with your id and commander: true", or run <code>war-room commander --chat "part of its title"</code>.</p>' : ''}
+    ${nodes ? '<p class="note">Step-by-step work shows as <b>t2 after t1</b>: the next member starts by itself once the step before is checked.</p>' : ''}</section>`;
 
   // ── One box to talk: to the commander (default), answering one of its questions, or to one team member ──
   const qChips = questions.map((q) => {
@@ -196,13 +224,13 @@ export function renderDashboard(store, { live = false } = {}) {
   const said = store.read('messages').filter((m) => m.from === 'founder' && m.to === 'commander' && /^Founder( answered [\w-]+)?: /.test(m.text)).slice(-5);
   const brain = cfg.commanderAgent || 'claude';
   const thread = said.length ? `<div class="thread">${said.map((m) => `<div class="bub me"><span class="bub-k">You · ${esc(String(m.date).slice(5, 16).replace('T', ' '))}</span>${esc(m.text.replace(/^Founder( answered [\w-]+)?: /, ''))}</div>${m.reply ? `<div class="bub cmd"><span class="bub-k">Commander</span>${esc(m.reply)}</div>` : `<div class="bub cmd wait"><span class="bub-k">Commander</span>${m.open ? (cmdBusy ? 'Reading it now…' : 'Has it. It will answer here.') : 'Done.'}</div>`}`).join('')}</div>` : '';
-  const talk = `<section class="card talk"><div class="card-h"><h2>Tell the commander</h2><span class="meta">thinks with ${esc(brain)}${cfg.commanderModel ? ` · ${esc(cfg.commanderModel)}` : ''}</span></div>
+  const talk = `<section class="card talk"><div class="card-h"><h2>Tell the commander</h2><span class="meta">${cmdC ? `goes to ${esc(cmdC.title || 'your commander chat')}` : `thinks with ${esc(brain)}${cfg.commanderModel ? ` · ${esc(cfg.commanderModel)}` : ''}`}</span></div>
     ${qChips ? `<div class="asks">${qChips}</div>` : ''}
     ${thread}
     <div class="to-row"><span class="to-k">To</span><span id="toLabel" class="to-v">Commander</span><button type="button" class="link small" id="toReset" hidden>back to commander</button></div>
     <textarea id="say" placeholder="Anything in your own words: a goal, an idea, a change of mind, a worry."></textarea>
     <div class="row"><button class="send" type="button" id="sayBtn">Send</button><span class="note out" id="sayOut"></span></div>
-    <p class="why">It starts working on it in the background right away — you do not need to open a chat.</p></section>`;
+    <p class="why">${cmdC ? `It reaches your chat “${esc(cmdC.title || 'commander')}” at its next turn: straight away when it is working, otherwise the next time you open it.${appLink(cmdC) ? ` <a href="${esc(appLink(cmdC))}">Open it</a>` : ''}` : 'It starts working on it in the background right away — you do not need to open a chat.'}</p></section>`;
 
   const recent = log.slice(0, 5).map((e) => `<div class="item"><div class="plain">${esc(eventText(e))}</div><div class="meta">${esc(e.at)} · ${esc(e.agent || 'war room')}</div></div>`).join('');
   // ── Your tools: add-ons the commander built for this founder; each needs the founder's approval first ──
@@ -338,7 +366,7 @@ export function renderDashboard(store, { live = false } = {}) {
 
   const pills = [
     questions.length + toApprove ? `<span class="pill warn">${questions.length + toApprove} waiting on you</span>` : '<span class="pill ok">Nothing waits on you</span>',
-    `<span class="pill ${working.size ? 'ok' : ''}">${working.size} chat${working.size === 1 ? '' : 's'} working</span>`,
+    `<span class="pill ${workingCount ? 'ok' : ''}">${workingCount} chat${workingCount === 1 ? '' : 's'} working</span>`,
     reports.length ? `<span class="pill">${reports.length} to check</span>` : '',
   ].join('');
 
@@ -414,6 +442,7 @@ button.tick{padding:0;background:none;cursor:pointer}button.tick:hover{backgroun
 .n-state{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}.n-task{font-size:12.5px;color:var(--ink);overflow-wrap:anywhere}.n-task b{font-family:var(--mono);font-weight:500;color:var(--accent)}.n-foot{font-size:11px;color:var(--muted);font-family:var(--mono)}
 .s-working{border-color:var(--ok)}.s-working .dot{background:var(--ok);box-shadow:0 0 8px var(--ok);animation:pulse 1.4s infinite}.s-working .n-state{color:var(--ok)}
 .s-check .dot,.s-ready .dot{background:var(--warn)}.s-check .n-state{color:var(--warn)}.s-stopped{border-color:#f2766c88}.s-stopped .dot{background:var(--bad)}.s-stopped .n-state{color:var(--bad)}
+.chat-group{display:grid;gap:8px}.chat-group .tier.team{border-top:0;padding-top:0}a.node{text-decoration:none}.past-due{margin:6px 0 8px}
 .s-wait .dot{background:#6b6580}.s-done .dot{background:var(--ok)}.center{text-align:center}
 .s-duty{border-color:#5aa7ff88}.s-duty .dot{background:#5aa7ff}.s-duty .n-state{color:#8cc2ff}.s-back{border-color:#f2766c88}.s-back .dot{background:var(--bad)}.s-back .n-state{color:var(--bad)}
 .chain{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:10px}.arrow{align-self:center;color:var(--muted)}
@@ -482,7 +511,7 @@ ul.daily li{display:flex;gap:10px;align-items:flex-start;padding:6px 0}ul.daily 
 <div class="pane" id="details">${details}</div>
 </div>
 <script>
-const LIVE=${live ? 'true' : 'false'};
+const LIVE=${live ? 'true' : 'false'};const CMD_CHAT=${JSON.stringify(cmdC ? cmdC.title || 'your commander chat' : '').replace(/</g, '\\u003c')};
 const TOKEN=new URLSearchParams(location.search).get('t')||'';
 function go(id){document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id===id));document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.go===id));scrollTo(0,0);try{localStorage.setItem('wr-tab',id)}catch{}}
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
@@ -516,7 +545,7 @@ document.querySelectorAll('[data-to]').forEach(n=>n.onclick=()=>{const to=n.data
 document.getElementById('sayBtn').onclick=async e=>{const text=say.value.trim();if(!text){sayOut.className='note out bad';sayOut.textContent='Type something first.';return}
   e.target.disabled=true;const body={text,...target};
   const fallback=target.answer?'war-room answer --question '+target.answer+' --text '+shq(text):'war-room call post_message '+shq(JSON.stringify({agent:'founder',to:target.to||'commander',kind:'info',text}));
-  if(await post('/api/say',body,sayOut,fallback)){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+'. It starts on it in the background.':target.answer?'Answer saved. The commander carries on.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
+  if(await post('/api/say',body,sayOut,fallback)){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+'. It starts on it in the background.':target.answer?'Answer saved. The commander carries on.':CMD_CHAT?'Sent to '+CMD_CHAT+'. It reads it at its next turn.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
   e.target.disabled=false};
 // No browser pop-ups: the app's built-in browser and some phone browsers block confirm() silently, so the tap did
 // nothing. Approve asks on the page instead: the first tap arms the button, a second tap within 5 seconds sends.

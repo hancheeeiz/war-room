@@ -6,13 +6,13 @@ import { execFile } from 'node:child_process';
 import { Store, now, sign, userConfig, userDir } from '../server/store.mjs';
 import { addonList, approveAddon, startAddons } from '../server/addons.mjs';
 import { decideSkill, installedSkills } from '../server/skills.mjs';
-import { LABEL, autoFindSkills, commanderCall, keepState, enginePidFile, enginePath, engineRunning, loginItem, morningRun, vbsText, plistPath, plistText, register, registered, sweepWork, tidyInbox, unregister } from '../server/engine.mjs';
+import { LABEL, installedCli, launcherPath, launcherText, pageCopy, autoFindSkills, commanderCall, keepState, enginePidFile, enginePath, engineRunning, loginItem, morningRun, vbsText, plistPath, plistText, register, registered, sweepWork, tidyInbox, unregister } from '../server/engine.mjs';
 import { resumeAfterApproval, setAccess, shellSpec, wakeCommander, wakeMember } from '../server/agents.mjs';
 import { runGuardSafely } from '../server/guard.mjs';
 import { notify } from '../server/notify.mjs';
 import { STANDING_KINDS, grantStanding, revokeStanding, standingList } from '../server/standing.mjs';
 import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
-import { chatList, deliveryText, findChat, linkFolder, markDelivered, seeChat, setCommanderChat, undelivered } from '../server/chats.mjs';
+import { address, chatList, deliveryText, findChat, linkFolder, markDelivered, roomFor, seeChat, setCommanderChat, undelivered } from '../server/chats.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
 import { autoRemember, brief, callTool, dailyCheck, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
 
@@ -529,7 +529,10 @@ If macOS asks to let it use your project folder, choose Allow.`);
       if (sub === 'remove') { for (const d of dirs()) console.log(unregister(d) ? `Removed ${path.resolve(d)}.` : `${path.resolve(d)} was not in the list.`); break; }
       if (sub === 'install') {
         for (const d of dirs()) { const e = register(d); console.log(`War room: ${e.dir} (page port ${e.port})`); }
-        const cli = path.resolve(process.argv[1]);
+        // The login item runs the launcher, which follows plugin updates by itself.
+        fs.writeFileSync(launcherPath(), launcherText(path.resolve(process.argv[1])), { mode: 0o600 });
+        const cli = launcherPath();
+        console.log(`It follows War Room updates by itself (launcher: ${cli}).`);
         if (process.platform === 'win32') {
           const file = loginItem().file;
           fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -545,7 +548,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
         if (process.platform !== 'darwin') { console.log('\nStarting at login is built in for macOS and Windows. On this computer, keep this running instead (e.g. in tmux or a service): war-room engine run'); break; }
         const file = plistPath();
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, plistText({ node: process.execPath, cli: path.resolve(process.argv[1]), pathEnv: enginePath(), log: engineLog }));
+        fs.writeFileSync(file, plistText({ node: process.execPath, cli, pathEnv: enginePath(), log: engineLog }));
         console.log(`\nLogin item written: ${file}`);
         if (rest.includes('--no-load')) break;
         const { spawnSync } = await import('node:child_process');
@@ -561,6 +564,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
           if (!rest.includes('--no-load')) spawnSync('launchctl', ['bootout', `gui/${process.getuid()}/${LABEL}`], { stdio: 'ignore' });
           fs.rmSync(plistPath(), { force: true });
         }
+        fs.rmSync(launcherPath(), { force: true });
         if (process.platform === 'win32') {
           fs.rmSync(loginItem().file, { force: true });
           const pid = engineRunning();
@@ -580,11 +584,30 @@ If macOS asks to let it use your project folder, choose Allow.`);
         if (logFd !== null) { const w = (...a) => fs.writeSync(logFd, `${a.join(' ')}\n`); console.log = w; console.error = w; }
         const kids = new Map();
         const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+        const me = path.resolve(process.argv[1]);
+        let warned = false;
+        const stopKids = () => { for (const k of kids.values()) try { k.kill(); } catch {} };
         const check = () => {
+          // A newer War Room is installed: under the launcher, stop and let the login item start the new one.
+          const latest = installedCli();
+          if (latest && latest !== me) {
+            if (process.env.WAR_ROOM_LAUNCHER === '1') {
+              console.log(`${now()} War Room was updated (${latest}); the engine restarts on the new version.`);
+              stopKids();
+              try { if (Number(fs.readFileSync(enginePidFile(), 'utf8')) === process.pid) fs.rmSync(enginePidFile()); } catch {}
+              process.exit(0);
+            }
+            if (!warned) { warned = true; console.log(`${now()} War Room ${latest} is installed but this engine runs ${me}. Run "war-room engine install" once; after that the engine follows updates by itself.`); }
+          }
           for (const p of registered()) {
             if (!fs.existsSync(path.join(p.dir, '.warroom', 'config.json'))) continue;
             let up = null;
             try { up = JSON.parse(fs.readFileSync(path.join(p.dir, '.warroom', 'up.json'), 'utf8')); } catch {}
+            // A page left on an older War Room (started before an update, by this engine or by a chat): replace it.
+            if (up && alive(up.pid) && (!latest || latest === me)) {
+              const copy = pageCopy(up.pid);
+              if (copy && copy !== me) { try { process.kill(up.pid, 'SIGTERM'); console.log(`${now()} the page in ${p.dir} ran an older War Room (${copy}); restarting it on this one.`); } catch {} continue; }
+            }
             if (up && alive(up.pid)) continue;
             const k = kids.get(p.dir);
             if (k && k.exitCode === null) continue;
@@ -595,7 +618,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
         };
         check();
         setInterval(check, 60e3);
-        const bye = () => { for (const k of kids.values()) try { k.kill(); } catch {} try { if (Number(fs.readFileSync(enginePidFile(), 'utf8')) === process.pid) fs.rmSync(enginePidFile()); } catch {} process.exit(0); };
+        const bye = () => { stopKids(); try { if (Number(fs.readFileSync(enginePidFile(), 'utf8')) === process.pid) fs.rmSync(enginePidFile()); } catch {} process.exit(0); };
         process.on('SIGINT', bye); process.on('SIGTERM', bye);
         console.log(`${now()} engine running for ${registered().length} war room(s).`);
         break;
@@ -605,12 +628,14 @@ If macOS asks to let it use your project folder, choose Allow.`);
       const on = !!item && fs.existsSync(item.file);
       console.log(`Engine: ${on ? `on (starts at login${engineRunning() ? ', running now' : ', not running now'})` : 'off → turn it on with: war-room engine install'}`);
       // A plugin update can move the plugin folder; the login item must point at the copy that exists now.
-      if (on && process.platform === 'win32') {
+      const follows = on && fs.readFileSync(item.file, 'utf8').includes(launcherPath());
+      if (follows) console.log(`  It follows War Room updates by itself${installedCli() ? ` (installed now: ${installedCli()})` : ''}.`);
+      if (on && !follows && process.platform === 'win32') {
         const [, node, cli] = fs.readFileSync(item.file, 'utf8').match(/Run """(.*?)"" ""(.*?)"" engine run/) || [];
         if (node && !fs.existsSync(node.replace(/""/g, '"'))) console.log(`  The node it runs (${node}) is gone. Run war-room engine install again.`);
         if (cli && cli.replace(/""/g, '"') !== path.resolve(process.argv[1])) console.log(`  It runs ${cli}, not this copy. Run war-room engine install again to point it here.`);
       }
-      if (on && process.platform === 'darwin') {
+      if (on && !follows && process.platform === 'darwin') {
         const cli = /<string>engine<\/string>/.test(fs.readFileSync(plistPath(), 'utf8')) && fs.readFileSync(plistPath(), 'utf8').match(/<array><string>[^<]*<\/string><string>([^<]*)<\/string>/)?.[1];
         const node = fs.readFileSync(plistPath(), 'utf8').match(/<array><string>([^<]*)<\/string>/)?.[1];
         if (node && !fs.existsSync(node)) console.log(`  The node it runs (${node}) is gone. Run war-room engine install again.`);
@@ -705,37 +730,39 @@ If macOS asks to let it use your project folder, choose Allow.`);
     break;
   }
   case 'hook-session-start': {
-    // Silent when the project has no war room: no clear goal, no war room.
-    if (!store.exists()) break;
+    // Silent when the chat belongs to no war room: no clear goal, no war room.
     const input = hookInput();
+    const room = roomFor(input, store);
+    if (!room.exists()) break;
     let chat = null;
-    try { chat = seeChat(store, input, 'start'); } catch {}
-    const cfg = store.config();
-    const me = chat?.id === cfg.commanderChat ? cfg.commander : chat?.name || process.env.WAR_ROOM_AGENT;
-    let additionalContext = brief(store, me || 'unnamed chat (set WAR_ROOM_AGENT, or use the name the commander gave you)');
-    if (chat) additionalContext += `\n\nThis chat's war-room id: ${chat.id}${chat.title ? ` ("${chat.title}")` : ''}. The founder's page lists it by itself.${chat.id === cfg.commanderChat ? ' You are the commander: what the founder types on the page reaches you here.' : ' If this chat is the founder\'s commander, call name_chat with this id and commander: true once.'}`;
+    try { chat = seeChat(room, input, 'start'); } catch {}
+    const cfg = room.config();
+    const me = chat?.id === cfg.commanderChat ? cfg.commander : chat ? address(chat) : process.env.WAR_ROOM_AGENT;
+    let additionalContext = brief(room, me || 'unnamed chat (set WAR_ROOM_AGENT, or use the name the commander gave you)');
+    if (chat) additionalContext += `\n\nThis chat's war-room id: ${chat.id}${chat.title ? ` ("${chat.title}")` : ''}; other chats reach you with post_message to "${address(chat)}". The founder's page lists you by yourself.${chat.id === cfg.commanderChat ? ' You are the commander: what the founder types on the page reaches you here.' : ' If this chat is the founder\'s commander, call name_chat with this id and commander: true once.'}`;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
     break;
   }
   case 'hook-chat': {
-    // Every message, finished turn and closed chat: keep the page's list of real chats current, and hand the
-    // commander's chat what the founder typed on the page. Never blocks the chat when something here fails.
-    if (!store.exists()) break;
+    // Every message, finished turn and closed chat: keep the page's list of real chats current, and hand each chat
+    // what was sent to it through the war room. Never blocks the chat when something here fails.
     const event = rest[0];
     const input = hookInput();
     try {
-      const chat = seeChat(store, input, event);
+      const room = roomFor(input, store);
+      if (!room.exists()) break;
+      const chat = seeChat(room, input, event);
       if (!chat || !['prompt', 'stop'].includes(event)) break;
       if (event === 'prompt') {
-        const msgs = undelivered(store, chat);
+        const msgs = undelivered(room, chat);
         if (!msgs.length) break;
-        markDelivered(store, chat, msgs.map((m) => m.id));
+        markDelivered(room, chat, msgs.map((m) => m.id));
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: deliveryText(msgs) } }));
       } else if (!input.stop_hook_active) {
         // Only the founder's own words keep a chat going after it meant to stop; and only once in a row.
-        const msgs = undelivered(store, chat, { founderOnly: true });
+        const msgs = undelivered(room, chat, { founderOnly: true });
         if (!msgs.length) break;
-        markDelivered(store, chat, msgs.map((m) => m.id));
+        markDelivered(room, chat, msgs.map((m) => m.id));
         process.stdout.write(JSON.stringify({ decision: 'block', reason: deliveryText(msgs, { stopping: true }) }));
       }
     } catch {}

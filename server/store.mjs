@@ -64,11 +64,15 @@ export function userConfig() {
 }
 
 export class Store {
-  constructor(root = findRoot()) {
-    this.root = root;
+  constructor(root) {
+    // Found from the folder (no root given): look again later if there was no war room yet.
+    this.found = root === undefined;
+    this.root = root ?? findRoot();
   }
 
   exists() {
+    // A folder linked after this process started (a chat that joined its opener's war room): follow the link now.
+    if (!fs.existsSync(path.join(this.root, 'config.json'))) this.root = this.found ? findRoot() : linkedRoot(this.root);
     return fs.existsSync(path.join(this.root, 'config.json'));
   }
 

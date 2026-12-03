@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { commanderBrain, recipes, runStatus, startWorker, wakeCommander, which } from './agents.mjs';
 import { now, userDir } from './store.mjs';
 import { blockedOnly, isReady, mayStartCli } from './relay.mjs';
@@ -317,6 +318,71 @@ export function keepState(store) {
   const item = loginItem();
   if (item && fs.existsSync(item.file) && registered().some((p) => path.resolve(p.dir) === dir)) return 'on';
   return store.config().keepRunning === false ? 'no' : 'not asked';
+}
+
+// ── Following plugin updates ─────────────────────────
+// Claude Code installs each War Room version in its own folder and records the current one in installed_plugins.json.
+// The login item runs a small launcher kept in the user folder, which starts whichever version is installed at that
+// moment; a running engine that sees a newer version installed stops its pages and exits, and the login item starts
+// it again on the new one. So a plugin update never leaves the engine (or its pages) on an old copy.
+export const pluginsFile = () => process.env.WAR_ROOM_PLUGINS_FILE || path.join(os.homedir(), '.claude', 'plugins', 'installed_plugins.json');
+
+export function installedCli() {
+  try {
+    const data = JSON.parse(fs.readFileSync(pluginsFile(), 'utf8'));
+    const list = (data.plugins || data)['war-room@war-room'] || [];
+    for (const e of [...list].sort((a, b) => (b.scope === 'user') - (a.scope === 'user'))) {
+      const cli = path.join(String(e.installPath || ''), 'bin', 'war-room.mjs');
+      if (e.installPath && fs.existsSync(cli)) return path.resolve(cli);
+    }
+  } catch {}
+  return null;
+}
+
+export const launcherPath = () => path.join(userDir(), 'engine-launcher.mjs');
+
+export function launcherText(fallbackCli) {
+  return `// War Room engine launcher, written by "war-room engine install". The login item runs this file, so it never
+// points at one War Room version: each start it runs the version Claude Code has installed now.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const FALLBACK = ${JSON.stringify(fallbackCli)};
+function installed() {
+  try {
+    const file = process.env.WAR_ROOM_PLUGINS_FILE || path.join(os.homedir(), '.claude', 'plugins', 'installed_plugins.json');
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const list = (data.plugins || data)['war-room@war-room'] || [];
+    for (const e of [...list].sort((a, b) => (b.scope === 'user') - (a.scope === 'user'))) {
+      const cli = path.join(String(e.installPath || ''), 'bin', 'war-room.mjs');
+      if (e.installPath && fs.existsSync(cli)) return cli;
+    }
+  } catch {}
+  return fs.existsSync(FALLBACK) ? FALLBACK : null;
+}
+const cli = installed();
+if (!cli) {
+  console.error(\`\${new Date().toISOString()} War Room is not installed any more; the engine waits.\`);
+  setTimeout(() => process.exit(0), 600e3);
+} else {
+  process.env.WAR_ROOM_LAUNCHER = '1';
+  process.argv = [process.argv[0], cli, 'engine', 'run'];
+  await import(pathToFileURL(cli).href);
+}
+`;
+}
+
+// A war-room page started from an older War Room copy (by the engine before an update, or by a chat): its process id
+// and the copy it runs, so the engine can replace it with the current version. Not on Windows (no ps).
+export function pageCopy(pid) {
+  if (process.platform === 'win32') return null;
+  try {
+    const cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+    const m = cmd.match(/(\S*\/plugins\/cache\/war-room\/war-room\/[^/\s]+\/bin\/war-room\.mjs)\s+up\b/);
+    return m ? path.resolve(m[1]) : null;
+  } catch { return null; }
 }
 
 export const LABEL = 'com.war-room.engine';

@@ -12,7 +12,7 @@ import { runGuardSafely } from '../server/guard.mjs';
 import { notify } from '../server/notify.mjs';
 import { STANDING_KINDS, grantStanding, revokeStanding, standingList } from '../server/standing.mjs';
 import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
-import { address, chatList, deliveryText, findChat, linkFolder, markDelivered, roomFor, seeChat, setCommanderChat, undelivered } from '../server/chats.mjs';
+import { address, chatList, claimCommander, deliveryText, findChat, linkFolder, markDelivered, roomFor, seeChat, setCommanderChat, undelivered } from '../server/chats.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
 import { autoRemember, brief, callTool, dailyCheck, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
 
@@ -368,6 +368,11 @@ switch (cmd) {
     }
     console.log(`Engine: ${loginItem() && fs.existsSync(loginItem().file) ? `on (${registered().length} war room(s))` : 'off → war-room engine install (keeps war rooms running when no chat is open)'}`);
     console.log(`\nNotifications: ${userConfig().notifyCommand ? 'on' : 'off (optional: set notifyCommand in ~/.config/war-room/config.json)'}`);
+    if (store.exists()) {
+      const { upkeep, upkeepText } = await import('../server/upkeep.mjs');
+      const list = upkeep(store);
+      console.log(list.length ? `\nTo look after in this war room (${list.length}):\n${upkeepText(list).join('\n')}` : '\nTo look after in this war room: nothing.');
+    }
     break;
   }
   case 'check-stale': {
@@ -739,7 +744,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
     const cfg = room.config();
     const me = chat?.id === cfg.commanderChat ? cfg.commander : chat ? address(chat) : process.env.WAR_ROOM_AGENT;
     let additionalContext = brief(room, me || 'unnamed chat (set WAR_ROOM_AGENT, or use the name the commander gave you)');
-    if (chat) additionalContext += `\n\nThis chat's war-room id: ${chat.id}${chat.title ? ` ("${chat.title}")` : ''}; other chats reach you with post_message to "${address(chat)}". The founder's page lists you by yourself.${chat.id === cfg.commanderChat ? ' You are the commander: what the founder types on the page reaches you here.' : ' If this chat is the founder\'s commander, call name_chat with this id and commander: true once.'}`;
+    if (chat) additionalContext += `\n\nThis chat's war-room id: ${chat.id}${chat.title ? ` ("${chat.title}")` : ''}; other chats reach you with post_message to "${address(chat)}". The founder's page lists you by yourself.${chat.id === cfg.commanderChat ? ' You are the commander: what the founder types on the page reaches you here.' : ' If this chat is the founder\'s commander, the founder runs /war-room in it once (or the chat calls name_chat with this id and commander: true).'}`;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
     break;
   }
@@ -750,6 +755,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
     const input = hookInput();
     try {
       const room = roomFor(input, store);
+      try { claimCommander(room, input, event); } catch {}
       if (!room.exists()) break;
       const chat = seeChat(room, input, event);
       if (!chat || !['prompt', 'stop'].includes(event)) break;

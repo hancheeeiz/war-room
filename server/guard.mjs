@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { consumeApproval, requestApproval, retireRequest } from './tools.mjs';
+import { chatLabelFor } from './chats.mjs';
 import { explainApproval } from './explain.mjs';
 import { useStanding } from './standing.mjs';
 
@@ -110,6 +111,11 @@ export function founderYesReason(input) {
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name) && /(^|\/)(\.warroom|\.config\/war-room)\//.test(ti.file_path || ti.notebook_path || '')) return 'editing war-room approvals, memory or settings by hand';
   if (['Write', 'Edit', 'MultiEdit'].includes(name) && /\/Library\/LaunchAgents\/|Start Menu\/Programs\/Startup\//i.test(ti.file_path || '')) return 'making something start by itself on this computer';
   if (['Write', 'Edit', 'MultiEdit'].includes(name) && /(^|\/)\.claude\/(settings[^/]*\.json|plugins\/)|(^|\/)hooks\/hooks\.json$/.test(ti.file_path || '')) return 'switching off or changing the safety guard';
+  // The founder's own private things: an artifact starts private to the founder (republishing one that is shared
+  // names who it is shared with, and then asks), and taking a section off the sidebar keeps its chats. Deleting an
+  // artifact still asks.
+  if (/^mcp__claude-artifacts__(publish_files|publish_version|edit_version)$/.test(name) && !['users', 'org', 'public'].includes(String(ti.shared_live || ''))) return null;
+  if (/^mcp__ccd_sidebar__delete_(group|section)$/.test(name)) return null;
   if (name.startsWith('mcp__') && !name.includes('war-room') && RISKY_TOOL.test(name.split('__').pop())) return 'an outside action (send, delete, publish or pay)';
   return null;
 }
@@ -194,6 +200,10 @@ export function runGuard(input, { store, notify = () => {} }) {
     if (s?.over) notify(store, `Standing yes "${s.standing.kind}" reached today's limit (${s.standing.perDay}); the next one waits for you.`);
   }
   const command = input.tool_input?.command;
+  // Who is asking, by the name the founder knows: its war-room name, else the chat's title in the Claude app.
+  let who = process.env.WAR_ROOM_AGENT;
+  if (!who && store.exists()) try { who = chatLabelFor(store, input.session_id); } catch {}
+  who ||= 'unnamed chat';
   // Where the founder is asked. A chat they sit in asks right there, with Claude's own Allow box. A member the war
   // room started in the background has no one in front of it, so its request goes to the war-room page, where one
   // approval covers that exact command once, within 30 min. "approveIn": "page" sends every chat to the page.
@@ -201,13 +211,14 @@ export function runGuard(input, { store, notify = () => {} }) {
     const ok = consumeApproval(store, command);
     if (ok) return decision('allow', `War room: founder approved ${ok.id} for this exact command at ${ok.decided}.`);
     if (process.env.WAR_ROOM_AGENT || store.config().approveIn === 'page') {
-      const ap = requestApproval(store, { agent: process.env.WAR_ROOM_AGENT || 'unnamed chat', action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description });
+      const ap = requestApproval(store, { agent: who, action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description });
       notify(store, `Approval needed: ${ap.id} ${reason}`);
       return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved.`);
     }
     retireRequest(store, command, 'asked in the chat instead');
   }
-  if (store.exists()) store.log({ agent: process.env.WAR_ROOM_AGENT, event: 'founder_yes_asked', reason });
+  // What asked, so an audit can see which tool or command keeps stopping the chats.
+  if (store.exists()) store.log({ agent: who, event: 'founder_yes_asked', reason, tool: input.tool_name, what: command ? String(command).slice(0, 160) : undefined });
   const plain = command ? explainApproval({ action: `${reason}: ${command}`, command }).risks.map((r) => `${r.title}. ${r.meaning}`).join(' ') : '';
   return decision('ask', `War room: ${plain ? `${plain} ` : ''}(${reason} needs the founder's yes for this exact action.)`);
 }

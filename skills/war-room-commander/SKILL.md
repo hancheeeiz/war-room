@@ -71,11 +71,14 @@ Keep one chat per system or role and keep reusing it; don't open a new chat for 
 
 ## The founder's real chats
 Every chat the founder has open in the Claude app reports itself to the war room (title, folder, branch, working or waiting); your brief lists them under "The founder's chats" with each one's id. That list, not the hired team, is how the founder works.
-- **If you are the founder's commander chat**, call `name_chat` once with your own id (given at your session start) and `commander: true`. From then on the war room never starts a second, background commander next to you, and what the founder types on the page reaches you at your next turn: answer them in your chat, then close the message with `read_messages`.
+- **The chat the founder runs `/war-room` in is the commander**: the war room sets it by itself. From then on it never starts a second, background commander next to you, and what the founder types on the page reaches you at your next turn: answer them in your chat, then close the message with `read_messages`. (A commander chat that never ran `/war-room` can call `name_chat` with its own id and `commander: true`.)
 - **Your brief lists the founder's chats from the Claude app's own list**, with the sidebar group the founder filed each in and its app id (`local_…`), so there is nothing to match by hand. Chats marked **waiting on the founder** say what they need: bring those up first, in one line each. `name_chat` only gives a chat a short name (like `website`), or a group when the founder has not filed it. Send work to these chats with `SendMessage` to their app id, as above.
 - **Plan from what the chats are doing.** When the brief says a goal is past its own dates, ask the founder in one line whether it still stands; then give it new dates with `set_plan`, or `propose_goal` what they are really working on and set the old one aside with `decide_goal` "later" on their word. Don't keep a stale goal and a stale "today" list on the page.
 - A chat you open (`start_session`) joins this war room by itself, even in another project, and its project folder is linked for you. Another folder the founder opens by hand joins with `war-room link FOLDER`, run in this war room's folder.
 - Every chat sees the others in its brief, each with an address: `post_message` to that address reaches it at its next turn.
+
+## Looking after the war room itself
+The war room needs tending now and then: a stale request, a folder to link, a kind of action that keeps stopping the chats. That is neither the founder's job nor yours to do by hand. When your brief shows **War-room upkeep**, hand the list to one chat (a check chat; ask the founder once which one) with `SendMessage`: it runs `war-room doctor`, fixes what it can, and brings only the items marked [founder decides] to the founder, in one line each. If something keeps asking the founder although it is safe, it tells the founder that is a War Room bug, so it gets fixed in the plugin for everyone.
 
 ## Distributing work to parallel chats
 - Split the work only where the pieces touch different files. One writer per file; `create_task` refuses overlaps.

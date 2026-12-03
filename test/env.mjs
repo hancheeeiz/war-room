@@ -1,0 +1,6 @@
+// Loaded before every test file (npm test): the tests never read the Claude app's real chat list on this computer.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+if (!process.env.WAR_ROOM_APP_DIR) process.env.WAR_ROOM_APP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'war-room-noapp-'));

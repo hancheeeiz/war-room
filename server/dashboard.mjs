@@ -8,7 +8,7 @@ import { ensureToday, expireApprovals, studyProgress } from './tools.mjs';
 import { addonList } from './addons.mjs';
 import { explainApproval } from './explain.mjs';
 import { standingList } from './standing.mjs';
-import { appLink, chatList, commanderChat, pastDue } from './chats.mjs';
+import { address, appLink, chatList, commanderChat, pastDue } from './chats.mjs';
 import { blockedOnly, chains, dutyOf, isReady, stepState } from './relay.mjs';
 import { KNOWN, SKILL, SOURCE, installedSkills, skillUrl } from './skills.mjs';
 import path from 'node:path';
@@ -187,13 +187,17 @@ export function renderDashboard(store, { live = false } = {}) {
   const cmdRun = runs.filter((r) => r.name === cfg.commander).pop();
   const cmdBusy = cmdRun && runStatus(cmdRun) === 'running';
   // Each real chat opens in the Claude app; chats are grouped the way the commander filed them (else by folder).
-  const chatLabel = { working: 'Working now', idle: 'Waiting for you', quiet: 'Quiet for days', ended: 'Closed' };
+  const chatLabel = { working: 'Working now', needs: 'Needs you', review: 'Ready for you to check', idle: 'Waiting for you', quiet: 'Quiet for days', ended: 'Closed' };
+  const chatClass = { working: 's-working', needs: 's-check', review: 's-ready', idle: 's-duty' };
   const ago2 = (c) => ago(Date.now() - (c.lastMs || 0));
-  const opener = (c, cls, title) => (appLink(c) ? `<a class="${cls}" href="${esc(appLink(c))}" title="${title}">` : `<div class="${cls}">`);
+  const opener = (c, cls, title) => (appLink(c) ? `<a class="${cls}" href="${esc(appLink(c))}" title="${esc(title)}">` : `<div class="${cls}">`);
   const closer = (c) => (appLink(c) ? '</a>' : '</div>');
-  const chatNode = (c) => `${opener(c, `node chat s-${c.now === 'working' ? 'working' : c.now === 'idle' ? 'duty' : 'wait'}`, 'Open this chat in the Claude app')}
+  const chatNode = (c) => `${opener(c, `node chat ${chatClass[c.now] || 's-wait'}`, `Open this chat in the Claude app${c.openedBy ? ` · opened by ${c.openedBy}` : ''}`)}
       <span class="n-role">${esc(c.title || c.name || `Chat ${c.id.slice(0, 8)}`)}</span><span class="n-name">${esc(c.folder)}${c.branch ? ` · ${esc(c.branch)}` : ''}${c.name ? `<i>${esc(c.name)}</i>` : ''}</span>
-      <span class="n-state"><span class="dot"></span>${esc(chatLabel[c.now])} · ${esc(ago2(c))}</span>${closer(c)}`;
+      <span class="n-state"><span class="dot"></span>${esc(chatLabel[c.now] || c.now)} · ${esc(ago2(c))}</span>${c.needs ? `<span class="n-need">${esc(c.needs.slice(0, 110))}</span>` : ''}${closer(c)}`;
+  // Chats the app says are blocked on the founder, with what each one needs.
+  const needing = chats.filter((c) => c.now === 'needs');
+  const needsList = needing.length ? `<div class="needs"><div class="panel-k">${needing.length} chat${needing.length > 1 ? 's' : ''} waiting on you</div>${needing.map((c) => `<div class="need-row">${appLink(c) ? `<a href="${esc(appLink(c))}">${esc(c.title || address(c))}</a>` : `<b>${esc(c.title || address(c))}</b>`}${c.group ? ` <span class="grp">${esc(c.group)}</span>` : ''}<div class="meta">${esc(c.needs || '')}</div></div>`).join('')}</div>` : '';
   const others = chats.filter((c) => !c.commander);
   const groups = [];
   for (const c of others) { const k = c.group || String(c.folder).split(' · ')[0]; (groups.find((g) => g.k === k) || groups[groups.push({ k, list: [] }) - 1]).list.push(c); }
@@ -204,12 +208,13 @@ export function renderDashboard(store, { live = false } = {}) {
     : null;
   const board = `<section class="card board-card"><div class="card-h"><h2>Your team</h2><span class="meta">${workingCount} working · ${names.length + chats.length} chat${names.length + chats.length === 1 ? '' : 's'}</span></div>
     <p class="why">You only talk to the commander. It picks who does each job, checks the work, and tells you when something needs your yes. Tap anyone to talk to them directly.</p>
+    ${needsList}
     <div class="org">
       <div class="tier"><div class="node me"><span class="n-role">You</span><span class="n-name">the founder</span></div></div>
       ${cmdNode || `<div class="tier"><button type="button" class="node boss ${cmdBusy ? 's-working' : ''}" data-to="commander"><span class="n-role">Commander</span><span class="n-name">${esc(cfg.commander)} · plans, hands out work, checks it</span><span class="n-state"><span class="dot"></span>${cmdBusy ? 'Reading your message and routing it' : questions.length ? `Waiting on you (${questions.length} question${questions.length > 1 ? 's' : ''})` : reports.length ? `${reports.length} report${reports.length > 1 ? 's' : ''} to check` : 'Ready'}</span></button></div>`}
       ${nodes ? `<div class="tier team">${nodes}</div>` : ''}
       ${chatTiers}
-      ${!nodes && !chats.length ? '<p class="note center">No chats seen yet. Each chat you have open in Claude shows here after its next message (restart the Claude app once after updating the plugin).</p>' : ''}
+      ${!nodes && !chats.length ? '<p class="note center">No chats in this project yet. Every chat you open in the Claude app in this project\'s folder, or a folder linked to it (war-room link FOLDER), shows here.</p>' : ''}
     </div>
     ${chats.length ? `<p class="note">These are your own chats in the Claude app. Blue waits for you, green is working.${chats.some((c) => appLink(c)) ? ' Tap one to open it.' : ''}</p>` : ''}
     ${!cmdC && chats.length ? '<p class="note">None of these is set as the commander yet, so the war room may start a background commander of its own. Tell your commander chat: "call name_chat with your id and commander: true", or run <code>war-room commander --chat "part of its title"</code>.</p>' : ''}
@@ -367,6 +372,7 @@ export function renderDashboard(store, { live = false } = {}) {
   const pills = [
     questions.length + toApprove ? `<span class="pill warn">${questions.length + toApprove} waiting on you</span>` : '<span class="pill ok">Nothing waits on you</span>',
     `<span class="pill ${workingCount ? 'ok' : ''}">${workingCount} chat${workingCount === 1 ? '' : 's'} working</span>`,
+    needing.length ? `<span class="pill warn">${needing.length} chat${needing.length > 1 ? 's' : ''} need${needing.length > 1 ? '' : 's'} you</span>` : '',
     reports.length ? `<span class="pill">${reports.length} to check</span>` : '',
   ].join('');
 
@@ -497,6 +503,8 @@ ul.daily li{display:flex;gap:10px;align-items:flex-start;padding:6px 0}ul.daily 
 .region b{font-size:22px;font-family:var(--mono)}.region span{font-size:12px;color:var(--muted)}
 .region.t-bad b{color:var(--bad)}.region.t-warn b{color:var(--warn)}.region.t-ok b{color:var(--ok)}.region.t-accent b{color:var(--accent)}
 .dot.bad{background:var(--bad)}
+.n-need{display:block;font-size:12px;color:var(--warn);margin-top:3px;line-height:1.35}.s-check{border-color:#e2a64f88}.s-ready .n-state{color:#e8c27a}
+.needs{border:1px solid #e2a64f55;background:#e2a64f0d;border-radius:12px;padding:10px 14px;margin:6px 0 12px;display:grid;gap:8px}.needs .panel-k{color:var(--warn)}.need-row a{color:var(--ink);font-weight:600}.need-row .grp{font-size:12px;color:var(--muted)}
 .seats{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:12px}.pre{white-space:pre-wrap;font-size:13.5px}
 .hud-do{margin-top:4px;color:#ffb454;overflow-wrap:anywhere}.hud-last{margin-top:4px;color:var(--muted);overflow-wrap:anywhere}
 @keyframes pulse{50%{opacity:.35}}

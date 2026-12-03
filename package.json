@@ -1,6 +1,6 @@
 {
   "name": "war-room",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "private": true,
   "type": "module",
   "description": "Commander, long-term memory and MCP connector for parallel AI coding chats.",
@@ -9,7 +9,7 @@
     "war-room-mcp": "server/index.mjs"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --import ./test/env.mjs --test test/*.test.mjs"
   },
   "engines": {
     "node": ">=18"

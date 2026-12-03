@@ -771,9 +771,9 @@ If macOS asks to let it use your project folder, choose Allow.`);
   case 'chats': {
     // The founder's real chats, as the page shows them: war-room chats [--all]
     if (!store.exists()) { console.log('No war room here. Start one with /war-room.'); break; }
-    const list = chatList(store, { days: rest.includes('--all') ? 3650 : 7 });
-    if (!list.length) console.log('No chats seen yet. Each chat shows here after its next message (restart the Claude app once after updating the plugin).');
-    for (const c of list) console.log(`${c.now.padEnd(8)} ${c.label}${c.commander ? ' (commander)' : ''}${c.group ? ` · ${c.group}` : ''}\n         ${c.folder}${c.branch ? ` · ${c.branch}` : ''} · last ${c.last} · id ${c.id}`);
+    const list = chatList(store, { days: rest.includes('--all') ? 3650 : 14 });
+    if (!list.length) console.log('No chats in this project yet. Chats you open in the Claude app in this folder, or a linked one (war-room link FOLDER), show here.');
+    for (const c of list) console.log(`${c.now.padEnd(8)} ${c.label}${c.commander ? ' (commander)' : ''}${c.group ? ` · ${c.group}` : ''}\n         ${c.folder}${c.branch ? ` · ${c.branch}` : ''} · last ${c.last} · id ${c.id}${c.needs ? `\n         needs you: ${c.needs}` : ''}`);
     break;
   }
   case 'link': {

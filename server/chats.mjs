@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Store, now, userDir } from './store.mjs';
+import { Store, findRoot, now, userDir } from './store.mjs';
+import { appChats } from './appchats.mjs';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -15,8 +16,8 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const chatId = (s) => String(s || '').trim().replace(/^local_/, '');
 // How other chats reach this one through the war room (post_message "to"): its name, else the start of its id.
 export const address = (c) => c.name || c.id.slice(0, 8);
-// The Claude app keeps its own id for a chat ("local_…"), which is often not the session id the hooks see, and no
-// file maps one to the other. So a chat opens from the page only once the commander has given its app id (name_chat).
+// The Claude app keeps its own id for a chat ("local_…"), which is often not the session id the hooks see. The app's
+// own chat records give it (appchats.mjs); name_chat can still set it for a chat the app does not list.
 export const appLink = (c) => (c?.appId ? `claude://claude.ai/epitaxy/local_${chatId(c.appId)}` : null);
 
 // The title the Claude app shows for the chat: its transcript records each rename as a "custom-title" line. Only the
@@ -179,6 +180,13 @@ export function seeChat(store, input = {}, event) {
   return rec;
 }
 
+const stamp = (ms) => {
+  if (!ms) return 'never';
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
 // What a chat looks like right now. "working" left over from a crash or a closed app fades to "quiet" after 3 hours.
 export function chatState(c, nowMs = Date.now()) {
   const age = nowMs - (c.lastMs || 0);
@@ -187,33 +195,73 @@ export function chatState(c, nowMs = Date.now()) {
   return age < 3 * 24 * HOUR ? 'idle' : 'quiet';
 }
 
-export function chatList(store, { days = 7 } = {}) {
-  const cfg = store.config();
-  const cut = Date.now() - days * 24 * HOUR;
-  return Object.values(store.read('chats'))
-    .filter((c) => (c.lastMs || 0) >= cut || c.id === cfg.commanderChat)
-    .map((c) => ({ ...c, now: chatState(c), commander: c.id === cfg.commanderChat, label: c.name || c.title || `chat ${c.id.slice(0, 8)}` }))
-    .sort((a, b) => (b.commander - a.commander) || ((b.now === 'working') - (a.now === 'working')) || (b.lastMs || 0) - (a.lastMs || 0));
+// A chat as the page shows it, from what the hooks saw and the app's own record (either may be missing):
+// working · needs (blocked on the founder) · review (ready for the founder to look at) · idle · quiet · ended.
+function nowOf(h, a, nowMs) {
+  const hook = h ? chatState(h, nowMs) : null;
+  // The app wrote its end-of-turn note after the hook last saw the chat working: the turn is over.
+  const appClosed = a && !a.turnOpen && a.lastMs >= (h?.lastMs || 0);
+  if ((hook === 'working' && !appClosed) || (a?.turnOpen && nowMs - a.lastMs < 15 * MIN)) return 'working';
+  if (a?.status === 'blocked') return 'needs';
+  if (a?.status === 'review_ready') return 'review';
+  if (hook === 'ended' && !a) return 'ended';
+  const age = nowMs - Math.max(a?.lastMs || 0, h?.lastMs || 0);
+  return age < 3 * 24 * HOUR ? 'idle' : 'quiet';
 }
 
-// Find a chat by its id (with or without "local_"), a war-room name, or a piece of its title.
+// The founder's chats in this war room: every chat the Claude app lists whose folder belongs here (its own or a linked
+// folder), that joined it, or that one of those opened; plus chats only the hooks have seen (other apps). Archived
+// chats are left out. Sidebar groups come from the app; the commander's name_chat fills in where there is none.
+export function chatList(store, { days = 14 } = {}) {
+  const cfg = store.config();
+  const nowMs = Date.now();
+  const cut = nowMs - days * 24 * HOUR;
+  const hooks = store.read('chats');
+  const idx = readIndex();
+  const app = appChats();
+  const byApp = new Map(app.map((a) => [a.appId, a]));
+  const mine = new Map();
+  const roots = new Map();
+  const rootOf = (cwd) => { if (!roots.has(cwd)) roots.set(cwd, findRoot(cwd)); return roots.get(cwd); };
+  for (const a of app) if ((a.cwd && rootOf(a.cwd) === store.root) || (a.cliId && (hooks[a.cliId] || idx[a.cliId] === store.root)) || hooks[a.appId]) mine.set(a.appId, a);
+  for (let depth = 0; depth < 4; depth += 1) for (const a of app) if (!mine.has(a.appId) && a.openedBy && mine.has(a.openedBy)) mine.set(a.appId, a);
+  const gone = new Set(app.filter((a) => a.archived).flatMap((a) => [a.appId, a.cliId]).filter(Boolean));
+  const cmd = chatId(cfg.commanderChat);
+  const out = new Map();
+  for (const a of mine.values()) {
+    if (a.archived) continue;
+    const id = a.cliId || a.appId;
+    const h = hooks[id] || hooks[a.appId];
+    const cwd = a.cwd || h?.cwd || '';
+    out.set(id, { ...(h || {}), id, appId: a.appId, title: a.title || h?.title || null, cwd, folder: folderLabel(cwd), branch: a.branch || h?.branch || null, group: a.group || h?.group || null, lastMs: Math.max(a.lastMs, h?.lastMs || 0), openedBy: a.openedBy ? byApp.get(a.openedBy)?.title || null : null, needs: a.status === 'blocked' ? a.needs || 'waiting for the founder' : null, note: a.detail, now: nowOf(h, a, nowMs) });
+  }
+  for (const h of Object.values(hooks)) {
+    if (out.has(h.id) || gone.has(h.id) || (h.appId && gone.has(h.appId)) || [...out.values()].some((c) => c.appId === h.id)) continue;
+    out.set(h.id, { ...h, folder: h.folder || folderLabel(h.cwd), now: nowOf(h, null, nowMs) });
+  }
+  const order = { working: 0, needs: 1, review: 2 };
+  return [...out.values()]
+    .map((c) => ({ ...c, last: stamp(c.lastMs), commander: !!cmd && (c.id === cmd || c.appId === cmd), label: c.name || c.title || `chat ${c.id.slice(0, 8)}` }))
+    .filter((c) => c.lastMs >= cut || c.commander || c.now === 'working' || c.now === 'needs')
+    .sort((a, b) => (b.commander - a.commander) || ((order[a.now] ?? 9) - (order[b.now] ?? 9)) || (b.lastMs || 0) - (a.lastMs || 0));
+}
+
+// Find a chat by its id (with or without "local_"), its app id, a war-room name, or a piece of its title.
 export function findChat(store, ref) {
-  const chats = Object.values(store.read('chats'));
+  const chats = chatList(store, { days: 3650 });
   const r = chatId(ref);
-  const exact = chats.find((c) => c.id === r || (c.id.startsWith(r) && r.length >= 8) || c.name === ref);
+  const exact = chats.find((c) => c.id === r || c.appId === r || (r.length >= 8 && (c.id.startsWith(r) || c.appId?.startsWith(r))) || c.name === ref);
   if (exact) return exact;
   const hits = chats.filter((c) => (c.title || '').toLowerCase().includes(String(ref).toLowerCase()));
   if (hits.length > 1) throw new Error(`"${ref}" matches ${hits.length} chats (${hits.slice(0, 4).map((c) => c.title).join(' / ')}). Use the chat's id.`);
   return hits[0] || null;
 }
 
-// The commander's chat, while it is still around (seen in the last 3 days and not closed).
+// The commander's chat, while it is still around (not archived or closed, and active in the last 3 days).
 export function commanderChat(store) {
-  const id = store.config().commanderChat;
-  if (!id) return null;
-  const c = store.read('chats')[id];
-  if (!c || chatState(c) === 'ended' || Date.now() - (c.lastMs || 0) > 3 * 24 * HOUR) return null;
-  return c;
+  if (!store.config().commanderChat) return null;
+  const c = chatList(store, { days: 3 }).find((x) => x.commander);
+  return c && c.now !== 'ended' ? c : null;
 }
 
 export function setCommanderChat(store, id, by) {

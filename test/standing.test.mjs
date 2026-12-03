@@ -92,3 +92,17 @@ test('a chat asks for a standing yes; the founder\'s approval switches it on wit
   assert.equal(cli(dir, 'approve', '--id', ap.id, '--yes').status, 0);
   assert.equal(hook(dir, `${GMAIL}__reply`, { messageId: 'm1', body: 'x' }), 'allow');
 });
+
+test('Claude Code\'s own SendMessage between chats passes, and the hook is wired to see it', () => {
+  const dir = room();
+  assert.equal(hook(dir, 'SendMessage', { to: 'local_abc', message: 'task t3 is yours' }), 'allow');
+  const hooks = JSON.parse(fs.readFileSync(path.join(path.dirname(CLI), '..', 'hooks/hooks.json'), 'utf8'));
+  assert.match(hooks.hooks.PreToolUse[0].matcher, /(^|\|)SendMessage(\||$)/);
+});
+
+test('the commander\'s brief says how to hand out work without the founder\'s tap', () => {
+  const dir = room();
+  const r = cli(dir, 'brief', '--agent', 'commander');
+  assert.match(r.stdout, /starts without the founder's tap/);
+  assert.match(r.stdout, /start_worker/);
+});

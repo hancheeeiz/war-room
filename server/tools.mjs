@@ -316,6 +316,7 @@ export function brief(store, agent) {
   const inbox = allInbox.slice(-5);
   if (inbox.length) out.push('', `## Messages for you (${allInbox.length} open${allInbox.length > 5 ? '; newest 5 shown, read_messages for all' : ''})`, ...inbox.map((m) => `- #${m.id} from ${m.from} [${m.kind}]: ${m.text.slice(0, 200)}`));
   if (agent === cfg.commander) {
+    out.push('', 'Hand out work so it starts without the founder\'s tap: send it to a chat that already exists (SendMessage / post_message), or to a chat standing by (wait_for_work), or create_task + start_worker. Open a brand-new app chat only when none fits: started by you it becomes a card the founder must click.');
     const active = goals.filter((g) => !['done', 'dropped'].includes(g.status));
     if (active.length) out.push('', '## Goals', ...active.map((g) => { const p = progress(g, tasks, store.read('shelf')); return `- ${g.id} [${g.status}] ${g.title} — ${p.percent}% (${p.verifiedChecks} checks verified)${p.study ? `; founder has read ${p.study.read} of ${p.study.total} learning notes` : ''}`; }));
     const planned = active.filter((g) => g.milestones?.length);

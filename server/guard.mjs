@@ -57,10 +57,10 @@ const FOUNDER_YES = [
 ];
 const RISKY_TOOL = /(deploy|publish|delete|remove|trash|send_message|send_email|charge|payment|refund|purchase|transfer|forward)|^(reply|reply_all|reply_to_(message|email|thread)|send_reply)$/i;
 
-// Chats talking to each other is how the war room works, so it never waits for the founder: the Claude app's message
-// between the founder's own chats, and the war room's own message and hand-over tools. None of them can approve,
-// push, send outside or spend; those still ask.
-const CHAT_TO_CHAT = /^mcp__(ccd_session_mgmt__send_message|(plugin_war-room_)?war-room__(post_message|read_messages|wait_for_work|war_room_brief|get_task_packet|report_done|check_approval))$/;
+// Chats talking to each other is how the war room works, so it never waits for the founder: Claude Code's own
+// SendMessage and the Claude app's message between the founder's own chats, and the war room's own message and
+// hand-over tools. None of them can approve, push, send outside or spend; those still ask.
+const CHAT_TO_CHAT = /^(SendMessage|mcp__(ccd_session_mgmt__send_message|(plugin_war-room_)?war-room__(post_message|read_messages|wait_for_work|war_room_brief|get_task_packet|report_done|check_approval)))$/;
 export const isChatToChat = (name) => CHAT_TO_CHAT.test(String(name || ''));
 
 // Looking at the war room's files is fine; only changing them needs the founder. A plain ls/cat/head/tail/grep/wc

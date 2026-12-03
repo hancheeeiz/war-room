@@ -264,6 +264,35 @@ export function commanderChat(store) {
   return c && c.now !== 'ended' ? c : null;
 }
 
+// A chat by the name the founder knows it: the war-room name the commander gave it, else its title in the app.
+export function chatLabelFor(store, sessionId) {
+  const id = chatId(sessionId);
+  if (!ID.test(id)) return null;
+  const h = store.read('chats')[id];
+  if (h?.name || h?.title) return `chat "${h.name || h.title}"`;
+  const a = appChats().find((x) => x.cliId === id || x.appId === id);
+  return a?.title ? `chat "${a.title}"` : null;
+}
+
+// /war-room makes the chat it runs in the commander. The war room may not exist yet when the founder sends it (the
+// command creates it), so the chat is remembered for a few hours and made the commander once its war room is there.
+const COMMANDER_CMD = /^\s*\/(war-room:)?war-room(\s|$)/;
+export function claimCommander(store, input = {}, event) {
+  const id = chatId(input.session_id);
+  if (!ID.test(id)) return false;
+  const file = path.join(userDir(), 'commander-pending.json');
+  let pending = {};
+  try { pending = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  const save = () => { try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(pending)); } catch {} };
+  if (event === 'prompt' && typeof input.prompt === 'string' && COMMANDER_CMD.test(input.prompt)) { pending[id] = Date.now(); save(); }
+  for (const [k, at] of Object.entries(pending)) if (Date.now() - at > 6 * HOUR) { delete pending[k]; save(); }
+  if (!pending[id] || !store.exists()) return false;
+  delete pending[id];
+  save();
+  if (store.config().commanderChat !== id) setCommanderChat(store, id, 'war-room (/war-room was run in this chat)');
+  return true;
+}
+
 export function setCommanderChat(store, id, by) {
   const cfgFile = path.join(store.root, 'config.json');
   store.locked(() => {

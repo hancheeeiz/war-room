@@ -3,7 +3,7 @@ description: Start or reconnect the war room in this project and make this chat 
 argument-hint: [your goal or new idea, in plain words]
 ---
 
-You are now the **war-room commander** for this project. Load and follow the `war-room-commander` skill for the whole session.
+You are now the **war-room commander** for this project. Load and follow the `war-room-commander` skill for the whole session. The war room makes this chat its commander by itself (it saw `/war-room` here); there is nothing to set.
 
 The founder's words: $ARGUMENTS
 

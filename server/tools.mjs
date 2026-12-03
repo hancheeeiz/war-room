@@ -9,6 +9,7 @@ import { firstHeading, readShelfItem, resolveShelfPath } from './shelf.mjs';
 import { starterRules } from './starter-rules.mjs';
 import { STANDING_KINDS, standingSign } from './standing.mjs';
 import { address, chatList, findChat, pastDue, setCommanderChat } from './chats.mjs';
+import { upkeep, upkeepText } from './upkeep.mjs';
 import { MEMORY_KINDS, nextId, now, overlap, sameTopic, sign, verify, words } from './store.mjs';
 
 const str = (description) => ({ type: 'string', description });
@@ -326,7 +327,8 @@ export function brief(store, agent) {
     out.push('', 'Hand out work so it starts without the founder\'s tap: send it to a chat that already exists (SendMessage / post_message), or to a chat standing by (wait_for_work), or create_task + start_worker. Open a brand-new app chat only when none fits: started by you it becomes a card the founder must click.');
     const chats = realChats;
     if (chats.length) out.push('', `## The founder's chats (from the Claude app's own list, last 14 days; ${chats.filter((c) => c.now === 'working').length} working now, ${chats.filter((c) => c.now === 'needs').length} waiting on the founder)`, 'This is how the founder really works: titles, sidebar groups and app ids come from the app itself. Plan from what these chats are doing. name_chat only to give one a short name, or a group when the founder has not filed it.', ...chats.slice(0, 25).map((c) => `- ${c.now}${c.commander ? ' · YOU (commander)' : ''} · ${c.title || '(no title)'}${c.name ? ` [${c.name}]` : ''}${c.group ? ` · ${c.group}` : ''} · ${c.folder}${c.branch ? ` @ ${c.branch}` : ''}${c.openedBy ? ` · opened by "${c.openedBy}"` : ''}${c.needs ? ` · WAITING ON THE FOUNDER: ${c.needs}` : ''} · last ${c.last} · address "${address(c)}" · id ${c.id}${c.appId ? ` · app local_${c.appId}` : ' · not in the app list'}`), ...(chats.length > 25 ? [`- … ${chats.length - 25} more (war-room chats)`] : []));
-    if (!cfg.commanderChat) out.push('', 'No chat is set as the commander, so the war room may start a background commander next to you. If you are the founder\'s commander chat, call name_chat with your own id (from your session start) and commander: true.');
+    const care = upkeep(store);
+    if (care.length) out.push('', `## War-room upkeep (${care.length})`, 'Looking after the war room itself is not the founder\'s job and not yours to do by hand: hand this list to one chat (a check chat; ask the founder which, once) with SendMessage, and tell it to run war-room doctor and fix what it can. Only items marked [founder decides] go to the founder, in one line each.', ...upkeepText(care));
     const active = goals.filter((g) => !['done', 'dropped'].includes(g.status));
     const late = active.filter((g) => ['approved', 'active'].includes(g.status) && pastDue(g));
     if (late.length) out.push('', '## Goals past their own dates (the page marks them; bring them up to date)', ...late.map((g) => `- ${g.id} ${g.title}: last date ${pastDue(g)} has passed. Ask the founder in one line whether it still stands; then set new dates with set_plan, or propose_goal for what the chats are really working on now, and set the old one aside with decide_goal "later" (quote the founder\'s words).`));

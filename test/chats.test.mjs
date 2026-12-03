@@ -22,8 +22,8 @@ const env = { ...process.env, HOME, WAR_ROOM_HOME: path.join(HOME, '.config', 'w
 delete env.WAR_ROOM_AGENT;
 delete env.CLAUDE_PROJECT_DIR;
 
-const room = () => {
-  const dir = tmp('war-room-chats-');
+const room = (base) => {
+  const dir = base ? fs.mkdtempSync(path.join(base, 'war-room-chats-')) : tmp('war-room-chats-');
   spawnSync(process.execPath, [CLI, 'init', '--project', 'demo'], { cwd: dir, env: { ...env, WAR_ROOM_DIR: dir } });
   return dir;
 };
@@ -169,4 +169,46 @@ test('a goal whose dates have passed is marked, and the commander can set it asi
   const aside = call(dir, 'decide_goal', { agent: 'commander', goalId: 'g1', choice: 'later', founderWords: 'that launch is old, we work on the website now' });
   assert.equal(aside.status, 'later');
   assert.doesNotMatch(run(dir, ['brief', '--agent', 'commander']).stdout, /Goals past their own dates/);
+});
+
+test('a chat opened by a war-room chat joins that war room, even in another project, and links that project', () => {
+  // Both projects inside the home folder, as on the founder's computer (a link inside it never points outside it).
+  const dir = room(HOME);
+  const boss = chat(dir, '🧠 大佬');
+  run(dir, ['hook-chat', 'prompt'], boss);
+  // The new chat works in a new git project (inside the home folder), with no war room of its own.
+  const proj = path.join(HOME, `bot-${crypto.randomUUID().slice(0, 8)}`);
+  fs.mkdirSync(path.join(proj, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(proj, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  const kid = { session_id: crypto.randomUUID(), cwd: proj, transcript_path: path.join(dir, 'kid.jsonl') };
+  fs.writeFileSync(kid.transcript_path, `${JSON.stringify({ type: 'derived-from', v: 1, sessionId: kid.session_id, sessions: [{ type: 'claude_code_session', id: boss.session_id, via: 'launch', started: kid.session_id }] })}\n${JSON.stringify({ type: 'custom-title', customTitle: '🤖 Discord bot', sessionId: kid.session_id })}\n`);
+  const start = run(proj, ['hook-session-start'], kid, { WAR_ROOM_DIR: proj });
+  const ctx = JSON.parse(start.stdout).hookSpecificOutput.additionalContext;
+  assert.match(ctx, /WAR ROOM · demo/);
+  assert.match(ctx, /Other chats in this war room/);
+  assert.match(ctx, /🧠 大佬/);
+  assert.equal(chats(dir)[kid.session_id].title, '🤖 Discord bot');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(proj, '.warroom', 'link.json'), 'utf8')).root, path.join(dir, '.warroom'));
+  // The war-room tools in that chat now find the same war room.
+  assert.match(run(proj, ['call', 'war_room_status', '{}'], undefined, { WAR_ROOM_DIR: proj }).stdout, /"goals"/);
+  // A message to its address reaches it at its next message.
+  call(dir, 'post_message', { agent: 'commander', to: kid.session_id.slice(0, 8), kind: 'request', text: 'add the /rank command' });
+  assert.match(JSON.parse(run(proj, ['hook-chat', 'prompt'], kid, { WAR_ROOM_DIR: proj }).stdout).hookSpecificOutput.additionalContext, /add the \/rank command/);
+  // The commander's brief shows how to reach it.
+  assert.match(run(dir, ['brief', '--agent', 'commander']).stdout, new RegExp(`🤖 Discord bot.*address "${kid.session_id.slice(0, 8)}"`));
+});
+
+test('a chat nobody in a war room opened stays out, and the home folder is never linked', () => {
+  const dir = room();
+  const loose = { session_id: crypto.randomUUID(), cwd: HOME, transcript_path: path.join(dir, 'loose.jsonl') };
+  fs.writeFileSync(loose.transcript_path, `${JSON.stringify({ type: 'derived-from', v: 1, sessionId: loose.session_id, sessions: [{ type: 'claude_code_session', id: crypto.randomUUID(), via: 'launch' }] })}\n`);
+  assert.equal(run(HOME, ['hook-session-start'], loose, { WAR_ROOM_DIR: HOME }).stdout, '');
+  // Opened by a war-room chat but working in the home folder itself: it joins, but nothing is written there.
+  const boss = chat(dir, '🧠 大佬');
+  run(dir, ['hook-chat', 'prompt'], boss);
+  const kid = { ...loose, session_id: crypto.randomUUID(), transcript_path: path.join(dir, 'kid2.jsonl') };
+  fs.writeFileSync(kid.transcript_path, `${JSON.stringify({ type: 'derived-from', v: 1, sessionId: kid.session_id, sessions: [{ type: 'claude_code_session', id: boss.session_id, via: 'launch' }] })}\n`);
+  run(HOME, ['hook-chat', 'prompt'], kid, { WAR_ROOM_DIR: HOME });
+  assert.ok(chats(dir)[kid.session_id]);
+  assert.equal(fs.existsSync(path.join(HOME, '.warroom')), false);
 });

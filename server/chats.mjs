@@ -6,13 +6,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { now } from './store.mjs';
+import { Store, now, userDir } from './store.mjs';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const chatId = (s) => String(s || '').trim().replace(/^local_/, '');
+// How other chats reach this one through the war room (post_message "to"): its name, else the start of its id.
+export const address = (c) => c.name || c.id.slice(0, 8);
 // The Claude app keeps its own id for a chat ("local_…"), which is often not the session id the hooks see, and no
 // file maps one to the other. So a chat opens from the page only once the commander has given its app id (name_chat).
 export const appLink = (c) => (c?.appId ? `claude://claude.ai/epitaxy/local_${chatId(c.appId)}` : null);
@@ -65,6 +67,84 @@ export function folderLabel(cwd) {
   return m ? `${path.basename(m[1])} · ${m[2]}` : path.basename(p) || p.replace(os.homedir(), '~');
 }
 
+// ── Which war room a chat belongs to ─────────────────
+// Each chat the war room has seen is noted in the user folder (session id → war room). A new chat in a folder with no
+// war room of its own joins the war room of the chat that opened it: the Claude app writes "derived-from … via launch"
+// with that chat's session id at the top of the new chat's transcript.
+const indexFile = () => path.join(userDir(), 'chat-rooms.json');
+const readIndex = () => { try { return JSON.parse(fs.readFileSync(indexFile(), 'utf8')); } catch { return {}; } };
+
+function indexChat(id, root) {
+  const idx = readIndex();
+  if (idx[id] === root) return;
+  delete idx[id];
+  idx[id] = root;
+  const keys = Object.keys(idx);
+  for (const k of keys.slice(0, Math.max(0, keys.length - 3000))) delete idx[k];
+  const tmp = `${indexFile()}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(idx));
+  fs.renameSync(tmp, indexFile());
+}
+
+export function launchedBy(transcript) {
+  if (!transcript || typeof transcript !== 'string') return null;
+  let fd;
+  try {
+    fd = fs.openSync(transcript, 'r');
+    const buf = Buffer.alloc(64 * 1024);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    for (const line of buf.subarray(0, n).toString('utf8').split('\n')) {
+      if (!line.includes('"derived-from"')) continue;
+      try {
+        const from = (JSON.parse(line).sessions || []).find((x) => x.via === 'launch' && ID.test(chatId(x.id)));
+        if (from) return chatId(from.id);
+      } catch {}
+    }
+  } catch {} finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
+  return null;
+}
+
+// The project folder a chat works in, when it is safe to link it: a git project inside the home folder (for a
+// worktree, the project it belongs to). Never the home folder itself or anything above it.
+export function projectFolder(cwd) {
+  const home = os.homedir();
+  let dir = path.resolve(String(cwd || ''));
+  const wt = dir.match(/^(.*)\/\.claude\/worktrees\/[^/]+/);
+  if (wt) dir = wt[1];
+  for (;;) {
+    if (!dir.startsWith(`${home}${path.sep}`)) return null;
+    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    const up = path.dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+}
+
+// The war room for a hook call: the folder's own (or linked) one, else the one this chat already belongs to, else the
+// one of the chat that opened it. A chat that joins this way also links its project folder, so the chats opened there
+// later, and the war-room tools in this chat, find the same war room.
+export function roomFor(input = {}, store = new Store()) {
+  if (store.exists()) return store;
+  const id = chatId(input.session_id);
+  if (!ID.test(id)) return store;
+  const idx = readIndex();
+  let root = idx[id];
+  let parent = null;
+  if (!root) { parent = launchedBy(input.transcript_path); root = parent && idx[parent]; }
+  if (!root || !fs.existsSync(path.join(root, 'config.json'))) return store;
+  const room = new Store(root);
+  if (parent) {
+    indexChat(id, root);
+    const from = room.read('chats')[parent];
+    room.log({ agent: 'war-room', event: 'chat_joined', id, text: `opened by ${from?.title || parent}${input.cwd ? ` in ${folderLabel(input.cwd)}` : ''}` });
+    const project = projectFolder(input.cwd);
+    if (project && !fs.existsSync(path.join(project, '.warroom'))) {
+      try { linkFolder(room, project, { by: 'war-room (a chat opened by a war-room chat works here)' }); } catch {}
+    }
+  }
+  return room;
+}
+
 // Called from the hooks. event: start | prompt | tool | stop | end. Returns the chat's record (or null).
 export function seeChat(store, input = {}, event) {
   const id = chatId(input.session_id);
@@ -95,6 +175,7 @@ export function seeChat(store, input = {}, event) {
     return c;
   });
   if (tookOver && store.config().commanderChat === tookOver) setCommanderChat(store, id, 'war-room (same chat, new session)');
+  try { indexChat(id, store.root); } catch {}
   return rec;
 }
 
@@ -119,7 +200,7 @@ export function chatList(store, { days = 7 } = {}) {
 export function findChat(store, ref) {
   const chats = Object.values(store.read('chats'));
   const r = chatId(ref);
-  const exact = chats.find((c) => c.id === r || c.id.startsWith(r) && r.length >= 8 || c.name === ref);
+  const exact = chats.find((c) => c.id === r || (c.id.startsWith(r) && r.length >= 8) || c.name === ref);
   if (exact) return exact;
   const hits = chats.filter((c) => (c.title || '').toLowerCase().includes(String(ref).toLowerCase()));
   if (hits.length > 1) throw new Error(`"${ref}" matches ${hits.length} chats (${hits.slice(0, 4).map((c) => c.title).join(' / ')}). Use the chat's id.`);
@@ -149,8 +230,7 @@ export function setCommanderChat(store, id, by) {
 // commander's inbox. Each is handed over once per chat.
 export function undelivered(store, chat, { founderOnly = false } = {}) {
   const cfg = store.config();
-  const names = new Set([chat.name, chat.id === cfg.commanderChat ? cfg.commander : null, chat.id === cfg.commanderChat ? 'commander' : null].filter(Boolean));
-  if (!names.size) return [];
+  const names = new Set([chat.name, chat.id, chat.id.slice(0, 8), chat.id === cfg.commanderChat ? cfg.commander : null, chat.id === cfg.commanderChat ? 'commander' : null].filter(Boolean));
   return store.read('messages').filter((m) => m.open && names.has(m.to) && !(m.deliveredTo || []).includes(chat.id) && (!founderOnly || m.from === 'founder'));
 }
 
@@ -171,7 +251,7 @@ export function deliveryText(msgs, { stopping = false } = {}) {
 }
 
 // Other folders whose chats report to this war room: each holds .warroom/link.json pointing here.
-export function linkFolder(store, folder) {
+export function linkFolder(store, folder, { by = 'founder (cli)' } = {}) {
   const dir = path.resolve(folder);
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`No folder ${dir}.`);
   if (path.resolve(dir, '.warroom') === store.root) throw new Error('That is this war room\'s own folder.');
@@ -186,7 +266,7 @@ export function linkFolder(store, folder) {
     cfg.linked = [...new Set([...(cfg.linked || []), dir])];
     fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2));
   });
-  store.log({ agent: 'founder (cli)', event: 'folder_linked', text: dir });
+  store.log({ agent: by, event: 'folder_linked', text: dir });
   return dir;
 }
 

@@ -8,7 +8,7 @@ import { installedSkills, matchSkills, searchCatalogue, skillsText, suggest } fr
 import { firstHeading, readShelfItem, resolveShelfPath } from './shelf.mjs';
 import { starterRules } from './starter-rules.mjs';
 import { STANDING_KINDS, standingSign } from './standing.mjs';
-import { chatList, findChat, pastDue, setCommanderChat } from './chats.mjs';
+import { address, chatList, findChat, pastDue, setCommanderChat } from './chats.mjs';
 import { MEMORY_KINDS, nextId, now, overlap, sameTopic, sign, verify, words } from './store.mjs';
 
 const str = (description) => ({ type: 'string', description });
@@ -312,14 +312,20 @@ export function brief(store, agent) {
   } else if (agent !== cfg.commander) {
     out.push('', 'No task for you yet. Call get_task_packet, or wait for the commander.');
   }
-  if (agent && agent !== cfg.commander && !me && !['founder'].includes(agent)) out.push('', `You ("${agent}") are not on the team, so the war room cannot hand you work or start you. Tell the commander (post_message) which role you play; it hires you, then gives you tasks.`);
+  const realChats = chatList(store);
+  const isChat = realChats.some((c) => address(c) === agent);
+  if (agent && agent !== cfg.commander && !isChat && !me && !['founder'].includes(agent)) out.push('', `You ("${agent}") are not on the team, so the war room cannot hand you work or start you. Tell the commander (post_message) which role you play; it hires you, then gives you tasks.`);
   const allInbox = messages.filter((m) => m.open && (m.to === agent || m.to === 'all'));
   const inbox = allInbox.slice(-5);
   if (inbox.length) out.push('', `## Messages for you (${allInbox.length} open${allInbox.length > 5 ? '; newest 5 shown, read_messages for all' : ''})`, ...inbox.map((m) => `- #${m.id} from ${m.from} [${m.kind}]: ${m.text.slice(0, 200)}`));
+  if (agent !== cfg.commander && realChats.length) {
+    const others = realChats.filter((c) => address(c) !== agent && c.now !== 'ended');
+    if (others.length) out.push('', `## Other chats in this war room (${others.filter((c) => c.now === 'working').length} working now)`, 'Reach one with SendMessage to its app id (local_…) when you have it, or post_message to its address: it gets the message at its next turn. Ask the commander when you are not sure who owns something.', ...others.slice(0, 15).map((c) => `- ${c.commander ? 'COMMANDER · ' : ''}${c.title || '(no title)'}${c.group ? ` · ${c.group}` : ''} · ${c.now} · address "${address(c)}"${c.appId ? ` · app local_${c.appId}` : ''}`), ...(others.length > 15 ? [`- … ${others.length - 15} more`] : []));
+  }
   if (agent === cfg.commander) {
     out.push('', 'Hand out work so it starts without the founder\'s tap: send it to a chat that already exists (SendMessage / post_message), or to a chat standing by (wait_for_work), or create_task + start_worker. Open a brand-new app chat only when none fits: started by you it becomes a card the founder must click.');
-    const chats = chatList(store);
-    if (chats.length) out.push('', `## The founder's chats (from the Claude app, last 7 days; ${chats.filter((c) => c.now === 'working').length} working now)`, 'This is how the founder really works. Give each a name, the group it belongs to and its app id (the "local_…" id from the app\'s session list, matched by title) with name_chat, once; then plan from what these chats are doing.', ...chats.slice(0, 25).map((c) => `- ${c.now}${c.commander ? ' · YOU (commander)' : ''} · ${c.title || '(no title)'}${c.name ? ` [${c.name}]` : ''}${c.group ? ` · ${c.group}` : ''} · ${c.folder}${c.branch ? ` @ ${c.branch}` : ''} · last ${c.last} · id ${c.id}${c.appId ? ` · app local_${c.appId}` : ' · app id not set'}`), ...(chats.length > 25 ? [`- … ${chats.length - 25} more (war-room chats)`] : []));
+    const chats = realChats;
+    if (chats.length) out.push('', `## The founder's chats (from the Claude app, last 7 days; ${chats.filter((c) => c.now === 'working').length} working now)`, 'This is how the founder really works. Give each a name, the group it belongs to and its app id (the "local_…" id from the app\'s session list, matched by title) with name_chat, once; then plan from what these chats are doing.', ...chats.slice(0, 25).map((c) => `- ${c.now}${c.commander ? ' · YOU (commander)' : ''} · ${c.title || '(no title)'}${c.name ? ` [${c.name}]` : ''}${c.group ? ` · ${c.group}` : ''} · ${c.folder}${c.branch ? ` @ ${c.branch}` : ''} · last ${c.last} · address "${address(c)}" · id ${c.id}${c.appId ? ` · app local_${c.appId}` : ' · app id not set'}`), ...(chats.length > 25 ? [`- … ${chats.length - 25} more (war-room chats)`] : []));
     if (!cfg.commanderChat) out.push('', 'No chat is set as the commander, so the war room may start a background commander next to you. If you are the founder\'s commander chat, call name_chat with your own id (from your session start) and commander: true.');
     const active = goals.filter((g) => !['done', 'dropped'].includes(g.status));
     const late = active.filter((g) => ['approved', 'active'].includes(g.status) && pastDue(g));

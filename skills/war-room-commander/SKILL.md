@@ -107,6 +107,8 @@ The plugin's guard hook asks before the common forms of these. Treat anything si
 - In a chat the founder is in, run a risky shell command directly: the guard opens Claude's Allow box there, and that tap is the yes. Say in the command's description, in a few plain words, what it does. Do not also file `request_approval` or send them to the page.
 - A risky step the guard may not catch still needs their yes first: ask in the chat and wait.
 - In the background, or when the founder is away, the request goes to the war-room page (`request_approval` / `check_approval`).
+- Chats talk to each other freely: the Claude app's messages between the founder's chats and the war room's own message tools never wait for a yes. Use them; do not ask the founder to pass messages on.
+- When the same kind of action keeps waiting on the founder, ask once for a **standing yes** instead: `request_approval` with `"standing": "email-replies"` lets chats answer people who emailed first (a reply in the thread, to the sender only, no files), up to 50 a day, until the founder switches it off. Answer email with the mail connector's reply tool, never a new message, so the standing yes covers it. Never promise money, terms, valuations or dates in an email the founder has not seen: say they will follow up.
 
 ## Taking over as commander
 The memory lives in files, not in any chat, so a new chat can take over as commander at any time (the old one compacted, died, or the founder simply opened a new one). Before anything else: call `war_room_brief` as `commander`, look at the reports waiting, the stale tasks and the open founder questions, and tell the founder in three lines where things stand. Continue the approved plan; never re-judge or re-plan what the founder already approved.

@@ -179,7 +179,23 @@ Agents can ask (`request_approval`) and check (`check_approval`), but no tool le
 - **A team member working in the background** has no one in front of it, so the guard blocks the command and files a request on the page (`"remoteApprovals": true` in `.warroom/config.json`, on by default). Once you approve it, that **exact** command may run **once**, within 30 minutes. A changed command needs a new approval, and a request left for a day expires.
 - To get every chat's requests on the page (to approve from your phone), add `"approveIn": "page"` to that file.
 
-Nothing is ever approved automatically: only your Allow in the chat, a tap on Approve (confirmed once more on the page) or `war-room approve --yes` counts.
+Nothing is ever approved without you: only your Allow in the chat, a tap on Approve (confirmed once more on the page), `war-room approve --yes`, or a standing yes you gave yourself counts.
+
+**Chats talk to each other without asking you.** Messages between your own chats (the Claude app's chat-to-chat message, and the war room's `post_message`, `read_messages`, `wait_for_work` and hand-over tools) go straight through, so a chain of chats keeps working while you are away. Sending outside, deleting, pushing and paying still ask.
+
+**Standing yes: say yes once to a whole kind of action.** Some actions are safe to let chats repeat while you are out, and waiting for your tap costs you more than it protects. Switch one on in the terminal, or approve a chat's `request_approval` with `"standing"` on the page:
+
+```bash
+war-room allow                                  # what is on, and how much of today's limit is used
+war-room allow email-replies --per-day 50 --yes # on
+war-room allow email-replies --off              # off
+```
+
+| Standing yes | What chats may do without asking | Still asks you |
+|---|---|---|
+| `email-replies` | Answer an email someone sent you, with the mail connector's reply tool: same thread, to that sender only | New emails, forwards, reply-all, changed or added recipients, attachments, and anything past the daily limit (default 50) |
+
+Each use is logged and sent to your notifier, and the page shows what is on under **Standing yes**. A standing yes is signed with your computer's key like any approval: a chat cannot switch one on (the guard asks before `war-room allow`), and a hand-edited one does not count. Kinds are defined in the plugin's code, so a project cannot make one wider. Email replies go out with nobody reading them first: tell the chat that answers them what it may and may not say (for example, never promise money, terms or dates).
 
 `notifyCommand` (any shell command, given the message as its argument, e.g. a push script) goes in `~/.config/war-room/config.json`.
 

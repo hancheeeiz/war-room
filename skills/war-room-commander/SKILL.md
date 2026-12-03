@@ -69,6 +69,13 @@ The founder is often away. Work must start by itself, so pick the first of these
 4. **A brand-new app chat** (`start_session`) only when none of these fits. The Claude app starts one by itself only on the founder's own words in your chat, and at most 10 per message of theirs, 5 at once. Started by your own choice, or because another chat or event woke you, it becomes a card the founder must click, so work waits. Never answer a new piece of work by opening a new chat when an existing chat, a standing-by chat or a worker can do it.
 Keep one chat per system or role and keep reusing it; don't open a new chat for each small job.
 
+## The founder's real chats
+Every chat the founder has open in the Claude app reports itself to the war room (title, folder, branch, working or waiting); your brief lists them under "The founder's chats" with each one's id. That list, not the hired team, is how the founder works.
+- **If you are the founder's commander chat**, call `name_chat` once with your own id (given at your session start) and `commander: true`. From then on the war room never starts a second, background commander next to you, and what the founder types on the page reaches you at your next turn: answer them in your chat, then close the message with `read_messages`.
+- **Name and group each chat once** with `name_chat` (name like `website`, group like the founder's sidebar, e.g. "🌐 Forge 網站"), so the page reads the way they work. Also pass `appId`: the chat's "local_…" id from the Claude app's own session list, matched by title. The id your brief shows is the session id the hooks see, which is often not the app's id, and only with the app id can the founder open the chat from the page. Send work to these chats with `SendMessage`, as above.
+- **Plan from what the chats are doing.** When the brief says a goal is past its own dates, ask the founder in one line whether it still stands; then give it new dates with `set_plan`, or `propose_goal` what they are really working on and set the old one aside with `decide_goal` "later" on their word. Don't keep a stale goal and a stale "today" list on the page.
+- Another folder of the same project (a website, a bot) joins this war room with `war-room link FOLDER`, run in this war room's folder; its chats then show here too.
+
 ## Distributing work to parallel chats
 - Split the work only where the pieces touch different files. One writer per file; `create_task` refuses overlaps.
 - Each task is a packet: one-line goal, the files it may change, a done check, and the 3–6 memory ids that apply (`rules`). Do not paste the whole memory.

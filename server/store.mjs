@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const FILES = { memory: [], goals: [], tasks: [], messages: [], approvals: [], runs: [], debates: [], team: [], shelf: [], addons: [], duty: {}, progress: {}, skills: [] };
+const FILES = { memory: [], goals: [], tasks: [], messages: [], approvals: [], runs: [], debates: [], team: [], shelf: [], addons: [], duty: {}, progress: {}, skills: [], chats: {} };
 
 export const MEMORY_KINDS = ['rule', 'never', 'decision', 'pref', 'fact', 'problem', 'idea', 'todo', 'question'];
 
@@ -13,11 +13,23 @@ export function findRoot(start = process.env.WAR_ROOM_DIR || process.env.CLAUDE_
   let dir = path.resolve(start);
   const home = os.homedir();
   for (;;) {
-    if (fs.existsSync(path.join(dir, '.warroom'))) return path.join(dir, '.warroom');
+    if (fs.existsSync(path.join(dir, '.warroom'))) return linkedRoot(path.join(dir, '.warroom'));
     const up = path.dirname(dir);
     if (up === dir || dir === home) return path.join(path.resolve(start), '.warroom');
     dir = up;
   }
+}
+
+// Another folder of the same project (a website, a bot) points at the main war room with .warroom/link.json, so its
+// chats show on the same page. Only a real war room (one with config.json) inside the home folder is followed.
+function linkedRoot(root) {
+  if (fs.existsSync(path.join(root, 'config.json'))) return root;
+  try {
+    const target = path.resolve(JSON.parse(fs.readFileSync(path.join(root, 'link.json'), 'utf8')).root);
+    const home = os.homedir();
+    if (path.basename(target) === '.warroom' && fs.existsSync(path.join(target, 'config.json')) && (target.startsWith(`${home}${path.sep}`) || !root.startsWith(`${home}${path.sep}`))) return target;
+  } catch {}
+  return root;
 }
 
 // Per-user secrets live outside every project, so a cloned or downloaded project can never carry them.

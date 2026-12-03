@@ -3,6 +3,15 @@
     "SessionStart": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs\" hook-session-start" }] }
     ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs\" hook-chat prompt" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs\" hook-chat stop" }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs\" hook-chat end" }] }
+    ],
     "PreToolUse": [
       { "matcher": "Bash|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|SendMessage|mcp__.*", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/guard.mjs\"" }] }
     ]

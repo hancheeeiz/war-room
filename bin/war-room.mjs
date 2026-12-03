@@ -12,12 +12,15 @@ import { runGuardSafely } from '../server/guard.mjs';
 import { notify } from '../server/notify.mjs';
 import { STANDING_KINDS, grantStanding, revokeStanding, standingList } from '../server/standing.mjs';
 import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
+import { chatList, deliveryText, findChat, linkFolder, markDelivered, seeChat, setCommanderChat, undelivered } from '../server/chats.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
 import { autoRemember, brief, callTool, dailyCheck, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name, dflt) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : dflt; };
 const store = new Store();
+// What Claude Code passes a hook on stdin (session id, transcript, folder). Empty when run by hand.
+const hookInput = () => { try { return process.stdin.isTTY ? {} : JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { return {}; } };
 
 // One stale pass: post an inbox alert to the commander for every silent claimed task (deduped).
 function checkStale(store) {
@@ -649,6 +652,16 @@ If macOS asks to let it use your project folder, choose Allow.`);
     // Which chat is the commander's brain: war-room commander [--agent claude|codex|gemini|cursor] [--model name]
     if (!store.exists()) { console.log('No war room here. Start one with /war-room.'); break; }
     const { commanderBrain, recipes } = await import('../server/agents.mjs');
+    if (flag('chat') || rest.includes('--no-chat')) {
+      // Make one of the founder's own chats the commander: war-room commander --chat ID (or a piece of its title)
+      try {
+        const c = rest.includes('--no-chat') ? null : findChat(store, flag('chat'));
+        if (!c && !rest.includes('--no-chat')) throw new Error(`No chat "${flag('chat')}" seen yet. Send it one message, then try again (war-room chats lists them).`);
+        setCommanderChat(store, c?.id, 'founder (cli)');
+        console.log(c ? `The commander is now your chat "${c.title || c.id}". The war room no longer starts a background commander while that chat is around; what you type on the page reaches it at its next turn.` : 'No commander chat: the war room may start a background commander again.');
+      } catch (e) { console.error(e.message); process.exitCode = 1; }
+      break;
+    }
     const a = flag('agent'), m = flag('model');
     if (a || m) {
       if (a && !(recipes()[a] || {}).work) { console.error(`"${a}" cannot run background work. Pick one of: ${Object.entries(recipes()).filter(([, v]) => v.work).map(([k]) => k).join(', ')}.`); process.exitCode = 1; break; }
@@ -694,8 +707,53 @@ If macOS asks to let it use your project folder, choose Allow.`);
   case 'hook-session-start': {
     // Silent when the project has no war room: no clear goal, no war room.
     if (!store.exists()) break;
-    const additionalContext = brief(store, process.env.WAR_ROOM_AGENT || 'unnamed chat (set WAR_ROOM_AGENT, or use the name the commander gave you)');
+    const input = hookInput();
+    let chat = null;
+    try { chat = seeChat(store, input, 'start'); } catch {}
+    const cfg = store.config();
+    const me = chat?.id === cfg.commanderChat ? cfg.commander : chat?.name || process.env.WAR_ROOM_AGENT;
+    let additionalContext = brief(store, me || 'unnamed chat (set WAR_ROOM_AGENT, or use the name the commander gave you)');
+    if (chat) additionalContext += `\n\nThis chat's war-room id: ${chat.id}${chat.title ? ` ("${chat.title}")` : ''}. The founder's page lists it by itself.${chat.id === cfg.commanderChat ? ' You are the commander: what the founder types on the page reaches you here.' : ' If this chat is the founder\'s commander, call name_chat with this id and commander: true once.'}`;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
+    break;
+  }
+  case 'hook-chat': {
+    // Every message, finished turn and closed chat: keep the page's list of real chats current, and hand the
+    // commander's chat what the founder typed on the page. Never blocks the chat when something here fails.
+    if (!store.exists()) break;
+    const event = rest[0];
+    const input = hookInput();
+    try {
+      const chat = seeChat(store, input, event);
+      if (!chat || !['prompt', 'stop'].includes(event)) break;
+      if (event === 'prompt') {
+        const msgs = undelivered(store, chat);
+        if (!msgs.length) break;
+        markDelivered(store, chat, msgs.map((m) => m.id));
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: deliveryText(msgs) } }));
+      } else if (!input.stop_hook_active) {
+        // Only the founder's own words keep a chat going after it meant to stop; and only once in a row.
+        const msgs = undelivered(store, chat, { founderOnly: true });
+        if (!msgs.length) break;
+        markDelivered(store, chat, msgs.map((m) => m.id));
+        process.stdout.write(JSON.stringify({ decision: 'block', reason: deliveryText(msgs, { stopping: true }) }));
+      }
+    } catch {}
+    break;
+  }
+  case 'chats': {
+    // The founder's real chats, as the page shows them: war-room chats [--all]
+    if (!store.exists()) { console.log('No war room here. Start one with /war-room.'); break; }
+    const list = chatList(store, { days: rest.includes('--all') ? 3650 : 7 });
+    if (!list.length) console.log('No chats seen yet. Each chat shows here after its next message (restart the Claude app once after updating the plugin).');
+    for (const c of list) console.log(`${c.now.padEnd(8)} ${c.label}${c.commander ? ' (commander)' : ''}${c.group ? ` · ${c.group}` : ''}\n         ${c.folder}${c.branch ? ` · ${c.branch}` : ''} · last ${c.last} · id ${c.id}`);
+    break;
+  }
+  case 'link': {
+    // Let another folder's chats report here: war-room link ../website (run in the main war room's folder)
+    if (!store.exists()) { console.log('No war room here. Run this in the folder of the war room the other folder should join.'); break; }
+    if (!rest[0]) { console.log(`Linked folders:${(store.config().linked || []).map((d) => `\n  ${d}`).join('') || ' none'}\nAdd one: war-room link FOLDER`); break; }
+    try { console.log(`Chats in ${linkFolder(store, rest[0])} now report to this war room (${store.config().project}).`); } catch (e) { console.error(e.message); process.exitCode = 1; }
     break;
   }
   case 'hook-guard': {
@@ -731,5 +789,8 @@ If macOS asks to let it use your project folder, choose Allow.`);
   skills [--find "Q"] [--id kN --approve|--no]   installed skills, suggestions, approve an install
   tick --item N [--goal G] [--undo]   tick today's goal N yourself (one with no task behind it)
   read --note bN [--undo]             mark a shelf note read (moves your study bar)
+  chats [--all]                   your real chats: title, folder, branch, working or not
+  commander --chat ID|TITLE       make one of your chats the commander (--no-chat to undo)
+  link FOLDER                     another folder's chats (website, bot…) report to this war room
   init · serve [--lan] · watch · dashboard · brief [--agent N] · call TOOL [JSON] · check-stale`);
 }

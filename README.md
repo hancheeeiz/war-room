@@ -181,7 +181,9 @@ Agents can ask (`request_approval`) and check (`check_approval`), but no tool le
 
 Nothing is ever approved without you: only your Allow in the chat, a tap on Approve (confirmed once more on the page), `war-room approve --yes`, or a standing yes you gave yourself counts.
 
-**Chats talk to each other without asking you.** Messages between your own chats (the Claude app's chat-to-chat message, and the war room's `post_message`, `read_messages`, `wait_for_work` and hand-over tools) go straight through, so a chain of chats keeps working while you are away. Sending outside, deleting, pushing and paying still ask.
+**Chats talk to each other without asking you.** Messages between your own chats (Claude Code's `SendMessage`, the Claude app's chat-to-chat message, and the war room's `post_message`, `read_messages`, `wait_for_work` and hand-over tools) go straight through, so a chain of chats keeps working while you are away. Sending outside, deleting, pushing and paying still ask.
+
+**Work starts without your tap.** The commander hands out work in this order: a chat that already exists (it starts the moment the message lands), a chat standing by (`wait_for_work`), a background worker (`start_worker`). It opens a brand-new chat in the Claude app only when none of these fits, because the app turns a chat that Claude opens on its own into a card you must click. That card is the Claude app's own rule, not something the war room can switch off. Keep one chat per role and let the commander reuse it.
 
 **Standing yes: say yes once to a whole kind of action.** Some actions are safe to let chats repeat while you are out, and waiting for your tap costs you more than it protects. Switch one on in the terminal, or approve a chat's `request_approval` with `"standing"` on the page:
 

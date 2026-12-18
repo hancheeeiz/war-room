@@ -782,6 +782,20 @@ If macOS asks to let it use your project folder, choose Allow.`);
     for (const c of list) console.log(`${c.now.padEnd(8)} ${c.label}${c.commander ? ' (commander)' : ''}${c.group ? ` · ${c.group}` : ''}\n         ${c.folder}${c.branch ? ` · ${c.branch}` : ''} · last ${c.last} · id ${c.id}${c.needs ? `\n         needs you: ${c.needs}` : ''}`);
     break;
   }
+  case 'widget': {
+    // The phone widget's numbers: war-room widget [--check FILE | --sent FILE | --set SLUG | --task | --files]
+    if (!store.exists()) { console.log('No war room here. Start one with /war-room.'); break; }
+    const w = await import('../server/widget.mjs');
+    const at = (flag) => rest[rest.indexOf(flag) + 1];
+    if (rest.includes('--set')) { try { w.setArtifact(store, at('--set')); console.log('The widget artifact is set. Its updates are asked for by the scheduled task: war-room widget --task'); } catch (e) { console.error(e.message); process.exitCode = 1; } break; }
+    if (rest.includes('--files')) { console.log(w.bundled()); break; }
+    if (rest.includes('--task')) { try { console.log(w.taskPrompt(store)); } catch (e) { console.error(e.message); process.exitCode = 1; } break; }
+    if (rest.includes('--sent')) { try { w.markSent(store, JSON.parse(fs.readFileSync(at('--sent'), 'utf8'))); console.log('marked as sent'); } catch (e) { console.error(`cannot mark: ${e.message}`); process.exitCode = 1; } break; }
+    const data = w.summary(store);
+    if (rest.includes('--check')) { if (w.changed(store, data)) { fs.writeFileSync(at('--check'), JSON.stringify(data)); console.log('CHANGED'); } else console.log('UNCHANGED'); break; }
+    console.log(JSON.stringify(data, null, 2));
+    break;
+  }
   case 'link': {
     // Let another folder's chats report here: war-room link ../website (run in the main war room's folder)
     if (!store.exists()) { console.log('No war room here. Run this in the folder of the war room the other folder should join.'); break; }
@@ -824,6 +838,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
   read --note bN [--undo]             mark a shelf note read (moves your study bar)
   chats [--all]                   your real chats: title, folder, branch, working or not
   commander --chat ID|TITLE       make one of your chats the commander (--no-chat to undo)
+  widget [--check F|--sent F|--set SLUG|--task|--files]   the phone widget: its numbers, and what keeps it up to date
   link FOLDER                     another folder's chats (website, bot…) report to this war room
   init · serve [--lan] · watch · dashboard · brief [--agent N] · call TOOL [JSON] · check-stale`);
 }

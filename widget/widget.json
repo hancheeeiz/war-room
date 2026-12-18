@@ -1,0 +1,27 @@
+{
+ "skill": "8c08d1b6.b5ed1a9c",
+ "harness": "1.1",
+ "name": "War Room Progress",
+ "prompt": "A widget that shows how far my main goal has got (percent, milestones) and how many things wait on me, from my War Room.",
+ "look": {
+  "level": 3,
+  "style": "Launch ladder",
+  "idea": "How far the launch is and what waits on you",
+  "hero": "Launch percent",
+  "archetype": "dots",
+  "palette": "deep pink ground, white ink, light peach accent",
+  "type": "rounded"
+ },
+ "hosts": [],
+ "location": false,
+ "settings": [],
+ "connector": null,
+ "feed": true,
+ "updates": [
+  {
+   "kind": "chat",
+   "origin": "inferred",
+   "words": "the war room sends new numbers when something changes"
+  }
+ ]
+}

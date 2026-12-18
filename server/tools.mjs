@@ -253,7 +253,7 @@ export function studyProgress(goal, shelf) {
   return { total: topics.length, written: notes.length, read: notes.filter((b) => b.readAt).length };
 }
 
-function progress(goal, tasks, shelf = []) {
+export function progress(goal, tasks, shelf = []) {
   const checks = (goal.milestones || []).flatMap((m) => m.checks || []);
   const verified = checks.filter((c) => c.verified).length;
   const todayItems = (goal.daily?.[today()] || []).map((it) => {

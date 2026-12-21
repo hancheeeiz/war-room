@@ -160,6 +160,13 @@ export function sayTo(room, words) {
   return '';
 }
 
+// The secretary's view of the day, for the morning brief. Nothing is posted or handed to a commander.
+export async function advise() {
+  if (!secretaryReady()) return '';
+  const a = await ask({ projects: overview(), history: [], words: '寫今朝簡報：項目去到邊、今日最應該先做乜、有乜卡住。四句內，要具體，用條列。' });
+  return SECRET.test(a.reply) ? '' : a.reply;
+}
+
 export function say(words) {
   const list = overview();
   if (!list.length) return '未有項目。';

@@ -531,7 +531,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
     // The phone page: every war room on this computer, on one page. The engine runs it when `phone --on` was done.
     // Telegram runs beside the page and does nothing until the founder has set it up.
     const tg = await import('../server/telegram.mjs');
-    const { overview, decide, sayTo: say, thread: news } = await import('../server/hub.mjs');
+    const { overview, decide, sayTo: say, thread: news, advise } = await import('../server/hub.mjs');
     // The founder typed the rule in their own Telegram chat and pressed the button: proposed and confirmed in one go.
     const addRule = (dirs, text) => {
       for (const dir of dirs) {
@@ -540,7 +540,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
         if (out.pendingFounder) decide({ dir, id: out.pendingFounder, yes: true });
       }
     };
-    tg.telegramBot({ overview, decide, say, news, addRule, main: () => registered().map((p) => p.dir) }).run();
+    tg.telegramBot({ overview, decide, say, news, advise, addRule, main: () => registered().map((p) => p.dir) }).run();
     try { await startHub({ port: Number(flag('port', HUB_PORT)) }); } catch (e) { console.error(e.code === 'EADDRINUSE' ? `Port ${HUB_PORT} is busy: the phone page is probably already running.` : e.message); process.exit(1); }
     console.log(`${now()} phone page on port ${flag('port', HUB_PORT)}`);
     break;
@@ -549,6 +549,16 @@ If macOS asks to let it use your project folder, choose Allow.`);
     // War Room on Telegram, from anywhere: war-room telegram [--on | --off]. Only the founder, in a real terminal.
     const tg = await import('../server/telegram.mjs');
     if (rest.includes('--off')) { fs.rmSync(tg.telegramFile(), { force: true }); console.log('Telegram turned off.'); break; }
+    if (rest.includes('--brief')) {
+      const cfg = tg.telegramConfig();
+      const v = rest[rest.indexOf('--brief') + 1];
+      if (!cfg) { console.error('Turn Telegram on first: war-room telegram --on'); process.exitCode = 1; break; }
+      const hour = v === 'off' ? false : Number(v);
+      if (hour !== false && !(Number.isInteger(hour) && hour >= 0 && hour <= 19)) { console.error('Give an hour from 0 to 19, or off. Example: war-room telegram --brief 8'); process.exitCode = 1; break; }
+      fs.writeFileSync(tg.telegramFile(), JSON.stringify({ ...JSON.parse(fs.readFileSync(tg.telegramFile(), 'utf8')), briefHour: hour }), { mode: 0o600 });
+      console.log(hour === false ? 'Morning brief off.' : `Morning brief at ${hour}:00 (after your Mac wakes, once a day).`);
+      break;
+    }
     if (!rest.includes('--on')) { console.log(`Telegram: ${tg.telegramConfig() ? 'on' : 'off → war-room telegram --on'}`); break; }
     if (!process.stdin.isTTY) { console.error('Run this yourself in your Terminal.'); process.exitCode = 1; break; }
     const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout });

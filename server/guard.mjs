@@ -243,6 +243,7 @@ export function scriptReason(command, cwd, depth = 0, seen = new Set()) {
 }
 
 // ── The hook itself ──────────────────────────────────
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const decision = (permissionDecision, permissionDecisionReason) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
 
 export function runGuard(input, { store, notify = () => {} }) {
@@ -280,6 +281,18 @@ export function runGuard(input, { store, notify = () => {} }) {
       notify(store, `Approval needed: ${ap.id} ${reason}`);
       // Once per request, a line to the founder's phone (if they turned push on): the project and the kind of thing.
       if (!ap.pushed) { try { store.update('approvals', (list) => { const x = list.find((y) => y.id === ap.id); if (x) x.pushed = true; }); pushFounder(`${store.config().project || 'A war room'}: ${reason.split(' (inside')[0]} waits for you`); } catch {} }
+      // A chat the founder opened (not a background member) waits here for the answer, so one tap on the phone lets it
+      // carry on by itself. The check is the same as ever: only a founder's yes for this exact command lets it run.
+      const holdMs = process.env.WAR_ROOM_NO_HOLD || process.env.WAR_ROOM_AGENT ? 0 : (Number.isFinite(store.config().approveWaitSeconds) ? store.config().approveWaitSeconds : 600) * 1000;
+      for (let waited = 0; waited < holdMs; waited += 1500) {
+        sleep(1500);
+        const now_ = store.read('approvals').find((x) => x.id === ap.id);
+        if (now_?.status === 'approved') {
+          const ok = consumeApproval(store, command, items);
+          if (ok) { keepCopy(); return decision('allow', `War room: founder approved ${ok.id}${ok.chosen ? ' for these items' : ' for this exact command'} at ${ok.decided}.`); }
+        }
+        if (now_ && now_.status !== 'pending' && now_.status !== 'approved') return decision('deny', `War room: the founder said no to ${ap.id}${now_.note ? ` (${String(now_.note).slice(0, 200)})` : ''}. Do not try the same thing another way; tell the founder what you could not do.`);
+      }
       return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page${items ? ', with the list of what would go, so the founder may tick only some' : ''}. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved${items ? ' (or, if it says only some items were approved, delete only those)' : ''}.`);
     }
     retireRequest(store, command, 'asked in the chat instead');

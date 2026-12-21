@@ -228,6 +228,75 @@ test('Secretary: with an API key it asks the Claude API, and chats cannot read o
   assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'node bin/war-room.mjs secretary --off' } }), /approving, answering/);
 });
 
+test('Telegram: tells you when a chat has stopped or asks, quietly at night, and briefs once a day', async (t) => {
+  const sent = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => { sent.push({ method: req.url.split('/').pop(), ...JSON.parse(body || '{}') }); res.end(JSON.stringify({ ok: true, result: req.url.endsWith('getUpdates') ? [] : {} })); });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  t.after(() => fake.close());
+  process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
+  fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7 }));
+  let at = new Date(2026, 11, 22, 7, 0).getTime();
+  let working = [{ id: 'c1', title: 'Builder', doing: 'Editing page.js', agoMs: 0 }];
+  let asks = [];
+  const overviewNow = () => [{ dir: '/p', name: 'Forge', approvals: [], asks, project: { working, groups: { late: [] } } }];
+  const bot = telegramBot({ overview: overviewNow, decide: () => {}, say: () => '', advise: async () => '先做登入頁。', clock: () => at });
+  const texts = () => sent.filter((s) => s.method === 'sendMessage').map((s) => s.text);
+  await bot.once({ wait: 0 });
+  assert.deepEqual(texts(), [], 'the first look only notes what is there');
+  at += 200e3; await bot.once({ wait: 0 });
+  working = []; at += 30e3; await bot.once({ wait: 0 });
+  at += 30e3; await bot.once({ wait: 0 });
+  assert.ok(texts().some((x) => /Builder 停低喇/.test(x) && /Editing page\.js/.test(x)));
+  assert.equal(sent.find((s) => /停低喇/.test(s.text || '')).disable_notification, true, 'silent before 8:00');
+  asks = [{ title: 'Guardian', needs: 'Approve the test', count: 1, lastMs: at }];
+  await bot.once({ wait: 0 });
+  await bot.once({ wait: 0 });
+  assert.equal(texts().filter((x) => /Guardian 等你答/.test(x)).length, 1, 'told once');
+  assert.ok(!texts().some((x) => /早晨/.test(x)), 'no brief before the brief hour');
+  at = new Date(2026, 11, 22, 9, 0).getTime(); await bot.once({ wait: 0 });
+  await bot.once({ wait: 0 });
+  assert.equal(texts().filter((x) => /早晨/.test(x)).length, 1, 'one brief a day');
+  assert.ok(texts().some((x) => /先做登入頁/.test(x)));
+});
+
+test('a chat the founder sits in waits for the phone and carries on by itself', async () => {
+  const { spawn } = await import('node:child_process');
+  const { resolveApproval } = await import('../server/tools.mjs');
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const dir = path.join(base, 'Holder');
+  fs.mkdirSync(dir, { recursive: true });
+  const store = new Store(path.join(dir, '.warroom'));
+  store.init({ project: 'Holder' });
+  fs.writeFileSync(path.join(dir, '.warroom', 'config.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(dir, '.warroom', 'config.json'), 'utf8')), remoteApprovals: true, approveIn: 'page', approveWaitSeconds: 20 }));
+  const run = (command) => new Promise((resolve) => {
+    const env = { ...process.env, WAR_ROOM_DIR: dir };
+    delete env.WAR_ROOM_NO_HOLD;
+    delete env.WAR_ROOM_AGENT;
+    const child = spawn(process.execPath, [path.join(root, 'bin/guard.mjs')], { cwd: dir, env });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('close', () => resolve(JSON.parse(out).hookSpecificOutput));
+    child.stdin.end(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: dir }));
+  });
+  const answer = async (yes) => {
+    for (let i = 0; i < 40; i += 1) {
+      const ap = store.read('approvals').find((x) => x.status === 'pending');
+      if (ap) return resolveApproval(store, { id: ap.id, yes });
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  };
+  const [yes] = await Promise.all([run('git push origin hold-a'), answer(true)]);
+  assert.equal(yes.permissionDecision, 'allow');
+  assert.match(yes.permissionDecisionReason, /founder approved/);
+  const [no] = await Promise.all([run('git push origin hold-b'), answer(false)]);
+  assert.equal(no.permissionDecision, 'deny');
+  assert.match(no.permissionDecisionReason, /said no/);
+});
+
 test('a chat cannot set Telegram up or read its token', () => {
   assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'node ~/.claude/plugins/cache/war-room/war-room/0.25.0/bin/war-room.mjs telegram --off' } }), /approving, answering/);
   assert.match(founderYesReason({ tool_name: 'Read', tool_input: { file_path: '/Users/me/.config/war-room/telegram.json' } }), /secret file/);

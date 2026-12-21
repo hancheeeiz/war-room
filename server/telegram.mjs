@@ -50,7 +50,7 @@ const reasonOf = (dir, id) => String(read(path.join(dir, '.warroom', 'approvals.
 
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
 // addRule(dirs, text) saves a rule the founder confirmed with a button
-export function telegramBot({ overview, decide, say, main = () => [], addRule = () => { throw new Error('唔支援。'); }, news = () => [] }) {
+export function telegramBot({ overview, decide, say, main = () => [], addRule = () => { throw new Error('唔支援。'); }, news = () => [], advise = async () => '', clock = () => Date.now() }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: text.slice(0, 4000), ...extra });
 
@@ -111,6 +111,55 @@ export function telegramBot({ overview, decide, say, main = () => [], addRule = 
     const { project, words } = pickProject(list, text, load().last);
     write(stateFile(), { ...load(), last: project.name });
     return say(project.rooms[0], words);
+  }
+
+  // Tell the founder what changed without being asked: a chat that worked a while has stopped, a chat is asking
+  // something, and a short brief every morning. Quiet at night (no sound), and never more than a few lines an hour.
+  const hourOf = (ms) => new Date(ms).getHours();
+  async function pushNews(cfg) {
+    const state = load();
+    const t = clock();
+    const rooms = overview();
+    const watch = { ...state.watch };
+    const asked = { ...state.askedGroups };
+    const first = state.watch === undefined;
+    const lines = [];
+    const live = new Set();
+    for (const r of rooms) for (const c of r.project.working) {
+      live.add(c.id);
+      watch[c.id] = { ...watch[c.id], since: watch[c.id]?.since || t, last: t, title: c.title, doing: c.doing, project: r.name };
+    }
+    for (const [id, w] of Object.entries(watch)) {
+      if (live.has(id) || t - w.last < 20e3) continue;
+      delete watch[id];
+      if (w.last - w.since >= 90e3 && !first) lines.push(`✅ 【${w.project}】${w.title} 停低喇${w.doing ? `\n最後：${String(w.doing).replace(/^Finished: /, '').slice(0, 120)}` : ''}`);
+    }
+    for (const r of rooms) for (const g of r.asks || []) {
+      const key = crypto.createHash('sha256').update(`${r.name}|${String(g.title).replace(/\d+/g, '#')}|${String(g.needs).replace(/\d+/g, '#').slice(0, 160)}`).digest('hex').slice(0, 16);
+      if (asked[key]) continue;
+      asked[key] = t;
+      if (!first) lines.push(`💬 【${r.name}】${g.title} 等你答：${String(g.needs || '').slice(0, 140)}`);
+    }
+    for (const k of Object.keys(asked).slice(0, Math.max(0, Object.keys(asked).length - 300))) delete asked[k];
+    // At most 6 of these an hour; the rest wait for the brief.
+    const hour = Math.floor(t / 3600e3);
+    const sentThisHour = state.hour === hour ? state.hourCount || 0 : 0;
+    const out = lines.slice(0, Math.max(0, 6 - sentThisHour));
+    const quiet = hourOf(t) >= 23 || hourOf(t) < 8;
+    write(stateFile(), { ...load(), watch, askedGroups: asked, hour, hourCount: sentThisHour + out.length });
+    for (const text of out) await send(cfg, text, { disable_notification: quiet });
+    await maybeBrief(cfg, t);
+  }
+
+  // Once a day, after the brief hour: where each project is, and what to do first.
+  async function maybeBrief(cfg, t) {
+    const at = cfg.briefHour === undefined ? 8 : cfg.briefHour;
+    const day = new Date(t).toDateString();
+    if (at === false || load().briefDay === day || hourOf(t) < at || hourOf(t) >= 20) return;
+    write(stateFile(), { ...load(), briefDay: day });
+    let advice = '';
+    try { advice = await advise(); } catch (e) { console.error(e.message); }
+    await send(cfg, ['🌅 早晨', today(), advice].filter(Boolean).join('\n\n'));
   }
 
   // What came back since last time. The first time, only remember where the thread is: no old history.
@@ -200,6 +249,7 @@ export function telegramBot({ overview, decide, say, main = () => [], addRule = 
     if (!cfg) return false;
     await pushAsks(cfg);
     await pushReplies(cfg);
+    try { await pushNews(cfg); } catch (e) { console.error(e.message); }
     const updates = await api(cfg.token, 'getUpdates', { offset: load().offset, timeout: wait, allowed_updates: ['message', 'callback_query'] });
     for (const u of updates) {
       // Marked as read first, so one bad message cannot be handled over and over.

@@ -575,6 +575,27 @@ If macOS asks to let it use your project folder, choose Allow.`);
     rl.close();
     break;
   }
+  case 'secretary': {
+    // Which account answers in Talk and Telegram: war-room secretary [--key | --off]. Only the founder, in a terminal.
+    const sec = await import('../server/secretary.mjs');
+    if (rest.includes('--off')) { fs.rmSync(sec.keyFile(), { force: true }); console.log('API key removed. The secretary uses your plan again.'); break; }
+    if (!rest.includes('--key')) { console.log(`Secretary: ${sec.apiKey() ? 'uses your API key' : 'uses your plan → war-room secretary --key to use an API key'}`); break; }
+    if (!process.stdin.isTTY) { console.error('Run this yourself in your Terminal.'); process.exitCode = 1; break; }
+    const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    const asked = rl.question('API key (from console.anthropic.com; it will not show as you paste): ');
+    rl._writeToOutput = () => {}; // the key is not echoed to the screen
+    const key = (await asked).trim();
+    rl.close();
+    console.log('');
+    try {
+      await sec.runApi('Say hi.', key);
+      fs.mkdirSync(userDir(), { recursive: true });
+      fs.rmSync(sec.keyFile(), { force: true });
+      fs.writeFileSync(sec.keyFile(), key, { mode: 0o600 });
+      console.log('Saved. The secretary now uses this key. Turn auto-reload off in the Console so used-up credit cannot charge your card.');
+    } catch (e) { console.error(`Not saved: ${e.message}`); process.exitCode = 1; }
+    break;
+  }
   case 'phone': {
     // War Room on your phone: war-room phone [--on | --off | --push [topic] | --new-link]
     const cfgFile = path.join(userDir(), 'config.json');

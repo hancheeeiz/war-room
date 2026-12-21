@@ -37,6 +37,8 @@ export function askMessage(room, ap, reason, key) {
   const names = items.slice(0, MAX_ITEMS).map((x) => x.show || x.path);
   const lines = [`【${room.name}】${ap.who}`, ap.kind === 'rule' ? `新規矩：${ap.title}` : shortAsk(reason, names)];
   if (ap.says) lines.push(String(ap.says).slice(0, 120));
+  // A delete whose targets cannot be listed must not be approved on the title alone.
+  if (/^deleting data/.test(reason) && !items.length) lines.push('⚠️ 睇唔到刪乜。想睇清楚：手機頁撳「睇指令」。唔肯定就唔准。');
   let buttons = [{ text: '✅ 准', callback_data: `y:${key}` }, { text: '❌ 唔准', callback_data: `n:${key}` }];
   if (AT_THE_COMPUTER.test(reason)) { lines.push('呢類唔可以喺 Telegram 批，返電腦批。'); buttons = [buttons[1]]; }
   else if (items.length > MAX_ITEMS) { lines.push(`共 ${items.length} 樣，太多睇唔晒。想准就喺手機頁揀。`); buttons = [buttons[1]]; }
@@ -186,7 +188,10 @@ export function telegramBot({ overview, decide, say, main = () => [], addRule = 
       const rules = waiting().filter((w) => w.kind === 'rule').length;
       if (!n) await send(cfg, '冇嘢等緊。');
       else await send(cfg, `有 ${n} 樣等緊你${rules ? `（包括 ${rules} 條新規矩提議）` : ''}。全部當「唔准」清走？`, { reply_markup: { inline_keyboard: [[{ text: `🧹 清走 ${n} 個`, callback_data: 'clear:all' }]] } });
-    } else await send(cfg, route(text));
+    } else {
+      const now_ = route(text);
+      if (now_) await send(cfg, now_); else await api(cfg.token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
+    }
   }
 
   // One round: hand over what Telegram holds for us, then tell the founder what is newly waiting.

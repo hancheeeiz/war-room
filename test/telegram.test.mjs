@@ -176,6 +176,58 @@ test('Talk: words reach the commander, and its reply comes back once, to the thr
   assert.equal((await post('?t=k', json, '{"text":"再加一頁"}')).status, 200);
 });
 
+test('Secretary: answers at once, hands work over in the founder\'s own words only, and says when a delete is unseen', async () => {
+  const { say, thread } = await import('../server/hub.mjs');
+  const { useRunner } = await import('../server/secretary.mjs');
+  const { askMessage } = await import('../server/telegram.mjs');
+  const store = new Store(path.join(base, 'Shop', '.warroom'));
+  const fromFounder = () => store.read('messages').filter((m) => m.from === 'founder');
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  const before = fromFounder().length;
+  useRunner(async (prompt) => { assert.match(prompt, /Shop/); assert.ok(!prompt.includes('git push origin main'), 'no commands go to the model'); return '{"reply":"冇人做緊。","forward":false}'; });
+  assert.equal(say('邊個做緊嘢？'), '');
+  await settle();
+  assert.equal(thread().pop().text, '冇人做緊。');
+  assert.equal(fromFounder().length, before, 'a question is not handed over');
+  useRunner(async () => 'here: {"reply":"我交俾大佬。","forward":true}');
+  say('加個搜尋');
+  await settle();
+  assert.equal(fromFounder().length, before + 1);
+  assert.match(fromFounder().pop().text, /^Founder: 加個搜尋/);
+  useRunner(async () => { throw new Error('model down'); });
+  say('修個掣');
+  await settle();
+  assert.match(thread().pop().text, /秘書答唔到/);
+  assert.equal(fromFounder().length, before + 2, 'nothing is lost when the model fails');
+  useRunner(null);
+  const text = askMessage({ name: 'Shop' }, { who: 'x', kind: 'approve' }, 'deleting data', 'k').text;
+  assert.match(text, /睇唔到刪乜/);
+});
+
+test('Secretary: with an API key it asks the Claude API, and chats cannot read or change the key', async (t) => {
+  const { runApi, keyFile, ask } = await import('../server/secretary.mjs');
+  const seen = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      seen.push({ url: req.url, key: req.headers['x-api-key'], body: JSON.parse(body) });
+      res.writeHead(req.headers['x-api-key'] === 'good' ? 200 : 401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(req.headers['x-api-key'] === 'good' ? { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '{"reply":"好","forward":false}' }] } : { error: { message: 'bad key' } }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  t.after(() => { fake.close(); fs.rmSync(keyFile(), { force: true }); });
+  process.env.WAR_ROOM_API_BASE = `http://127.0.0.1:${fake.address().port}`;
+  await assert.rejects(runApi('hi', 'nope'), /bad key/);
+  fs.writeFileSync(keyFile(), 'good\n');
+  assert.deepEqual(await ask({ projects: [], history: [], words: 'hi' }), { reply: '好', forward: false });
+  assert.equal(seen.at(-1).url, '/v1/messages');
+  assert.match(founderYesReason({ tool_name: 'Read', tool_input: { file_path: '/Users/me/.config/war-room/secretary-key' } }), /secret file/);
+  assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'cat ~/.config/war-room/secretary-key' } }), /secret file/);
+  assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'node bin/war-room.mjs secretary --off' } }), /approving, answering/);
+});
+
 test('a chat cannot set Telegram up or read its token', () => {
   assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'node ~/.claude/plugins/cache/war-room/war-room/0.25.0/bin/war-room.mjs telegram --off' } }), /approving, answering/);
   assert.match(founderYesReason({ tool_name: 'Read', tool_input: { file_path: '/Users/me/.config/war-room/telegram.json' } }), /secret file/);

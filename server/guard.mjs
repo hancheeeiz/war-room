@@ -2,15 +2,18 @@
 // question; it cannot see everything (a program can build a command at run time), so what a chat is allowed to do
 // (war-room access) is the stronger limit.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { consumeApproval, requestApproval, retireRequest } from './tools.mjs';
 import { chatLabelFor } from './chats.mjs';
 import { explainApproval } from './explain.mjs';
 import { useStanding } from './standing.mjs';
+import { pushFounder } from './hub.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template|dist)$)(\.[\w-]+)?|id_(rsa|ed25519|ecdsa)|[^/]+\.(pem|p8|p12))$/;
+const ENV_OK = 'example|sample|template|dist|demo[\\w-]*|test[\\w-]*';
+const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template|dist|demo[\w-]*|test[\w-]*)$)(\.[\w-]+)?|id_(rsa|ed25519|ecdsa)|[^/]+\.(pem|p8|p12))$/;
 
 // Actions that always need the founder's yes at that step, whatever permissions the agent has.
 // An agent must never answer for the founder or rewrite the war room's approvals and settings.
@@ -29,7 +32,7 @@ const FOUNDER_YES = [
   [/\bwar-room(\.mjs)?\b[^|;&\n]*\bconnect\b/, 'connecting another agent (changes its settings)'],
   [/\bosascript\b[^|;&]*\b(send|Messages|Mail)\b|\b(sendmail|mailx?)\s|hooks\.slack\.com|discord(app)?\.com\/api\/webhooks|api\.telegram\.org|\bgh\s+(issue|pr)\s+(comment|create)\b/, 'sending messages for the founder'],
   [/\b(altool|notarytool|fastlane|transporter)\b|\bxcrun\s+altool\b/, 'App Store / TestFlight upload'],
-  [/\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|-[a-z]*r\b|--recursive\b)|\bfind\b[^|;&]*\s-delete\b|\brsync\b[^|;&]*--delete|\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|push\s+--force|branch\s+-D)\b|\b(drop|truncate)\s+(table|database|schema)\b|\bdelete\s+from\b|\bfirestore:delete\b|\b(gsutil|gcloud\s+storage|aws\s+s3)\s+rm\b|\bdropdb\b/i, 'deleting data'],
+  [/\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|-[a-z]*r\b|--recursive\b)|\bfind\b[^|;&]*\s-delete\b|\brsync\b[^|;&]*--delete|\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f[a-z]*|push\s+--force|branch\s+-D)\b|\b(drop|truncate)\s+(table|database|schema)\b|\bdelete\s+from\b|\bfirestore:delete\b|\b(gsutil|gcloud\s+storage|aws\s+s3)\s+rm\b|\bdropdb\b/i, 'deleting data'],
   [/api\.stripe\.com|\bstripe\s+(charges|payment|refunds|transfers|payouts)|\brevenuecat\b.*\b(grant|refund)\b/i, 'money'],
   [/\bsecurity\s+(find|add|delete)-(generic|internet)-password\b|\bgcloud\s+auth\b|\bgh\s+auth\b|\bnpm\s+(login|token)\b/, 'passwords or keys'],
   [/\|\s*(sudo\s+)?(ba|z|da|k)?sh\b|\b(ba|z)?sh\s+<\s*\(\s*(curl|wget)|\bbase64\s+(-d|--decode|-D)\b[^;&]*\|/, 'running downloaded or decoded code'],
@@ -50,7 +53,7 @@ const FOUNDER_YES = [
   [/\b(python3?|node|ruby|perl|deno|bun)\b(?=[\s\S]*(\s(-c|-e|-p|--eval|--print)[\s=]|\beval\s|<<))[\s\S]*\b(rmtree|rmSync|rmdirSync|unlinkSync|fs(\/promises)?['")]*\.(rm|unlink|rmdir)|os\.(remove|unlink|rmdir)|FileUtils\.rm|\.unlink\()/, 'deleting data'],
   [/\b(python3?|node|ruby|perl|deno|bun)\b(?=[\s\S]*(\s(-c|-e|-p|--eval|--print)[\s=]|<<))[\s\S]*\b(child_process|execSync|spawnSync|subprocess|os\.system|os\.popen)\b/, 'running hidden commands from typed code'],
   // Secret files: reading or copying them. Example files are fine.
-  [/(^|[|;&\n(]\s*)(cat|head|tail|less|more|grep|rg|awk|sed|cut|sort|strings|xxd|base64|cp|mv|scp|source|\.|type|Get-Content|gc)\s[^|;&\n]*(\.env(?!\.(example|sample|template|dist))(\.[\w-]+)?(?![\w.-])|\bid_(rsa|ed25519|ecdsa)(?![\w.])|\.(pem|p8|p12)(?![\w.]))/, 'passwords or keys (secret file)'],
+  [/(^|[|;&\n(]\s*)(cat|head|tail|less|more|grep|rg|awk|sed|cut|sort|strings|xxd|base64|cp|mv|scp|source|\.|type|Get-Content|gc)\s[^|;&\n]*(\.env(?!\.(example|sample|template|dist|demo[\w-]*|test[\w-]*)(?![\w.-]))(\.[\w-]+)?(?![\w.-])|\bid_(rsa|ed25519|ecdsa)(?![\w.])|\.(pem|p8|p12)(?![\w.]))/, 'passwords or keys (secret file)'],
   // Another agent's own safety settings.
   [/(>|\btee\b|\bsed\s+-i|\bcp\b|\bmv\b|\brm\b|\bSet-Content\b)[^|;&\n]*[\\/]?\.(codex[\\/]+config\.toml|gemini[\\/]+settings\.json|cursor[\\/]+(mcp|cli-config)\.json)/, 'changing an agent\'s safety settings'],
   // Giving a chat more room is the founder's decision.
@@ -70,18 +73,60 @@ const isReadOnly = (command) => /^\s*(ls|cat|head|tail|wc|grep)\b[^;&|<>`$\n]*$/
 // Running the war room's own command from where Claude installed it names the plugin folder, but only runs it: that is
 // not changing the guard. (What it is asked to do is checked by the war-room rules above.)
 const WAR_ROOM_CLI = /(["']?)[^\s"'|;&]*\.claude\/plugins\/[^\s"'|;&]*\/bin\/war-room\.mjs\1/g;
-const applies = (command, why) => {
+// Folders that a program rebuilds, and the system's temp folders: wiping them loses nothing the founder keeps.
+const DISPOSABLE_DIRS = new Set(['out', 'dist', 'build', 'node_modules', '.next', '.nuxt', '.svelte-kit', '.cache', '.turbo', '.parcel-cache', 'coverage', '__pycache__', '.pytest_cache', 'DerivedData', 'tmp', '.tmp', 'test-results', 'playwright-report', '.expo', '.gradle', 'target']);
+const TEMP_ROOTS = ['/tmp/', '/private/tmp/', '/var/folders/', '/private/var/folders/'];
+const slash = (r) => (r.endsWith('/') ? r : `${r}/`);
+function disposable(target, roots) {
+  const t = String(target).replace(/^["']|["']$/g, '');
+  if (!t || /[$`]|\.\.|^~|^-/.test(t)) return false;
+  const bare = t.replace(/\/?\*+$/, '');
+  if (!bare || /[*?[{]/.test(bare)) return false;
+  let rel = bare;
+  if (bare.startsWith('/')) {
+    if (TEMP_ROOTS.some((r) => bare.startsWith(r) && bare.length > r.length)) return true;
+    const root = roots.find((r) => bare.startsWith(slash(r)));
+    if (!root) return false;
+    rel = bare.slice(slash(root).length);
+  }
+  return rel.split('/').filter(Boolean).some((part) => DISPOSABLE_DIRS.has(part));
+}
+// The command with every "rm -rf" of only disposable folders taken out, so what is left is judged as before.
+export function dropDisposableRm(command, roots = []) {
+  return String(command).replace(/\brm\s+((?:-[^\s;&|\n]+\s+)*)([^;&|\n]*)/g, (all, flags, rest) => {
+    const targets = rest.split(/\s+/).filter((x) => x && x !== '--' && !/^\d*[<>]/.test(x));
+    return targets.length && targets.every((x) => disposable(x, roots)) ? '' : all;
+  });
+}
+// The folders a command may be working in: where the chat is, and each cd in the command.
+export function rootsOf(command, cwd) {
+  const out = [cwd || process.cwd()];
+  for (const m of String(command).matchAll(/\bcd\s+(["']?)([^"';&|\n]+)\1/g)) {
+    const to = m[2].trim().replace(/^~(?=\/|$)/, os.homedir());
+    out.push(path.resolve(out[out.length - 1], to));
+  }
+  return out.map((r) => path.resolve(r));
+}
+// Copying or listing a secret file's NAME shows nothing: "ls -a | grep '^\.env'" and "cp .env.a .env.b" are not reading it.
+function dropHarmlessSecretTouches(command) {
+  return String(command)
+    .replace(/\|\s*(?:grep|rg|egrep|fgrep)\b(?:\s+-[\w-]+)*\s+(["'])[^"']*\1\s*(?=$|[|;&\n)])/g, '')
+    .replace(/(^|[;&|\n(]\s*)(?:cp|mv)\s+(?:-[\w-]+\s+)*[^\s;&|<>]+\s+[^\s;&|<>]*\.env[^\s;&|<>]*\s*(?=$|[;&|\n)])/g, '$1');
+}
+const applies = (command, why, re, roots = []) => {
   if (why.startsWith('approving, answering')) return !isReadOnly(command);
   if (why === 'switching off or changing the safety guard') return GUARD_FILES.test(command.replace(WAR_ROOM_CLI, 'war-room.mjs'));
+  if (why === 'deleting data' && re) { const rest = dropDisposableRm(command, roots); return rest === command || re.test(rest); }
+  if (why === 'passwords or keys (secret file)' && re) { const rest = dropHarmlessSecretTouches(command); return rest === command || re.test(rest); }
   return true;
 };
 
 // Every rule a command trips, with the line that tripped it, so the founder's page can say what to look at.
-export function commandRisks(command) {
+export function commandRisks(command, cwd) {
   const text = String(command || '');
   const found = new Map();
   for (const [re, why] of FOUNDER_YES) {
-    const m = applies(text, why) && text.match(re);
+    const m = applies(text, why, re, rootsOf(text, cwd)) && text.match(re);
     if (!m || found.has(why)) continue;
     // The end of a match is the telling part (the delete call inside typed code, not the word "python").
     const at = m.index + Math.max(m[0].trimEnd().length - 1, 0);
@@ -101,13 +146,14 @@ export function founderYesReason(input) {
   const ti = { ...raw, ...(raw.file_path ? { file_path: String(raw.file_path).replace(/\\/g, '/') } : {}), ...(raw.notebook_path ? { notebook_path: String(raw.notebook_path).replace(/\\/g, '/') } : {}) };
   if (name === 'Bash') {
     const command = ti.command || '';
-    const hit = FOUNDER_YES.find(([re, why]) => re.test(command) && applies(command, why));
+    const roots = rootsOf(command, input.cwd);
+    const hit = FOUNDER_YES.find(([re, why]) => re.test(command) && applies(command, why, re, roots));
     if (hit) return hit[1];
     return scriptReason(command, input.cwd || process.cwd());
   }
   if (['Read', 'Grep'].includes(name) && SECRET_FILE.test(String(ti.file_path || ti.path || '').replace(/\\/g, '/'))) return 'passwords or keys (secret file)';
   if (['Write', 'Edit', 'MultiEdit'].includes(name) && /(^|\/)\.(codex\/config\.toml|gemini\/settings\.json|cursor\/(mcp|cli-config)\.json)$/.test(ti.file_path || '')) return 'changing an agent\'s safety settings';
-  if (['Write', 'Edit', 'MultiEdit'].includes(name) && /(^|\/)\.env(\.|$)|\.(pem|p8|p12|key)$/.test(ti.file_path || '')) return 'passwords or keys (secret file)';
+  if (['Write', 'Edit', 'MultiEdit'].includes(name) && /(^|\/)\.env(?!\.(example|sample|template|dist|demo[\w-]*|test[\w-]*)$)(\.|$)|\.(pem|p8|p12|key)$/.test(ti.file_path || '')) return 'passwords or keys (secret file)';
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name) && /(^|\/)(\.warroom|\.config\/war-room)\//.test(ti.file_path || ti.notebook_path || '')) return 'editing war-room approvals, memory or settings by hand';
   if (['Write', 'Edit', 'MultiEdit'].includes(name) && /\/Library\/LaunchAgents\/|Start Menu\/Programs\/Startup\//i.test(ti.file_path || '')) return 'making something start by itself on this computer';
   if (['Write', 'Edit', 'MultiEdit'].includes(name) && /(^|\/)\.claude\/(settings[^/]*\.json|plugins\/)|(^|\/)hooks\/hooks\.json$/.test(ti.file_path || '')) return 'switching off or changing the safety guard';
@@ -128,10 +174,10 @@ function readSmall(file) {
   try { const st = fs.statSync(file); return st.isFile() && st.size <= 200 * 1024 ? fs.readFileSync(file, 'utf8') : null; } catch { return null; }
 }
 
-function textReason(text) {
+function textReason(text, roots = []) {
   const lines = text.replace(/\\\r?\n/g, ' ').split(/\r?\n/).filter((l) => !/^\s*(#|::|REM\b|\/\/)/i.test(l));
   for (const line of lines) {
-    const hit = FOUNDER_YES.find(([re, why]) => !NOT_IN_SCRIPTS.test(why) && re.test(line));
+    const hit = FOUNDER_YES.find(([re, why]) => !NOT_IN_SCRIPTS.test(why) && re.test(line) && applies(line, why, re, roots));
     if (hit) return hit[1];
   }
   return null;
@@ -159,7 +205,7 @@ export function scriptReason(command, cwd, depth = 0, seen = new Set()) {
           const key = `${base}:${n}`;
           if (!body || seen.has(key)) continue;
           seen.add(key);
-          const why = textReason(body) || scriptReason(body, base, depth + 1, seen);
+          const why = textReason(body, [base]) || scriptReason(body, base, depth + 1, seen);
           if (why) return `${why} (inside script "${n}": ${String(body).slice(0, 120)})`;
         }
       }
@@ -176,7 +222,7 @@ export function scriptReason(command, cwd, depth = 0, seen = new Set()) {
       if (body === null || body.includes('\u0000')) continue;
       // A program file with another language's first line is not a shell script.
       if (/^#!.*\b(node|python|ruby|perl)/.test(body)) continue;
-      const why = textReason(body) || scriptReason(body, dir, depth + 1, seen);
+      const why = textReason(body, [dir]) || scriptReason(body, dir, depth + 1, seen);
       if (why) return `${why} (inside ${path.basename(file)})`;
     }
   }
@@ -213,12 +259,14 @@ export function runGuard(input, { store, notify = () => {} }) {
     if (process.env.WAR_ROOM_AGENT || store.config().approveIn === 'page') {
       const ap = requestApproval(store, { agent: who, action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description });
       notify(store, `Approval needed: ${ap.id} ${reason}`);
+      // Once per request, a line to the founder's phone (if they turned push on): the project and the kind of thing.
+      if (!ap.pushed) { try { store.update('approvals', (list) => { const x = list.find((y) => y.id === ap.id); if (x) x.pushed = true; }); pushFounder(`${store.config().project || 'A war room'}: ${reason.split(' (inside')[0]} waits for you`); } catch {} }
       return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved.`);
     }
     retireRequest(store, command, 'asked in the chat instead');
   }
   // What asked, so an audit can see which tool or command keeps stopping the chats.
-  if (store.exists()) store.log({ agent: who, event: 'founder_yes_asked', reason, tool: input.tool_name, what: command ? String(command).slice(0, 160) : undefined });
+  if (store.exists()) store.log({ agent: who, event: 'founder_yes_asked', reason, tool: input.tool_name, what: command ? String(command).slice(0, 400) : undefined });
   const plain = command ? explainApproval({ action: `${reason}: ${command}`, command }).risks.map((r) => `${r.title}. ${r.meaning}`).join(' ') : '';
   return decision('ask', `War room: ${plain ? `${plain} ` : ''}(${reason} needs the founder's yes for this exact action.)`);
 }

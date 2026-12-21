@@ -204,6 +204,30 @@ test('Secretary: answers at once, hands work over in the founder\'s own words on
   assert.match(text, /睇唔到刪乜/);
 });
 
+test('Secretary: with an API key it asks the Claude API, and chats cannot read or change the key', async (t) => {
+  const { runApi, keyFile, ask } = await import('../server/secretary.mjs');
+  const seen = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      seen.push({ url: req.url, key: req.headers['x-api-key'], body: JSON.parse(body) });
+      res.writeHead(req.headers['x-api-key'] === 'good' ? 200 : 401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(req.headers['x-api-key'] === 'good' ? { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '{"reply":"好","forward":false}' }] } : { error: { message: 'bad key' } }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  t.after(() => { fake.close(); fs.rmSync(keyFile(), { force: true }); });
+  process.env.WAR_ROOM_API_BASE = `http://127.0.0.1:${fake.address().port}`;
+  await assert.rejects(runApi('hi', 'nope'), /bad key/);
+  fs.writeFileSync(keyFile(), 'good\n');
+  assert.deepEqual(await ask({ projects: [], history: [], words: 'hi' }), { reply: '好', forward: false });
+  assert.equal(seen.at(-1).url, '/v1/messages');
+  assert.match(founderYesReason({ tool_name: 'Read', tool_input: { file_path: '/Users/me/.config/war-room/secretary-key' } }), /secret file/);
+  assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'cat ~/.config/war-room/secretary-key' } }), /secret file/);
+  assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'node bin/war-room.mjs secretary --off' } }), /approving, answering/);
+});
+
 test('a chat cannot set Telegram up or read its token', () => {
   assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'node ~/.claude/plugins/cache/war-room/war-room/0.25.0/bin/war-room.mjs telegram --off' } }), /approving, answering/);
   assert.match(founderYesReason({ tool_name: 'Read', tool_input: { file_path: '/Users/me/.config/war-room/telegram.json' } }), /secret file/);

@@ -19,7 +19,34 @@ const SYSTEM = `你係 War Room 嘅秘書，幫創辦人睇住佢啲項目。用
 
 let runner = null; // tests put their own here
 export const useRunner = (fn) => { runner = fn; };
-export const secretaryReady = () => !!runner || (process.env.WAR_ROOM_SECRETARY !== 'off' && !!which('claude'));
+// With the founder's own API key the answer comes straight from the Claude API (quicker, and billed to that key's
+// organisation instead of the plan's limits). The key stays in the founder's folder; only this file sends it, only there.
+export const keyFile = () => path.join(userDir(), 'secretary-key');
+export function apiKey() {
+  try { return fs.readFileSync(keyFile(), 'utf8').trim() || null; } catch { return null; }
+}
+export const secretaryReady = () => !!runner || (process.env.WAR_ROOM_SECRETARY !== 'off' && (!!apiKey() || !!which('claude')));
+
+export async function runApi(prompt, key = apiKey()) {
+  const base = process.env.WAR_ROOM_API_BASE || 'https://api.anthropic.com';
+  const res = await fetch(`${base}/v1/messages`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ model: DEFAULT_MODELS.small, max_tokens: 2000, system: SYSTEM, messages: [{ role: 'user', content: prompt }] }),
+    signal: AbortSignal.timeout(WAIT_MS),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Claude API: ${out.error?.message || res.status}`);
+  return (out.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+}
+
+// The key first; if it fails (no credit left, key removed), the plan, so the founder still gets an answer.
+async function answerText(prompt) {
+  if (apiKey()) {
+    try { return await runApi(prompt); } catch (e) { console.error(e.message); if (!which('claude')) throw e; }
+  }
+  return runClaude(prompt);
+}
 
 // What the secretary is allowed to know: names, one-line descriptions and counts. Never commands or files.
 export function snapshot(projects) {
@@ -65,7 +92,7 @@ function runClaude(prompt) {
 let queue = Promise.resolve();
 let day = '';
 let used = 0;
-export function ask({ projects, history, words }, run = runner || runClaude) {
+export function ask({ projects, history, words }, run = runner || answerText) {
   const today = new Date().toDateString();
   if (today !== day) { day = today; used = 0; }
   if (used >= DAILY_LIMIT) return Promise.reject(new Error('Daily limit reached.'));

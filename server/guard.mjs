@@ -21,10 +21,12 @@ const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template|dist|demo[\w-]*|t
 // Switching the guard itself off is a founder decision too.
 const GUARD_FILES = /\bclaude\s+(plugin|plugins|mcp)\s+(disable|uninstall|remove|rm)\b|\.claude\/(settings[^\s/]*\.json|plugins\/)|hooks\/hooks\.json/;
 const FOUNDER_YES = [
+  // War Room's own keys (Telegram bot token, the secretary's API key).
+  [/war-room[\/\\](secretary-key|telegram\.json)\b/, 'passwords or keys (secret file)'],
   [/\bgit\b[^|;&\n]*?\bpush\b/, 'git push'],
   [GUARD_FILES, 'switching off or changing the safety guard'],
   // Any shell command that touches .warroom or names the approvals file asks first (covers cd, cp, node -e …).
-  [/\bwar-room(\.mjs)?\b[^|;&\n]*\b(approve|answer|founder_answer|decide_goal|confirm-rules|tick|read|addon|allow|phone|telegram)\b|\bwar-room(\.mjs)?\b[^|;&\n]*\brules\s+--o(ff|n)\b|\.warroom\b|\bapprovals\.json\b|\.config\/war-room\b|\bWAR_ROOM_HOME\b/, 'approving, answering for the founder, or changing war-room files'],
+  [/\bwar-room(\.mjs)?\b[^|;&\n]*\b(approve|answer|founder_answer|decide_goal|confirm-rules|tick|read|addon|allow|phone|telegram|secretary)\b|\bwar-room(\.mjs)?\b[^|;&\n]*\brules\s+--o(ff|n)\b|\.warroom\b|\bapprovals\.json\b|\.config\/war-room\b|\bWAR_ROOM_HOME\b/, 'approving, answering for the founder, or changing war-room files'],
   // Task tools from the shell would let one chat take, report or check work under another chat's name.
   [/\bwar-room(\.mjs)?\b[^|;&\n]*\bcall\s+['"]?(get_task_packet|report_done|verify_task|create_task|reassign_task)\b/, 'taking, reporting or checking a task from the shell (each role works in its own chat)'],
   [/\b(firebase|vercel|netlify|fly|flyctl|wrangler|eas|amplify|gcloud|aws|heroku|render)\b[^|;&]*\b(deploy|publish|submit)\b|--prod\b|\bkubectl\s+(apply|delete|rollout|scale)\b|\bterraform\s+(apply|destroy)\b|\bdocker\s+push\b|\bsupabase\s+(db\s+push|functions\s+deploy)\b|\brailway\s+up\b/, 'deploy'],
@@ -161,7 +163,7 @@ export function founderYesReason(input) {
     if (hit) return hit[1];
     return scriptReason(command, input.cwd || process.cwd());
   }
-  if (['Read', 'Grep'].includes(name) && /\.config\/war-room\/telegram\.json$/.test(String(ti.file_path || ti.path || '').replace(/\\/g, '/'))) return 'passwords or keys (secret file)';
+  if (['Read', 'Grep'].includes(name) && /\.config\/war-room\/(telegram\.json|secretary-key)$/.test(String(ti.file_path || ti.path || '').replace(/\\/g, '/'))) return 'passwords or keys (secret file)';
   if (['Read', 'Grep'].includes(name) && SECRET_FILE.test(String(ti.file_path || ti.path || '').replace(/\\/g, '/'))) return 'passwords or keys (secret file)';
   if (['Write', 'Edit', 'MultiEdit'].includes(name) && /(^|\/)\.(codex\/config\.toml|gemini\/settings\.json|cursor\/(mcp|cli-config)\.json)$/.test(ti.file_path || '')) return 'changing an agent\'s safety settings';
   if (['Write', 'Edit', 'MultiEdit'].includes(name) && /(^|\/)\.env(?!\.(example|sample|template|dist|demo[\w-]*|test[\w-]*)$)(\.|$)|\.(pem|p8|p12|key)$/.test(ti.file_path || '')) return 'passwords or keys (secret file)';

@@ -21,7 +21,7 @@ test('a chat the founder sits in asks in the chat; a background member files on 
   const dir = room();
   const here = guard(dir, 'git push origin main');
   assert.equal(here.permissionDecision, 'ask');
-  assert.match(here.permissionDecisionReason, /Upload code to GitHub/);
+  assert.match(here.permissionDecisionReason, /上載 code 去 GitHub。准唔准/);
   assert.equal(requests(dir).length, 0);
   assert.equal(guard(dir, 'git push origin main', { WAR_ROOM_AGENT: 'shipper' }).permissionDecision, 'deny');
   assert.equal(requests(dir)[0].status, 'pending');

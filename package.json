@@ -1,6 +1,6 @@
 {
   "name": "war-room",
-  "version": "0.24.2",
+  "version": "0.24.3",
   "private": true,
   "type": "module",
   "description": "Commander, long-term memory and MCP connector for parallel AI coding chats.",

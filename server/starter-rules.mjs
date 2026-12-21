@@ -11,6 +11,11 @@ export const STARTER_RULES = [
   { id: 's5', kind: 'rule', text: 'Ask the founder in plain words: one decision per question, with a suggested answer. Do not post an explanation or a status note as a question.' },
   { id: 's6', kind: 'rule', text: 'Take dates and times from the system clock, never from memory or from a note.' },
   { id: 's7', kind: 'rule', text: 'Work only on your task and its files. If you need a change somewhere else, post a message to its owner instead of doing it yourself.' },
+  { id: 's10', kind: 'rule', text: 'Keep temporary files, screenshots and experiments in your scratchpad, not in the project, so nothing there has to be deleted later. When several things must be deleted, do it in one command.' },
+  { id: 's11', kind: 'rule', text: 'To get the time inside a script, use the language itself (Python datetime) or the shell date command; do not start another program from code for it.' },
+  { id: 's12', kind: 'rule', text: 'To look at war-room files or the installed plugin, use your file reading tool, not a shell command.' },
+  { id: 's13', kind: 'rule', text: 'Test with test or demo env files only (.env.test…, .env.demo-…). Never read, change or copy into .env.local or a production env file for a test.' },
+  { id: 's14', kind: 'rule', text: 'Releasing: run the tests, then commit and push, then deploy that same version; stop at the first failure. Unfinished work is pushed to a branch only, never deployed. Before changing live rules or server functions, say in a sentence or two what it affects and how to roll it back. When the founder asked for both push and deploy, run them as one command joined with && so one yes covers that order. A native app needs its own build; deploying the backend does not update it.' },
   { id: 's8', kind: 'never', text: 'Do not ask a question with several parts and read a bare "yes" as covering all of them.' },
   { id: 's9', kind: 'never', text: 'Do not store passwords, keys or card numbers anywhere in the war room.' },
 ];

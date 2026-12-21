@@ -72,6 +72,43 @@ test('Telegram: asks arrive with buttons, only the founder is heard, money canno
   assert.equal(sent.filter((s) => s.method === 'sendMessage' && s.reply_markup).length, 2, 'each ask is sent once');
 });
 
+test('Telegram: no name to type, same-named folders are one project, and old asks clear with one button', async (t) => {
+  const room = (dir, name, approvals = []) => ({ dir, name, approvals, project: { working: [] } });
+  let rooms = [room('/copy', 'Forge', [{ id: 'a1' }]), room('/main', 'Forge', [{ id: 'a2' }])];
+  const sent = [];
+  let updates = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      const method = req.url.split('/').pop();
+      sent.push({ method, ...JSON.parse(body || '{}') });
+      res.end(JSON.stringify({ ok: true, result: method === 'getUpdates' ? updates.splice(0) : {} }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  t.after(() => fake.close());
+  process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
+  fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7 }));
+  const said = [];
+  const decided = [];
+  const bot = telegramBot({ overview: () => [...rooms], decide: (d) => decided.push([d.dir, d.id, d.yes]), say: (r, text) => { said.push([r.dir, text]); return 'ok'; }, main: () => ['/main'] });
+  const msg = (id, text) => ({ update_id: id, message: { from: { id: 7 }, chat: { id: 7 }, text } });
+  updates = [msg(10, 'fix the button'), msg(11, 'remove the old a waiting things')];
+  await bot.once({ wait: 0 });
+  assert.deepEqual(said, [['/main', 'fix the button']]);
+  assert.deepEqual(decided, [], 'asking to clear does not clear by itself');
+  updates = [{ update_id: 12, callback_query: { id: 'q', from: { id: 7 }, data: 'clear:all', message: { message_id: 1, chat: { id: 7 }, text: 'x' } } }];
+  await bot.once({ wait: 0 });
+  assert.deepEqual(decided.sort(), [['/copy', 'a1', false], ['/main', 'a2', false]]);
+
+  rooms = [room('/main', 'Forge'), room('/shop', 'Shop')];
+  said.length = 0;
+  updates = [msg(13, 'shop add a page'), msg(14, 'and a photo')];
+  await bot.once({ wait: 0 });
+  assert.deepEqual(said, [['/shop', 'add a page'], ['/shop', 'and a photo']]);
+});
+
 test('a chat cannot set Telegram up or read its token', () => {
   assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'node ~/.claude/plugins/cache/war-room/war-room/0.25.0/bin/war-room.mjs telegram --off' } }), /approving, answering/);
   assert.match(founderYesReason({ tool_name: 'Read', tool_input: { file_path: '/Users/me/.config/war-room/telegram.json' } }), /secret file/);

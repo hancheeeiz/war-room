@@ -208,10 +208,10 @@ export function commanderBrain(store) {
   return { agent, model };
 }
 
-export function wakeCommander(store, { prompt } = {}) {
+export function wakeCommander(store, { prompt, talk = false } = {}) {
   const cfg = store.config();
   const brain = commanderBrain(store);
-  if (cfg.autoCommander === false || brain.error || !which(recipes()[brain.agent].bin) || !mayStartCli(store, cfg.commander)) return null;
+  if (cfg.autoCommander === false || brain.error || !which(recipes()[brain.agent].bin) || !mayStartCli(store, cfg.commander, { talk })) return null;
   const last = store.read('runs').filter((r) => r.name === cfg.commander).pop();
   if (last && runStatus(last) === 'running') return null;
   return startWorker(store, { name: cfg.commander, agent: brain.agent, model: brain.model, prompt: prompt || commanderPrompt(cfg.commander) });

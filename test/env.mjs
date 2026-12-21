@@ -8,3 +8,7 @@ if (!process.env.WAR_ROOM_APP_DIR) process.env.WAR_ROOM_APP_DIR = fs.mkdtempSync
 process.env.WAR_ROOM_SECRETARY = 'off';
 // A chat waits for the founder's answer only where a test says so.
 process.env.WAR_ROOM_NO_HOLD = '1';
+// And no test starts a real commander.
+process.env.WAR_ROOM_NO_BACKGROUND = '1';
+// The Mac counts as unattended in tests, so messages are not held back.
+process.env.WAR_ROOM_IDLE_SECONDS = '999999';

@@ -5,6 +5,7 @@ import { wakeCommander } from './agents.mjs';
 import { SECRET } from './tools.mjs';
 import { addToThread, collectReplies, linkMessage, pickProject, readThread } from './talk.mjs';
 import { ask, secretaryReady } from './secretary.mjs';
+import { handToBackground, tickTalk } from './talkwake.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -130,8 +131,12 @@ function handOver(room, words) {
   const out = callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text });
   if (out.error) return { note: out.error };
   const msgId = store.read('messages').filter((m) => m.from === 'founder' && m.text === text).pop()?.id;
-  let note = `已留言俾大佬，佢下次開工先睇到。`;
-  try { if (wakeCommander(store)) note = `大佬開工緊，做完覆你。`; } catch {}
+  let note = '已留言俾大佬，但佢未能喺背景開工，要等你喺大佬 chat 睇。';
+  try {
+    const how = msgId ? handToBackground(store, msgId) : 'cannot';
+    if (how === 'started' || how === 'running') note = '大佬開工緊，做完覆你。';
+    else if (how === 'limit') note = '今日背景開工次數用晒，要等你喺大佬 chat 睇。';
+  } catch {}
   return { note, msgId };
 }
 
@@ -209,6 +214,9 @@ function liveStream() {
 
 export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.0' } = {}) {
   const live = liveStream();
+  // Messages handed over from the phone keep moving: tried again, or given up on, every half minute.
+  const talkTimer = setInterval(() => { for (const p of rooms()) try { tickTalk(storeOf(p.dir)); } catch {} }, 30000);
+  talkTimer.unref?.();
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -241,6 +249,6 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
     }
     res.writeHead(404); res.end('Not found');
   });
-  server.on('close', () => live.close());
+  server.on('close', () => { clearInterval(talkTimer); live.close(); });
   return new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, () => resolve(server)); });
 }

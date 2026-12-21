@@ -299,7 +299,7 @@ export function groupAsks(chats) {
     const k = sameAsk(c);
     const g = groups.get(k) || { title: c.title || 'A chat', needs: c.needs || '', count: 0, lastMs: 0 };
     g.count += 1;
-    if ((c.lastMs || 0) >= g.lastMs) Object.assign(g, { title: c.title || g.title, needs: c.needs || g.needs, lastMs: c.lastMs || 0 });
+    if ((c.lastMs || 0) >= g.lastMs) Object.assign(g, { title: c.title || g.title, needs: c.needs || g.needs, doing: c.doing || g.doing, lastMs: c.lastMs || 0 });
     groups.set(k, g);
   }
   return [...groups.values()].sort((a, b) => b.lastMs - a.lastMs);
@@ -367,7 +367,7 @@ export function setCommanderChat(store, id, by) {
 export function undelivered(store, chat, { founderOnly = false } = {}) {
   const cfg = store.config();
   const names = new Set([chat.name, chat.id, chat.id.slice(0, 8), chat.id === cfg.commanderChat ? cfg.commander : null, chat.id === cfg.commanderChat ? 'commander' : null].filter(Boolean));
-  return store.read('messages').filter((m) => m.open && names.has(m.to) && !(m.deliveredTo || []).includes(chat.id) && (!founderOnly || m.from === 'founder'));
+  return store.read('messages').filter((m) => m.open && names.has(m.to) && !m.talk && !(m.deliveredTo || []).includes(chat.id) && (!founderOnly || m.from === 'founder'));
 }
 
 export function markDelivered(store, chat, ids) {

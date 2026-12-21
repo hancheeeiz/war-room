@@ -39,7 +39,9 @@ export function dutyOf(store, name) {
 
 // Whether the war room may start a background (command-line) copy of this role: not while its app chat is on duty,
 // and never for a role the commander marked as app-only (use: "app").
-export function mayStartCli(store, name) {
+export function mayStartCli(store, name, { talk = false } = {}) {
+  // Work handed over from the phone has its own background commander, even next to the app's commander chat.
+  if (talk && name === store.config().commander) return true;
   // The founder's own commander chat is around: never start a second, background commander next to it.
   if (name === store.config().commander && commanderChat(store)) return false;
   const m = store.read('team').find((x) => x.name === name);

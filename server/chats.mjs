@@ -367,7 +367,7 @@ export function setCommanderChat(store, id, by) {
 export function undelivered(store, chat, { founderOnly = false } = {}) {
   const cfg = store.config();
   const names = new Set([chat.name, chat.id, chat.id.slice(0, 8), chat.id === cfg.commanderChat ? cfg.commander : null, chat.id === cfg.commanderChat ? 'commander' : null].filter(Boolean));
-  return store.read('messages').filter((m) => m.open && names.has(m.to) && !m.talk && !(m.deliveredTo || []).includes(chat.id) && (!founderOnly || m.from === 'founder'));
+  return store.read('messages').filter((m) => m.open && names.has(m.to) && !(m.deliveredTo || []).includes(chat.id) && (!founderOnly || m.from === 'founder'));
 }
 
 export function markDelivered(store, chat, ids) {

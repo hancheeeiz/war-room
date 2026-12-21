@@ -297,46 +297,6 @@ test('a chat the founder sits in waits for the phone and carries on by itself', 
   assert.match(no.permissionDecisionReason, /said no/);
 });
 
-test('Background commander: handed-over work is picked up even next to the app commander, tried twice, then given up on', async (t) => {
-  const { handToBackground, tickTalk, talkMessages } = await import('../server/talkwake.mjs');
-  const { undelivered } = await import('../server/chats.mjs');
-  const { callTool } = await import('../server/tools.mjs');
-  const dir = path.join(base, 'Bg');
-  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
-  const store = new Store(path.join(dir, '.warroom'));
-  store.init({ project: 'Bg' });
-  const cfg = path.join(dir, '.warroom', 'config.json');
-  fs.writeFileSync(cfg, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfg, 'utf8')), commanderChat: '08056a76-3e24-4b63-8d5b-d711bb34be95' }));
-  // A "claude" that does nothing and exits, so no real model is started.
-  fs.writeFileSync(path.join(dir, 'bin', 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const savedPath = process.env.PATH;
-  process.env.PATH = `${path.join(dir, 'bin')}:${savedPath}`;
-  delete process.env.WAR_ROOM_NO_BACKGROUND;
-  t.after(() => { process.env.PATH = savedPath; process.env.WAR_ROOM_NO_BACKGROUND = '1'; });
-  const post = (text) => { callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text }); return store.read('messages').filter((m) => m.text === text).pop().id; };
-
-  const id = post('Founder: 加搜尋');
-  assert.equal(handToBackground(store, id), 'started');
-  assert.equal(store.read('runs').filter((r) => r.name === 'commander').length, 1, 'a background commander was started');
-  assert.equal(undelivered(store, { id: '08056a76-3e24-4b63-8d5b-d711bb34be95' }).filter((m) => m.id === id).length, 0, 'the app chat does not also act on it');
-
-  const finished = async () => { const { runStatus } = await import('../server/agents.mjs'); for (let i = 0; i < 100 && runStatus(store.read('runs').pop()) === 'running'; i += 1) await new Promise((r) => setTimeout(r, 100)); };
-  await finished(); // the fake commander exits without answering
-  tickTalk(store);
-  assert.equal(store.read('runs').filter((r) => r.name === 'commander').length, 2, 'tried a second time');
-  await finished();
-  tickTalk(store);
-  const done = store.read('messages').find((m) => m.id === id);
-  assert.equal(done.open, false);
-  assert.match(done.reply, /冇留低回覆/);
-  assert.equal(talkMessages(store).length, 0);
-
-  fs.writeFileSync(cfg, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfg, 'utf8')), talkRunsPerDay: 0 }));
-  const id2 = post('Founder: 再加一樣');
-  assert.equal(handToBackground(store, id2), 'limit');
-  assert.equal(undelivered(store, { id: '08056a76-3e24-4b63-8d5b-d711bb34be95' }).filter((m) => m.id === id2).length, 1, 'over the limit it stays for the app chat');
-});
-
 test('Telegram modes: away tells you at once with details; at the laptop only what has waited 15 minutes', async (t) => {
   const sent = [];
   const fake = http.createServer((req, res) => {

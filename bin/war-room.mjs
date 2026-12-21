@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // War room CLI: init, status, brief, call, and the hooks (session-start briefing, founder-yes guard).
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -10,6 +11,7 @@ import { LABEL, installedCli, launcherPath, launcherText, pageCopy, autoFindSkil
 import { resumeAfterApproval, setAccess, shellSpec, wakeCommander, wakeMember } from '../server/agents.mjs';
 import { runGuardSafely } from '../server/guard.mjs';
 import { notify } from '../server/notify.mjs';
+import { HUB_PORT, phoneLinks, phoneToken, startHub } from '../server/hub.mjs';
 import { STANDING_KINDS, grantStanding, revokeStanding, standingList } from '../server/standing.mjs';
 import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
 import { address, chatList, claimCommander, deliveryText, findChat, linkFolder, markDelivered, roomFor, seeChat, setCommanderChat, undelivered } from '../server/chats.mjs';
@@ -101,7 +103,8 @@ async function serve(opts = {}) {
     },
     '/api/approve': (b) => {
       try {
-        const ap = resolveApproval(store, { id: String(b.id), yes: b.yes === true, by: 'founder (war-room page)' });
+        const items = Array.isArray(b.items) && b.items.length <= 200 && b.items.every((x) => typeof x === 'string') ? b.items : undefined;
+        const ap = resolveApproval(store, { id: String(b.id), yes: b.yes === true, by: 'founder (war-room page)', items });
         callTool(store, 'post_message', { agent: 'founder', to: ap.agent, kind: 'info', text: `${ap.id} ${ap.status} by the founder: ${ap.action}` });
         resumeAfterApproval(store, ap);
         return { text: 'ok' };
@@ -524,6 +527,52 @@ If macOS asks to let it use your project folder, choose Allow.`);
     }
     break;
   }
+  case 'hub': {
+    // The phone page: every war room on this computer, on one page. The engine runs it when `phone --on` was done.
+    try { await startHub({ port: Number(flag('port', HUB_PORT)) }); } catch (e) { console.error(e.code === 'EADDRINUSE' ? `Port ${HUB_PORT} is busy: the phone page is probably already running.` : e.message); process.exit(1); }
+    console.log(`${now()} phone page on port ${flag('port', HUB_PORT)}`);
+    break;
+  }
+  case 'phone': {
+    // War Room on your phone: war-room phone [--on | --off | --push [topic] | --new-link]
+    const cfgFile = path.join(userDir(), 'config.json');
+    const cfg = userConfig();
+    const save = (o) => fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, ...o }, null, 2), { mode: 0o600 });
+    if (rest.includes('--new-link')) { phoneToken({ fresh: true }); console.log('New link made. Every phone with the old link is cut off.'); }
+    if (rest.includes('--on')) {
+      save({ phoneHub: true });
+      // Requests go to the page (so the phone sees them), not to an Allow box in a chat nobody is watching.
+      for (const p of registered()) {
+        const f = path.join(p.dir, '.warroom', 'config.json');
+        try { const c = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...c, remoteApprovals: true, approveIn: 'page' }, null, 2)); console.log(`  ${c.project || p.dir}: requests now wait on the phone page`); } catch {}
+      }
+      console.log('Phone page turned on. The engine runs it (it starts within a minute: war-room engine status).');
+    }
+    if (rest.includes('--off')) {
+      save({ phoneHub: false });
+      for (const p of registered()) {
+        const f = path.join(p.dir, '.warroom', 'config.json');
+        try { const c = JSON.parse(fs.readFileSync(f, 'utf8')); delete c.approveIn; fs.writeFileSync(f, JSON.stringify(c, null, 2)); } catch {}
+      }
+      console.log('Phone page turned off. Requests ask in the chat again.');
+    }
+    if (rest.includes('--push')) {
+      const given = rest[rest.indexOf('--push') + 1];
+      const topic = given && !given.startsWith('--') ? given : `war-room-${crypto.randomBytes(12).toString('base64url').replace(/[^\w]/g, 'x')}`;
+      if (!/^[\w-]{8,64}$/.test(topic)) { console.error('The topic must be 8 to 64 letters, digits, - or _.'); process.exitCode = 1; break; }
+      save({ push: { ntfy: topic } });
+      console.log(`Push is on. In the free "ntfy" app on your iPhone, subscribe to the topic:\n  ${topic}\nIt gets one line when something waits for you: the project's name and the kind of thing (e.g. "Forge: deploy"), never a command. ntfy.sh passes it on, so anyone who learns the topic can read those lines: keep it private.`);
+    }
+    const now2 = userConfig();
+    console.log(`Phone page: ${now2.phoneHub ? 'on' : 'off → war-room phone --on'}${now2.phoneHub && !engineRunning() ? ' (the engine is not running: war-room engine install)' : ''}`);
+    console.log(`Push to your phone: ${now2.push?.ntfy ? `on (topic ${now2.push.ntfy})` : 'off → war-room phone --push'}`);
+    if (now2.phoneHub) {
+      for (const l of phoneLinks()) console.log(`  ${l.kind}: ${l.url}`);
+      if (!phoneLinks().some((l) => l.kind.startsWith('anywhere'))) console.log('  Away from home: install Tailscale (free) on this Mac and your iPhone, sign in on both, and a second "anywhere" link appears here.');
+      console.log('  Open one on your phone, then Share → Add to Home Screen. Keep the link private: it can approve things.');
+    }
+    break;
+  }
   case 'engine': {
     // The always-on engine. install/uninstall need the founder (the guard asks); run is what macOS starts at login.
     const sub = rest[0] || 'status';
@@ -604,6 +653,15 @@ If macOS asks to let it use your project folder, choose Allow.`);
             }
             if (!warned) { warned = true; console.log(`${now()} War Room ${latest} is installed but this engine runs ${me}. Run "war-room engine install" once; after that the engine follows updates by itself.`); }
           }
+          // The phone page (one for every war room), when the founder turned it on with `war-room phone --on`.
+          if (userConfig().phoneHub === true) {
+            const hub = kids.get('__hub');
+            if (!hub || hub.exitCode !== null) {
+              const child = spawn(process.execPath, [path.resolve(process.argv[1]), 'hub'], { env: process.env, stdio: ['ignore', logFd ?? 'inherit', logFd ?? 'inherit'] });
+              kids.set('__hub', child);
+              console.log(`${now()} started the phone page (port ${HUB_PORT}).`);
+            }
+          } else if (kids.get('__hub')?.exitCode === null) { try { kids.get('__hub').kill(); } catch {} }
           for (const p of registered()) {
             if (!fs.existsSync(path.join(p.dir, '.warroom', 'config.json'))) continue;
             let up = null;
@@ -780,6 +838,26 @@ If macOS asks to let it use your project folder, choose Allow.`);
     const list = chatList(store, { days: rest.includes('--all') ? 3650 : 14 });
     if (!list.length) console.log('No chats in this project yet. Chats you open in the Claude app in this folder, or a linked one (war-room link FOLDER), show here.');
     for (const c of list) console.log(`${c.now.padEnd(8)} ${c.label}${c.commander ? ' (commander)' : ''}${c.group ? ` · ${c.group}` : ''}\n         ${c.folder}${c.branch ? ` · ${c.branch}` : ''} · last ${c.last} · id ${c.id}${c.needs ? `\n         needs you: ${c.needs}` : ''}`);
+    break;
+  }
+  case 'undo': {
+    // Copies kept before each delete: war-room undo [SNAPSHOT]. Lists them; with a name, puts that one back.
+    const { snapshots, restoreSnapshot, plainSize: size } = await import('../server/deletes.mjs');
+    if (!store.exists()) { console.error('No war room here.'); process.exitCode = 1; break; }
+    const pick = rest.find((x) => !x.startsWith('--'));
+    if (!pick) {
+      const list = snapshots(store);
+      if (!list.length) { console.log('No copies kept in the last 7 days.'); break; }
+      for (const m of list) console.log(`${m.stamp}  ${m.files.length} item(s), ${size(m.files.reduce((n, f) => n + (f.bytes || 0), 0))}${m.sha ? ' + uncommitted changes' : ''}${m.skipped.length ? `, ${m.skipped.length} too big to copy` : ''}\n    before: ${m.command.slice(0, 160)}`);
+      console.log('\nPut one back: war-room undo <the name on the left>. Nothing that exists again is overwritten.');
+      break;
+    }
+    try {
+      const r = restoreSnapshot(store, pick);
+      for (const p of r.restored) console.log(`put back: ${p}`);
+      for (const p of r.kept) console.log(`left alone (it exists again): ${p}`);
+      if (r.git) console.log(r.git);
+    } catch (e) { console.error(e.message); process.exitCode = 1; }
     break;
   }
   case 'widget': {

@@ -24,7 +24,7 @@ test('every rule that matches is listed, and a very long line is cut around the 
 });
 
 test('a chat\'s own request keeps its words but still shows what the command really does', () => {
-  const e = explainApproval({ action: 'Tidy up', why: 'cleaning', command: 'rm -rf build' });
+  const e = explainApproval({ action: 'Tidy up', why: 'cleaning', command: 'rm -rf src' });
   assert.equal(e.title, 'Tidy up');
   assert.equal(e.says, 'cleaning');
   assert.equal(e.risks[0].title, 'Delete files or data');

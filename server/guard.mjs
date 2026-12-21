@@ -9,7 +9,8 @@ import { consumeApproval, requestApproval, retireRequest } from './tools.mjs';
 import { chatLabelFor } from './chats.mjs';
 import { explainApproval } from './explain.mjs';
 import { useStanding } from './standing.mjs';
-import { pushFounder } from './hub.mjs';
+import { pushFounder } from './push.mjs';
+import { deleteItems, plainSize, snapshot } from './deletes.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENV_OK = 'example|sample|template|dist|demo[\\w-]*|test[\\w-]*';
@@ -23,7 +24,7 @@ const FOUNDER_YES = [
   [/\bgit\b[^|;&\n]*?\bpush\b/, 'git push'],
   [GUARD_FILES, 'switching off or changing the safety guard'],
   // Any shell command that touches .warroom or names the approvals file asks first (covers cd, cp, node -e …).
-  [/\bwar-room(\.mjs)?\b[^|;&\n]*\b(approve|answer|founder_answer|decide_goal|confirm-rules|tick|read|addon|allow)\b|\bwar-room(\.mjs)?\b[^|;&\n]*\brules\s+--o(ff|n)\b|\.warroom\b|\bapprovals\.json\b|\.config\/war-room\b|\bWAR_ROOM_HOME\b/, 'approving, answering for the founder, or changing war-room files'],
+  [/\bwar-room(\.mjs)?\b[^|;&\n]*\b(approve|answer|founder_answer|decide_goal|confirm-rules|tick|read|addon|allow|phone)\b|\bwar-room(\.mjs)?\b[^|;&\n]*\brules\s+--o(ff|n)\b|\.warroom\b|\bapprovals\.json\b|\.config\/war-room\b|\bWAR_ROOM_HOME\b/, 'approving, answering for the founder, or changing war-room files'],
   // Task tools from the shell would let one chat take, report or check work under another chat's name.
   [/\bwar-room(\.mjs)?\b[^|;&\n]*\bcall\s+['"]?(get_task_packet|report_done|verify_task|create_task|reassign_task)\b/, 'taking, reporting or checking a task from the shell (each role works in its own chat)'],
   [/\b(firebase|vercel|netlify|fly|flyctl|wrangler|eas|amplify|gcloud|aws|heroku|render)\b[^|;&]*\b(deploy|publish|submit)\b|--prod\b|\bkubectl\s+(apply|delete|rollout|scale)\b|\bterraform\s+(apply|destroy)\b|\bdocker\s+push\b|\bsupabase\s+(db\s+push|functions\s+deploy)\b|\brailway\s+up\b/, 'deploy'],
@@ -139,6 +140,14 @@ export function commandRisks(command, cwd) {
   return [...found].map(([why, line]) => ({ why, line }));
 }
 
+// What a delete would remove, item by item, leaving out folders a build makes again. Null when it cannot be listed.
+export function itemsOf(command, cwd) {
+  const roots = rootsOf(command, cwd);
+  const dels = FOUNDER_YES.filter(([, why]) => why === 'deleting data');
+  return deleteItems(command, cwd, { isDelete: (seg) => dels.some(([re, why]) => re.test(seg) && applies(seg, why, re, roots)), keep: (p) => disposable(p, roots) });
+}
+const itemLines = (items) => items.map((x) => `${x.path}${x.kind === 'folder' ? '/' : ''}${x.bytes != null ? ` (${x.atLeast ? 'at least ' : ''}${plainSize(x.bytes)})` : x.kind === 'missing' ? ' (not there)' : ''}`);
+
 export function founderYesReason(input) {
   const name = input.tool_name || '';
   // Windows paths use backslashes; the checks below are written with forward slashes.
@@ -253,22 +262,28 @@ export function runGuard(input, { store, notify = () => {} }) {
   // Where the founder is asked. A chat they sit in asks right there, with Claude's own Allow box. A member the war
   // room started in the background has no one in front of it, so its request goes to the war-room page, where one
   // approval covers that exact command once, within 30 min. "approveIn": "page" sends every chat to the page.
+  const deleting = reason === 'deleting data' && !!command;
+  const items = deleting ? itemsOf(command, input.cwd) : null;
+  // Before a delete may run, keep a copy of what it removes (war-room undo puts it back).
+  const keepCopy = () => { if (deleting && store.exists()) try { snapshot(store, { command, cwd: input.cwd || process.cwd(), items: items || [] }); } catch {} };
   if (command && store.exists() && store.config().remoteApprovals === true) {
-    const ok = consumeApproval(store, command);
-    if (ok) return decision('allow', `War room: founder approved ${ok.id} for this exact command at ${ok.decided}.`);
+    const ok = consumeApproval(store, command, items);
+    if (ok) { keepCopy(); return decision('allow', `War room: founder approved ${ok.id}${ok.chosen ? ' for these items' : ' for this exact command'} at ${ok.decided}.`); }
     if (process.env.WAR_ROOM_AGENT || store.config().approveIn === 'page') {
-      const ap = requestApproval(store, { agent: who, action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description });
+      const ap = requestApproval(store, { agent: who, action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description, items });
       notify(store, `Approval needed: ${ap.id} ${reason}`);
       // Once per request, a line to the founder's phone (if they turned push on): the project and the kind of thing.
       if (!ap.pushed) { try { store.update('approvals', (list) => { const x = list.find((y) => y.id === ap.id); if (x) x.pushed = true; }); pushFounder(`${store.config().project || 'A war room'}: ${reason.split(' (inside')[0]} waits for you`); } catch {} }
-      return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved.`);
+      return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page${items ? ', with the list of what would go, so the founder may tick only some' : ''}. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved${items ? ' (or, if it says only some items were approved, delete only those)' : ''}.`);
     }
     retireRequest(store, command, 'asked in the chat instead');
   }
   // What asked, so an audit can see which tool or command keeps stopping the chats.
   if (store.exists()) store.log({ agent: who, event: 'founder_yes_asked', reason, tool: input.tool_name, what: command ? String(command).slice(0, 400) : undefined });
   const plain = command ? explainApproval({ action: `${reason}: ${command}`, command }).risks.map((r) => `${r.title}. ${r.meaning}`).join(' ') : '';
-  return decision('ask', `War room: ${plain ? `${plain} ` : ''}(${reason} needs the founder's yes for this exact action.)`);
+  const list = items ? ` It would delete: ${itemLines(items).slice(0, 12).join('; ')}${items.length > 12 ? `; and ${items.length - 12} more` : ''}. A copy is kept first (war-room undo).` : '';
+  keepCopy();
+  return decision('ask', `War room: ${plain ? `${plain} ` : ''}(${reason} needs the founder's yes for this exact action.)${list}`);
 }
 
 // A guard that breaks must block, not wave things through. Exit code 2 is the only failure that stops the tool call.

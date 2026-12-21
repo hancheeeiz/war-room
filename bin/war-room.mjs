@@ -103,7 +103,8 @@ async function serve(opts = {}) {
     },
     '/api/approve': (b) => {
       try {
-        const ap = resolveApproval(store, { id: String(b.id), yes: b.yes === true, by: 'founder (war-room page)' });
+        const items = Array.isArray(b.items) && b.items.length <= 200 && b.items.every((x) => typeof x === 'string') ? b.items : undefined;
+        const ap = resolveApproval(store, { id: String(b.id), yes: b.yes === true, by: 'founder (war-room page)', items });
         callTool(store, 'post_message', { agent: 'founder', to: ap.agent, kind: 'info', text: `${ap.id} ${ap.status} by the founder: ${ap.action}` });
         resumeAfterApproval(store, ap);
         return { text: 'ok' };
@@ -837,6 +838,26 @@ If macOS asks to let it use your project folder, choose Allow.`);
     const list = chatList(store, { days: rest.includes('--all') ? 3650 : 14 });
     if (!list.length) console.log('No chats in this project yet. Chats you open in the Claude app in this folder, or a linked one (war-room link FOLDER), show here.');
     for (const c of list) console.log(`${c.now.padEnd(8)} ${c.label}${c.commander ? ' (commander)' : ''}${c.group ? ` · ${c.group}` : ''}\n         ${c.folder}${c.branch ? ` · ${c.branch}` : ''} · last ${c.last} · id ${c.id}${c.needs ? `\n         needs you: ${c.needs}` : ''}`);
+    break;
+  }
+  case 'undo': {
+    // Copies kept before each delete: war-room undo [SNAPSHOT]. Lists them; with a name, puts that one back.
+    const { snapshots, restoreSnapshot, plainSize: size } = await import('../server/deletes.mjs');
+    if (!store.exists()) { console.error('No war room here.'); process.exitCode = 1; break; }
+    const pick = rest.find((x) => !x.startsWith('--'));
+    if (!pick) {
+      const list = snapshots(store);
+      if (!list.length) { console.log('No copies kept in the last 7 days.'); break; }
+      for (const m of list) console.log(`${m.stamp}  ${m.files.length} item(s), ${size(m.files.reduce((n, f) => n + (f.bytes || 0), 0))}${m.sha ? ' + uncommitted changes' : ''}${m.skipped.length ? `, ${m.skipped.length} too big to copy` : ''}\n    before: ${m.command.slice(0, 160)}`);
+      console.log('\nPut one back: war-room undo <the name on the left>. Nothing that exists again is overwritten.');
+      break;
+    }
+    try {
+      const r = restoreSnapshot(store, pick);
+      for (const p of r.restored) console.log(`put back: ${p}`);
+      for (const p of r.kept) console.log(`left alone (it exists again): ${p}`);
+      if (r.git) console.log(r.git);
+    } catch (e) { console.error(e.message); process.exitCode = 1; }
     break;
   }
   case 'widget': {

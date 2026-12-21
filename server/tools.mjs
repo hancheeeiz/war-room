@@ -11,6 +11,8 @@ import { STANDING_KINDS, standingSign } from './standing.mjs';
 import { address, chatList, findChat, pastDue, setCommanderChat } from './chats.mjs';
 import { upkeep, upkeepText } from './upkeep.mjs';
 import { MEMORY_KINDS, nextId, now, overlap, sameTopic, sign, verify, words } from './store.mjs';
+import { coveredBy } from './deletes.mjs';
+import { pushFounder } from './push.mjs';
 
 const str = (description) => ({ type: 'string', description });
 const strList = (description) => ({ type: 'array', items: { type: 'string' }, description });
@@ -51,15 +53,24 @@ export function autoRemember(store, { kind, text, source, tags = [] }) {
 // Agents can ask and check; only the founder (the page or the CLI, never an MCP tool) can answer.
 export const APPROVAL_TTL_MIN = 30;
 
-const apPayload = (ap) => `approval|${ap.id}|${ap.type || 'action'}|${ap.command || ''}|${ap.memoryId || ''}|${ap.status}|${ap.decidedMs}`;
+// The items the founder ticked are part of what is signed, so a hand-edited list cannot widen a yes.
+const apPayload = (ap) => `approval|${ap.id}|${ap.type || 'action'}|${ap.command || ''}|${ap.memoryId || ''}|${ap.status}|${ap.decidedMs}${ap.chosen ? `|${ap.chosen.join('\n')}` : ''}`;
 const rulePayload = (m) => `rule|${m.id}|${m.kind}|${m.text}`;
 export const ruleInForce = (m) => ['rule', 'never'].includes(m.kind) && m.status === 'active' && verify(rulePayload(m), m.sig);
 
 // A request nobody answered for a day is dead: the chat has moved on. It clears itself as "expired", which is never a
 // yes; a chat that still needs the step asks again. Proposed rules wait until the founder decides.
 export const APPROVAL_WAIT_HOURS = 24;
+// A while before a request dies, one line to the founder's phone, so it is not missed while they are away.
+export const APPROVAL_WARN_HOURS = 2;
 export function expireApprovals(store) {
   const limit = (Number(store.config().approvalExpireHours) || APPROVAL_WAIT_HOURS) * 3600e3;
+  const warnAt = limit - Math.min(APPROVAL_WARN_HOURS * 3600e3, limit / 4);
+  const soon = (x) => x.status === 'pending' && x.type !== 'rule' && !x.warned && x.askedMs && Date.now() - x.askedMs > warnAt;
+  if (store.read('approvals').some(soon)) {
+    const n = store.update('approvals', (approvals) => { const due = approvals.filter(soon); for (const ap of due) ap.warned = now(); return due.length; });
+    if (n) { pushFounder(`${store.config().project || 'A war room'}: ${n} request${n > 1 ? 's' : ''} will expire soon`); store.log({ agent: 'war room', event: 'approvals_expiring', text: `${n} pending` }); }
+  }
   const stale = (x) => x.status === 'pending' && x.type !== 'rule' && x.askedMs && Date.now() - x.askedMs > limit;
   if (!store.read('approvals').some(stale)) return 0;
   return store.update('approvals', (approvals) => {
@@ -79,7 +90,7 @@ export function retireRequest(store, command, note) {
   });
 }
 
-export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about, standing, perDay }) {
+export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about, standing, perDay, items }) {
   // A standing yes covers a whole kind of action from now on; its words come from the plugin, not from the chat.
   let extra = {};
   if (standing) {
@@ -94,8 +105,9 @@ export function requestApproval(store, { agent, action, why, command, type = 'ac
   }
   return store.update('approvals', (approvals) => {
     const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId) || (extra.kind && x.type === 'standing' && x.kind === extra.kind)));
-    if (open) return open;
-    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, about: about ? String(about).slice(0, 300) : undefined, status: 'pending', asked: now(), askedMs: Date.now() };
+    // The same ask again is the same request, counted: the founder sees one item, not a pile.
+    if (open) { open.times = (open.times || 1) + 1; open.lastAsked = now(); return open; }
+    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, about: about ? String(about).slice(0, 300) : undefined, ...(items?.length && { items: items.slice(0, 200) }), status: 'pending', asked: now(), askedMs: Date.now() };
     approvals.push(ap);
     store.log({ agent, event: 'approval_requested', id: ap.id, text: action });
     return ap;
@@ -104,13 +116,21 @@ export function requestApproval(store, { agent, action, why, command, type = 'ac
 
 // Only the founder's page and terminal call this. The signature uses the per-user key, so a copied or
 // hand-edited approvals file cannot fake a yes.
-export function resolveApproval(store, { id, yes, by = 'founder', note }) {
+// For a delete with a list, `items` is what the founder ticked: only those may go. Ticking none is a no.
+export function resolveApproval(store, { id, yes, by = 'founder', note, items }) {
   expireApprovals(store);
   const ap = store.update('approvals', (approvals) => {
     const ap = approvals.find((x) => x.id === id);
     if (!ap) throw new Refused(`No approval ${id}.`);
     if (ap.status !== 'pending') throw new Refused(`${id} is already ${ap.status}.`);
-    Object.assign(ap, { status: yes ? 'approved' : 'denied', by, note, decided: now(), decidedMs: Date.now() });
+    let chosen;
+    if (yes && ap.items?.length && Array.isArray(items)) {
+      const ticked = new Set(items.map(String));
+      chosen = ap.items.map((x) => x.path).filter((p) => ticked.has(p));
+      if (!chosen.length) yes = false;
+      else if (chosen.length === ap.items.length) chosen = undefined;
+    }
+    Object.assign(ap, { status: yes ? 'approved' : 'denied', by, note, decided: now(), decidedMs: Date.now(), ...(chosen && { chosen }) });
     ap.sig = sign(apPayload(ap));
     if (ap.type === 'standing' && yes) {
       for (const old of approvals.filter((x) => x !== ap && x.type === 'standing' && x.kind === ap.kind && x.status === 'approved')) Object.assign(old, { status: 'revoked', revoked: now() });
@@ -132,13 +152,19 @@ export function resolveApproval(store, { id, yes, by = 'founder', note }) {
 }
 
 // One-time use, exact command match, fresh, and signed with this computer's key. Used by the guard hook.
-export function consumeApproval(store, command) {
+// A delete the founder approved only in part is used up item by item: a later delete of ticked items only.
+export function consumeApproval(store, command, items) {
   return store.update('approvals', (approvals) => {
     const t = Date.now();
-    const ap = approvals.find((x) => x.type !== 'rule' && x.status === 'approved' && !x.used && x.command === command
-      && x.decidedMs <= t && t - x.decidedMs < APPROVAL_TTL_MIN * 60e3 && verify(apPayload(x), x.sig));
-    if (ap) { ap.used = now(); store.log({ agent: ap.agent, event: 'approval_used', id: ap.id }); }
-    return ap || null;
+    const live = (x) => x.type !== 'rule' && x.status === 'approved' && !x.used && x.decidedMs <= t && t - x.decidedMs < APPROVAL_TTL_MIN * 60e3 && verify(apPayload(x), x.sig);
+    let ap = approvals.find((x) => live(x) && x.command === command && !x.chosen);
+    if (ap) { ap.used = now(); store.log({ agent: ap.agent, event: 'approval_used', id: ap.id }); return ap; }
+    ap = items?.length && approvals.find((x) => live(x) && x.chosen && coveredBy(items, x.chosen.filter((p) => !(x.usedItems || []).includes(p))));
+    if (!ap) return null;
+    ap.usedItems = [...new Set([...(ap.usedItems || []), ...items.map((x) => x.path)])];
+    if (ap.chosen.every((p) => ap.usedItems.includes(p))) ap.used = now();
+    store.log({ agent: ap.agent, event: 'approval_used', id: ap.id, text: `${items.length} item(s)` });
+    return ap;
   });
 }
 
@@ -549,6 +575,7 @@ export const TOOLS = [
       expireApprovals(store);
       const ap = store.read('approvals').find((x) => x.id === a.id);
       if (!ap) throw new Refused(`No approval ${a.id}.`);
+      if (ap.status === 'approved' && ap.chosen) return { ...ap, next: `The founder approved deleting ONLY these: ${ap.chosen.join(', ')}. Delete them with one rm that names only them; leave everything else.` };
       return ap;
     },
   },

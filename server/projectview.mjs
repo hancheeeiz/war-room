@@ -8,7 +8,7 @@ import { progress } from './tools.mjs';
 const DAY = 86400e3;
 const open = (t) => t.status !== 'verified' && t.status !== 'dropped';
 
-const view = (c) => ({ id: c.id, title: c.name || c.title || `chat ${c.id.slice(0, 8)}`, doing: c.doing || null, now: c.now, agoMs: c.lastMs || 0, group: c.group || c.folder || null });
+const view = (c) => ({ id: c.id, title: c.name || c.title || `chat ${c.id.slice(0, 8)}`, doing: c.doing || null, model: c.model ? c.model.replace(/^claude-/, '').replace(/-(\d+)-(\d+).*$/, ' $1.$2') : null, now: c.now, agoMs: c.lastMs || 0, group: c.group || c.folder || null });
 
 export function projectView(store, { chats = chatList(store, { days: 14 }) } = {}) {
   const goals = store.read('goals').filter((g) => ['approved', 'active'].includes(g.status));

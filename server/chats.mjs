@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store, findRoot, now, userDir } from './store.mjs';
 import { appChats } from './appchats.mjs';
+import { registerProject } from './brain.mjs';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -40,6 +41,20 @@ export function chatTitle(transcript) {
     }
   } catch {} finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
   return null;
+}
+
+// The model a chat last answered with, from the end of its transcript.
+export function chatModel(transcript) {
+  if (!transcript || typeof transcript !== 'string') return null;
+  let fd;
+  try {
+    fd = fs.openSync(transcript, 'r');
+    const size = fs.fstatSync(fd).size;
+    const buf = Buffer.alloc(Math.min(size, 256 * 1024));
+    fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    const all = [...buf.toString('utf8').matchAll(/"model":"(claude-[a-z0-9-]+)"/g)];
+    return all.length ? all[all.length - 1][1] : null;
+  } catch { return null; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
 }
 
 // The git branch checked out in a folder (worktrees keep a ".git" file pointing at their own HEAD).
@@ -182,6 +197,7 @@ export function seeChat(store, input = {}, event) {
   }
   const title = event === 'tool' && before?.title ? before.title : chatTitle(input.transcript_path) || before?.title || null;
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : before?.cwd || '';
+  const model = event === 'tool' ? null : chatModel(input.transcript_path);
   let tookOver = null;
   const rec = store.update('chats', (chats) => {
     // The same app chat gets a new session id after /clear and the like: a new id with the title of a chat already
@@ -196,6 +212,7 @@ export function seeChat(store, input = {}, event) {
     }
     const c = chats[id] || { id, since: now() };
     Object.assign(c, { title, cwd, folder: folderLabel(cwd), branch: branchOf(cwd) || c.branch || null, state, last: now(), lastMs: nowMs });
+    if (model) c.model = model;
     if (doing) { c.doing = doing; c.doingMs = nowMs; }
     if (event === 'prompt') { c.turns = (c.turns || 0) + 1; if (doing) c.task = doing; }
     if (event === 'stop') c.doing = c.task ? `Finished: ${c.task}`.slice(0, 100) : c.doing;
@@ -204,6 +221,7 @@ export function seeChat(store, input = {}, event) {
   });
   if (tookOver && store.config().commanderChat === tookOver) setCommanderChat(store, id, 'war-room (same chat, new session)');
   try { indexChat(id, store.root); } catch {}
+  if (event !== 'tool') try { registerProject(store); } catch {}
   return rec;
 }
 

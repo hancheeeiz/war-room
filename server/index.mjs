@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // War room MCP server (stdio, newline-delimited JSON-RPC). No dependencies, so any agent that speaks MCP can join.
+import fs from 'node:fs';
 import readline from 'node:readline';
 import { Store } from './store.mjs';
 import { TOOLS, callTool } from './tools.mjs';
 
-const VERSION = '0.21.0';
+const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const store = new Store();
 // One chat, one name: this server runs inside one chat, so the first agent name it acts as (or WAR_ROOM_AGENT, set
 // for worker chats the war room starts) is that chat's name for good. A commander chat cannot report as "mobile".

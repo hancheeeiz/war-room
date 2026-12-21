@@ -42,6 +42,8 @@ export function phoneLinks(port = HUB_PORT, token = phoneToken()) {
 const rooms = () => registered().filter((p) => fs.existsSync(path.join(p.dir, '.warroom', 'config.json')));
 const storeOf = (dir) => new Store(path.join(dir, '.warroom'));
 const MISSED_DAYS = 7;
+// A path as the founder reads it on a phone: inside the project from its folder, elsewhere from ~.
+const shortPath = (p, dir) => { const r = path.relative(dir, p); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : p.replace(os.homedir(), '~'); };
 
 // "Run 14 of the 9:00 check" and "Run 15 of the 9:00 check" asking the same thing are one item with a count.
 const sameAsk = (c) => `${String(c.title || '').replace(/[\d:/.-]+/g, '#').replace(/\s+/g, ' ').trim()}|${String(c.needs || '').replace(/\d+/g, '#').slice(0, 160)}`;
@@ -71,7 +73,7 @@ export function overview() {
       return {
         id: a.id, who: a.agent, title: e.title, says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
         risks: (e.risks || []).map((r) => ({ title: r.title, meaning: r.meaning })), command: a.command ? String(a.command).slice(0, 600) : undefined,
-        items: a.items?.map((x) => ({ path: x.path, kind: x.kind, size: x.bytes != null ? `${x.atLeast ? 'at least ' : ''}${plainSize(x.bytes)}` : '' })),
+        items: a.items?.map((x) => ({ path: x.path, show: shortPath(x.path, p.dir), kind: x.kind, size: x.bytes != null ? `${x.atLeast ? 'at least ' : ''}${plainSize(x.bytes)}` : '' })),
         times: a.times || 1, askedMs: a.askedMs, expiresMs: a.type === 'rule' || !a.askedMs ? null : a.askedMs + limit,
       };
     });
@@ -160,9 +162,9 @@ if(missed)h+='<details><summary>'+missed+' request'+(missed>1?'s':'')+' expired 
 h+='<div class="q">Your projects</div><div class="card">'+(data.rooms.length?data.rooms.map(r=>'<div class="row"><div class="g"><b>'+esc(r.name)+'</b><div class="bar"><b style="width:'+Math.max(0,Math.min(100,r.pct))+'%"></b></div><div class="proj">'+r.done+' of '+r.total+' checks verified'+(r.review?' · '+r.review+' to look at':'')+'</div></div><span class="pct">'+r.pct+'%</span></div>').join(''):'<div class="row">No war rooms on this computer yet.</div>')+'</div>';
 document.getElementById('main').innerHTML=h}
 const kindName=k=>({approve:'Approve',delete:'Delete',rule:'New rule'}[k]||'Approve');
-function card(r,a){const k=a.id+'@'+r.dir,key=esc(k);const risk=(a.risks||[]).map(x=>'<div class="p"><b>'+esc(x.title)+'.</b> '+esc(x.meaning)+'</div>').join('');
+function card(r,a){const k=a.id+'@'+r.dir,key=esc(k);const risk=a.kind==='delete'?'':(a.risks||[]).map(x=>'<div class="p"><b>'+esc(x.title)+'.</b> '+esc(x.meaning)+'</div>').join('');
 const meta=[esc(a.who),a.times>1?'asked '+a.times+' times':'',a.askedMs?ago(a.askedMs):'',a.expiresMs?left(a.expiresMs):''].filter(Boolean).join(' · ');
-let items='';if(a.kind==='delete'){const t=ticks[k]||(ticks[k]={});items='<div class="p" style="margin-top:8px">Tick what may go. Everything else stays. A copy is kept first.</div><button class="all" data-all="'+key+'">Tick all</button><div class="items">'+a.items.map((x,i)=>'<label class="item"><input type="checkbox" data-k="'+key+'" data-n="'+i+'"'+(t[i]?' checked':'')+'><div><div class="path">'+esc(x.path)+(x.kind==='folder'?'/':'')+'</div><div class="s">'+esc(x.kind==='missing'?'not there now':x.kind==='pattern'?'a pattern: whatever matches':x.kind+(x.size?' · '+x.size:''))+'</div></div></label>').join('')+'</div>'}
+let items='';if(a.kind==='delete'){const t=ticks[k]||(ticks[k]={});items='<div class="p" style="margin-top:8px">Tick what may go. Everything else stays. A copy is kept first.</div><button class="all" data-all="'+key+'">Tick all</button><div class="items">'+a.items.map((x,i)=>'<label class="item"><input type="checkbox" data-k="'+key+'" data-n="'+i+'"'+(t[i]?' checked':'')+'><div><div class="path">'+esc(x.show||x.path)+(x.kind==='folder'?'/':'')+'</div><div class="s">'+esc(x.kind==='missing'?'not there now':x.kind==='pattern'?'a pattern: whatever matches':x.kind+(x.size?' · '+x.size:''))+'</div></div></label>').join('')+'</div>'}
 const yes=a.kind==='delete'?'<button class="b del" data-y="1" data-d="'+esc(r.dir)+'" data-i="'+esc(a.id)+'">Delete ticked</button>':'<button class="b" data-y="1" data-d="'+esc(r.dir)+'" data-i="'+esc(a.id)+'">Approve</button>';
 return '<div class="card next"><span class="tag t-'+a.kind+'">'+kindName(a.kind)+'</span><span class="proj">'+esc(r.name)+'</span><h2>'+esc(a.title||'A request')+'</h2>'+(a.says?'<div class="p">'+esc(a.says)+'</div>':'')+risk+'<div class="p" style="font-size:12px;margin-top:6px">'+meta+'</div>'+items+(a.command?'<details><summary>The exact command</summary><code>'+esc(a.command)+'</code></details>':'')+'<div class="btns">'+yes+'<button class="b no" data-y="0" data-d="'+esc(r.dir)+'" data-i="'+esc(a.id)+'">Decline</button><button class="b later" data-later="'+esc(a.id+r.dir)+'">Later</button></div><div class="err"></div></div>'}
 document.addEventListener('change',e=>{const c=e.target.closest('input[data-k]');if(!c)return;(ticks[c.dataset.k]||(ticks[c.dataset.k]={}))[c.dataset.n]=c.checked});

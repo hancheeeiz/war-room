@@ -45,8 +45,9 @@ export function askMessage(room, ap, reason, key) {
 // The reason the guard gave, from the stored request ("reason: command").
 const reasonOf = (dir, id) => String(read(path.join(dir, '.warroom', 'approvals.json'), []).find((a) => a.id === id)?.action || '').split(': ')[0];
 
-// deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added
-export function telegramBot({ overview, decide, say, main = () => [] }) {
+// deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
+// addRule(dirs, text) saves a rule the founder confirmed with a button
+export function telegramBot({ overview, decide, say, main = () => [], addRule = () => { throw new Error('唔支援。'); } }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: text.slice(0, 4000), ...extra });
 
@@ -55,10 +56,11 @@ export function telegramBot({ overview, decide, say, main = () => [] }) {
     let changed = false;
     for (const room of overview()) {
       for (const ap of room.approvals) {
-        const key = crypto.createHash('sha256').update(`${room.dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
+        const dir = ap.dir || room.dir;
+        const key = crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
         if (state.sent[key]) continue;
-        await send(cfg, ...(({ text, reply_markup }) => [text, { reply_markup }])(askMessage(room, ap, reasonOf(room.dir, ap.id), key)));
-        state.sent[key] = { dir: room.dir, id: ap.id };
+        await send(cfg, ...(({ text, reply_markup }) => [text, { reply_markup }])(askMessage(room, ap, reasonOf(dir, ap.id), key)));
+        state.sent[key] = { dir, id: ap.id };
         changed = true;
       }
     }
@@ -88,6 +90,17 @@ export function telegramBot({ overview, decide, say, main = () => [] }) {
     }).join('\n\n');
   }
 
+  function today() {
+    const list = projects();
+    if (!list.length) return '未有項目。';
+    return list.map(({ name, rooms }) => {
+      const asks = rooms.flatMap((r) => r.approvals);
+      const first = asks.filter((a) => a.kind !== 'rule')[0] || asks[0];
+      const working = rooms.flatMap((r) => r.project.working).length;
+      return [`【${name}】${asks.length ? `${asks.length} 件事等你` : '冇嘢等你'} · ${working} 個 chat 做緊`, first ? `下一件：${String(first.title || '').slice(0, 120)}` : null].filter(Boolean).join('\n');
+    }).join('\n\n');
+  }
+
   // No name needed: with one project it goes there; with several, a word of the name at the start picks it,
   // otherwise it goes where the last message went. The reply always says which.
   function route(text) {
@@ -104,7 +117,7 @@ export function telegramBot({ overview, decide, say, main = () => [] }) {
     return say(target.rooms[0], words);
   }
 
-  const waiting = () => overview().flatMap((r) => r.approvals.map((ap) => ({ dir: r.dir, id: ap.id })));
+  const waiting = () => overview().flatMap((r) => r.approvals.map((ap) => ({ dir: ap.dir || r.dir, id: ap.id, kind: ap.kind })));
   // Turning everything down is always safe: nothing runs because of it. One button, so it is never by accident.
   const CLEAR = /^(清|清舊|清空|clear)$|(remove|clear|delete)\b.*\b(wait|waiting|pending|old)|清.*(舊|等緊|請求)/i;
 
@@ -118,19 +131,27 @@ export function telegramBot({ overview, decide, say, main = () => [] }) {
       const [yn, key] = String(q.data || '').split(':');
       const target = load().sent[key];
       let result = '呢個請求搵唔到。';
-      if (yn === 'clear') {
+      if (yn === 'rule') {
+        const pending = load().rules?.[key];
+        if (pending) {
+          try { addRule(pending.dirs, pending.text); result = '✅ 記低咗，之後開嘅 chat 都會跟。'; } catch (e) { result = e.message; }
+          const rules = { ...load().rules };
+          delete rules[key];
+          write(stateFile(), { ...load(), rules });
+        }
+      } else if (yn === 'norule') result = '冇記低。';
+      else if (yn === 'clear') {
         let done = 0;
-        for (const w of waiting()) try { decide({ ...w, yes: false }); done += 1; } catch (e) { console.error(e.message); }
+        for (const { dir, id } of waiting()) try { decide({ dir, id, yes: false }); done += 1; } catch (e) { console.error(e.message); }
         result = `清咗 ${done} 個。`;
       } else if (target) {
         try {
-          const room = overview().find((r) => r.dir === target.dir);
-          const ap = room?.approvals.find((a) => a.id === target.id);
+          const ap = overview().flatMap((r) => r.approvals.map((a) => ({ ...a, dir: a.dir || r.dir }))).find((a) => a.dir === target.dir && a.id === target.id);
           if (!ap) throw new Error('已經處理咗或者過期');
           const yes = yn === 'y';
           // Checked again here: a button is only data, and the same limits hold however it arrives.
-          if (yes && (AT_THE_COMPUTER.test(reasonOf(room.dir, ap.id)) || (ap.items?.length || 0) > MAX_ITEMS)) throw new Error('呢個唔可以喺 Telegram 批');
-          decide({ dir: room.dir, id: ap.id, yes });
+          if (yes && (AT_THE_COMPUTER.test(reasonOf(ap.dir, ap.id)) || (ap.items?.length || 0) > MAX_ITEMS)) throw new Error('呢個唔可以喺 Telegram 批');
+          decide({ dir: ap.dir, id: ap.id, yes });
           result = yes ? '✅ 已批。如果個 chat 停咗，同佢講聲「繼續」。' : '❌ 已拒絕。';
         } catch (e) { result = e.message; }
       }
@@ -140,12 +161,25 @@ export function telegramBot({ overview, decide, say, main = () => [] }) {
     }
     const text = String(msg.text || '').trim();
     if (!text) return;
-    if (text === '/start') await send(cfg, '接通咗。有嘢要批我會傳俾你。打「狀態」睇邊個做緊乜，打「清」清走舊請求，其他字直接交俾項目。');
+    const rule = text.match(/^(?:規矩|\/rule|rule)\s*[:：]?\s+([\s\S]+)$|^規矩\s*[:：]\s*([\s\S]+)$/);
+    if (rule) {
+      const body = (rule[1] || rule[2]).trim().slice(0, 500);
+      const list = projects();
+      if (!list.length) return void await send(cfg, '未有項目。');
+      const target = list.find((p) => p.name === load().last) || list[0];
+      const key = crypto.randomBytes(8).toString('hex');
+      const rules = { ...load().rules, [key]: { text: body, dirs: target.rooms.flatMap((r) => [r.dir, ...r.approvals.map((a) => a.dir || r.dir)]).filter((d, i, all) => all.indexOf(d) === i) } };
+      write(stateFile(), { ...load(), rules });
+      await send(cfg, `【${target.name}】新規矩：${body}\n所有 chat 都要跟。記低？`, { reply_markup: { inline_keyboard: [[{ text: '✅ 記低', callback_data: `rule:${key}` }, { text: '❌ 唔使', callback_data: `norule:${key}` }]] } });
+    } else if (text === '/rule' || text === '規矩') await send(cfg, '咁打：規矩：你想所有 chat 跟嘅嘢');
+    else if (text === '/today' || text === '今日') await send(cfg, today());
+    else if (text === '/start') await send(cfg, '接通咗。有嘢要批我會傳俾你。打「今日」睇重點，「狀態」睇邊個做緊乜，「清」清走舊請求，「規矩：…」加規矩，其他字直接交俾項目。');
     else if (text === '/status' || text === '狀態') await send(cfg, status());
-    else if (CLEAR.test(text)) {
+    else if (CLEAR.test(text) || text === '/clear') {
       const n = waiting().length;
+      const rules = waiting().filter((w) => w.kind === 'rule').length;
       if (!n) await send(cfg, '冇嘢等緊。');
-      else await send(cfg, `有 ${n} 樣等緊你。全部當「唔准」清走？`, { reply_markup: { inline_keyboard: [[{ text: `🧹 清走 ${n} 個`, callback_data: 'clear:all' }]] } });
+      else await send(cfg, `有 ${n} 樣等緊你${rules ? `（包括 ${rules} 條新規矩提議）` : ''}。全部當「唔准」清走？`, { reply_markup: { inline_keyboard: [[{ text: `🧹 清走 ${n} 個`, callback_data: 'clear:all' }]] } });
     } else await send(cfg, route(text));
   }
 
@@ -165,10 +199,17 @@ export function telegramBot({ overview, decide, say, main = () => [] }) {
 
   let stopped = false;
   const sleep = (ms) => new Promise((r) => { setTimeout(r, ms).unref?.(); });
+  // The "/" menu in Telegram, set once per bot.
+  async function menu() {
+    const cfg = telegramConfig();
+    if (!cfg) return;
+    await api(cfg.token, 'setMyCommands', { commands: [{ command: 'today', description: '今日重點' }, { command: 'status', description: '邊個 chat 做緊乜' }, { command: 'clear', description: '清走舊請求' }, { command: 'rule', description: '加一條規矩' }] }).catch((e) => console.error(e.message));
+  }
   async function run() {
+    await menu();
     while (!stopped) {
       try { if (!(await once({ wait: 5 }))) await sleep(5000); } catch (e) { console.error(e.message); await sleep(15000); }
     }
   }
-  return { once, run, stop: () => { stopped = true; } };
+  return { once, run, menu, stop: () => { stopped = true; } };
 }

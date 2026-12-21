@@ -190,7 +190,7 @@ test('the phone page: counts, delete items, missed requests, and ticking from th
   assert.equal((await fetch(`${base}/`)).status, 403);
   const page = await fetch(`${base}/?t=${token}`);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Delete ticked/);
+  assert.match(await page.text(), /刪剔咗嘅/);
   const j = await (await fetch(`${base}/api/overview?t=${token}`)).json();
   assert.equal(j.rooms[0].name, 'Demo');
   assert.equal((await fetch(`${base}/api/decide?t=${token}`, { method: 'POST', body: '{}' })).status, 415);

@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { registered } from './engine.mjs';
-import { explainApproval } from './explain.mjs';
+import { explainApproval, shortWhat } from './explain.mjs';
 import { Store, userDir } from './store.mjs';
 import { chatList, groupAsks } from './chats.mjs';
 import { plainSize } from './deletes.mjs';
@@ -52,7 +52,28 @@ const shortPath = (p, dir) => { const r = path.relative(dir, p); return r && !r.
 
 // What the page shows: for each war room its progress, each request waiting for the founder (with the items of a
 // delete), the chats that asked them something (grouped), and what expired unseen this week.
+// A second copy of a project (another clone or folder with the same name) is the same project to the founder. The
+// folder they added to War Room leads; each request remembers its own folder, so it is answered in the right place.
 export function overview() {
+  const mine = registered().map((p) => p.dir);
+  const byName = new Map();
+  for (const r of perFolder().sort((a, b) => mine.includes(b.dir) - mine.includes(a.dir))) byName.set(r.name, [...(byName.get(r.name) || []), r]);
+  return [...byName.values()].map((same_) => {
+    if (same_.length === 1) return same_[0];
+    const base = same_.find((r) => r.project.goal) || same_[0];
+    const all = (pick) => same_.flatMap(pick);
+    const once = (list) => [...new Map(list.map((c) => [c.id, c])).values()];
+    const working = once(all((r) => r.project.working));
+    const tied = new Set(Object.values(base.project.groups).flat().flatMap((m) => m.chats || []).map((c) => c.id));
+    return {
+      ...base, dir: same_[0].dir, approvals: all((r) => r.approvals), missed: all((r) => r.missed),
+      asks: all((r) => r.asks).sort((a, b) => b.lastMs - a.lastMs).slice(0, 8),
+      project: { ...base.project, working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
+    };
+  });
+}
+
+function perFolder() {
   return rooms().map((p) => {
     const store = storeOf(p.dir);
     try { expireApprovals(store); } catch {}
@@ -62,7 +83,7 @@ export function overview() {
     const approvals = all.filter((a) => a.status === 'pending').map((a) => {
       const e = explainApproval(a);
       return {
-        id: a.id, who: a.agent, title: e.title, says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
+        dir: p.dir, id: a.id, who: a.agent, title: e.fromGuard ? shortWhat(String(a.action).split(': ')[0]) : String(e.title).replace(/^New [^:]{0,20}rule for every chat: /, ''), askedBy: e.fromGuard ? 'guard' : 'chat', says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
         risks: (e.risks || []).map((r) => ({ title: r.title, meaning: r.meaning })), command: a.command ? String(a.command).slice(0, 600) : undefined,
         items: a.items?.map((x) => ({ path: x.path, show: shortPath(x.path, p.dir), kind: x.kind, size: x.bytes != null ? `${x.atLeast ? 'at least ' : ''}${plainSize(x.bytes)}` : '' })),
         times: a.times || 1, askedMs: a.askedMs, expiresMs: a.type === 'rule' || !a.askedMs ? null : a.askedMs + limit,

@@ -109,6 +109,35 @@ test('Telegram: no name to type, same-named folders are one project, and old ask
   assert.deepEqual(said, [['/shop', 'add a page'], ['/shop', 'and a photo']]);
 });
 
+test('Telegram: a rule is saved only after the button, and the founder can ask for today', async (t) => {
+  const sent = [];
+  let updates = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      const method = req.url.split('/').pop();
+      sent.push({ method, ...JSON.parse(body || '{}') });
+      res.end(JSON.stringify({ ok: true, result: method === 'getUpdates' ? updates.splice(0) : {} }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  t.after(() => fake.close());
+  process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
+  fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7 }));
+  const saved = [];
+  const room = { dir: '/main', name: 'Forge', approvals: [], project: { working: [] } };
+  const bot = telegramBot({ overview: () => [room], decide: () => {}, say: () => 'ok', addRule: (dirs, text) => saved.push([dirs, text]) });
+  updates = [{ update_id: 20, message: { from: { id: 7 }, chat: { id: 7 }, text: '規矩：用中文答我' } }, { update_id: 21, message: { from: { id: 7 }, chat: { id: 7 }, text: '今日' } }];
+  await bot.once({ wait: 0 });
+  assert.deepEqual(saved, []);
+  const button = sent.find((s) => s.reply_markup).reply_markup.inline_keyboard[0][0].callback_data;
+  assert.ok(sent.some((s) => /冇嘢等你/.test(s.text || '')));
+  updates = [{ update_id: 22, callback_query: { id: 'q', from: { id: 7 }, data: button, message: { message_id: 1, chat: { id: 7 }, text: 'x' } } }];
+  await bot.once({ wait: 0 });
+  assert.deepEqual(saved, [[['/main'], '用中文答我']]);
+});
+
 test('a chat cannot set Telegram up or read its token', () => {
   assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'node ~/.claude/plugins/cache/war-room/war-room/0.25.0/bin/war-room.mjs telegram --off' } }), /approving, answering/);
   assert.match(founderYesReason({ tool_name: 'Read', tool_input: { file_path: '/Users/me/.config/war-room/telegram.json' } }), /secret file/);

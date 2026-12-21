@@ -529,8 +529,48 @@ If macOS asks to let it use your project folder, choose Allow.`);
   }
   case 'hub': {
     // The phone page: every war room on this computer, on one page. The engine runs it when `phone --on` was done.
+    // Telegram runs beside the page and does nothing until the founder has set it up.
+    const tg = await import('../server/telegram.mjs');
+    const { overview, decide } = await import('../server/hub.mjs');
+    const say = (room, text) => {
+      const r = new Store(path.join(room.dir, '.warroom'));
+      const out = callTool(r, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: `Founder (Telegram): ${text}` });
+      if (out.error) return out.error;
+      try { const run = wakeCommander(r); return run ? `收到，${room.name} 嘅 commander 開工處理。` : `收到，已交俾 ${room.name}。`; } catch { return `收到，已留俾 ${room.name}。`; }
+    };
+    tg.telegramBot({ overview, decide, say }).run();
     try { await startHub({ port: Number(flag('port', HUB_PORT)) }); } catch (e) { console.error(e.code === 'EADDRINUSE' ? `Port ${HUB_PORT} is busy: the phone page is probably already running.` : e.message); process.exit(1); }
     console.log(`${now()} phone page on port ${flag('port', HUB_PORT)}`);
+    break;
+  }
+  case 'telegram': {
+    // War Room on Telegram, from anywhere: war-room telegram [--on | --off]. Only the founder, in a real terminal.
+    const tg = await import('../server/telegram.mjs');
+    if (rest.includes('--off')) { fs.rmSync(tg.telegramFile(), { force: true }); console.log('Telegram turned off.'); break; }
+    if (!rest.includes('--on')) { console.log(`Telegram: ${tg.telegramConfig() ? 'on' : 'off → war-room telegram --on'}`); break; }
+    if (!process.stdin.isTTY) { console.error('Run this yourself in your Terminal.'); process.exitCode = 1; break; }
+    const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout });
+    console.log('1. In Telegram, open @BotFather, send /newbot, and follow it.\n2. It gives you a token. Paste it here (never into a chat).');
+    const token = (await rl.question('Token: ')).trim();
+    try {
+      const me = await tg.api(token, 'getMe');
+      console.log(`3. Now open @${me.username} in Telegram and send it any message. Waiting…`);
+      let found = null;
+      for (let i = 0; i < 12 && !found; i += 1) found = (await tg.api(token, 'getUpdates', { timeout: 15 })).map((u) => u.message).find((m) => m?.chat?.type === 'private');
+      if (!found) throw new Error('No message arrived. Run this again.');
+      const yes = (await rl.question(`Message from "${[found.from.first_name, found.from.last_name].filter(Boolean).join(' ')}"${found.from.username ? ` (@${found.from.username})` : ''}. Is that you? (y/n) `)).trim().toLowerCase();
+      if (yes !== 'y') throw new Error('Not saved.');
+      fs.writeFileSync(tg.telegramFile(), JSON.stringify({ token, chatId: found.chat.id }), { mode: 0o600 });
+      const file = path.join(userDir(), 'config.json');
+      fs.writeFileSync(file, JSON.stringify({ ...userConfig(), phoneHub: true }, null, 2), { mode: 0o600 });
+      // Requests wait to be answered (here or on the page) instead of an Allow box in a chat nobody is watching.
+      for (const p of registered()) {
+        const f = path.join(p.dir, '.warroom', 'config.json');
+        try { const c = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...c, remoteApprovals: true, approveIn: 'page' }, null, 2)); } catch {}
+      }
+      console.log(`Telegram is on. It starts within a minute${engineRunning() ? '' : ' once the engine runs: war-room engine install'}. Your Mac must be on and awake.`);
+    } catch (e) { console.error(e.message); process.exitCode = 1; }
+    rl.close();
     break;
   }
   case 'phone': {

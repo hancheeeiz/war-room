@@ -55,9 +55,12 @@ const SHORT = {
   'changing an agent': '改 AI 工具嘅安全設定',
   'changing what a team member': '改 chat 嘅權限',
 };
-export function shortAsk(reason, names = []) {
+export function shortWhat(reason) {
   const key = Object.keys(SHORT).filter((k) => String(reason).startsWith(k)).sort((a, b) => b.length - a.length)[0];
-  const what = SHORT[key] || String(reason);
+  return SHORT[key] || String(reason);
+}
+export function shortAsk(reason, names = []) {
+  const what = shortWhat(reason);
   if (!names.length) return `${what}。准唔准？`;
   return `${what}：${names.slice(0, 3).join('、')}${names.length > 3 ? ` 等 ${names.length} 樣` : ''}。會先留副本。准唔准？`;
 }

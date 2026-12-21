@@ -531,14 +531,16 @@ If macOS asks to let it use your project folder, choose Allow.`);
     // The phone page: every war room on this computer, on one page. The engine runs it when `phone --on` was done.
     // Telegram runs beside the page and does nothing until the founder has set it up.
     const tg = await import('../server/telegram.mjs');
-    const { overview, decide } = await import('../server/hub.mjs');
-    const say = (room, text) => {
-      const r = new Store(path.join(room.dir, '.warroom'));
-      const out = callTool(r, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: `Founder (Telegram): ${text}` });
-      if (out.error) return out.error;
-      try { const run = wakeCommander(r); return run ? `收到，${room.name} 嘅 commander 開工處理。` : `收到，已交俾 ${room.name}。`; } catch { return `收到，已留俾 ${room.name}。`; }
+    const { overview, decide, sayTo: say, thread: news } = await import('../server/hub.mjs');
+    // The founder typed the rule in their own Telegram chat and pressed the button: proposed and confirmed in one go.
+    const addRule = (dirs, text) => {
+      for (const dir of dirs) {
+        const out = callTool(new Store(path.join(dir, '.warroom')), 'remember', { agent: 'founder', kind: 'rule', text });
+        if (out.error) throw new Error(out.error);
+        if (out.pendingFounder) decide({ dir, id: out.pendingFounder, yes: true });
+      }
     };
-    tg.telegramBot({ overview, decide, say, main: () => registered().map((p) => p.dir) }).run();
+    tg.telegramBot({ overview, decide, say, news, addRule, main: () => registered().map((p) => p.dir) }).run();
     try { await startHub({ port: Number(flag('port', HUB_PORT)) }); } catch (e) { console.error(e.code === 'EADDRINUSE' ? `Port ${HUB_PORT} is busy: the phone page is probably already running.` : e.message); process.exit(1); }
     console.log(`${now()} phone page on port ${flag('port', HUB_PORT)}`);
     break;

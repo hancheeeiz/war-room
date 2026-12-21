@@ -35,6 +35,19 @@ function sidebarGroups(dir) {
 }
 
 let cache = { at: 0, dir: null, list: [] };
+// Hundreds of records, some large: one is parsed again only when its file changed.
+const files_ = new Map();
+function record(file) {
+  const st = fs.statSync(file);
+  const key = `${st.mtimeMs}:${st.size}`;
+  const have = files_.get(file);
+  if (have?.key === key) return have.value;
+  const o = JSON.parse(fs.readFileSync(file, 'utf8'));
+  // Only the fields below are used; the rest of a large record is not kept in memory.
+  const value = Object.fromEntries(['sessionId', 'recordKind', 'postTurnSummary', 'cliSessionId', 'title', 'cwd', 'originCwd', 'branch', 'isArchived', 'lastActivityAt', 'createdAt', 'spawnedFrom', 'lastAssistantUuid', 'postTurnSummaryFor'].map((k) => [k, o?.[k]]));
+  files_.set(file, { key, value });
+  return value;
+}
 
 // Every chat the app knows about (archived ones flagged), newest first. Cached for a few seconds: the page, the
 // brief and the guard may all ask within one moment.
@@ -51,7 +64,7 @@ export function appChats({ fresh = false } = {}) {
     try { files = fs.readdirSync(folder).filter((f) => /^local_[0-9a-f-]{36}\.json$/i.test(f)); } catch {}
     for (const f of files) {
       let o;
-      try { o = JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8')); } catch { continue; }
+      try { o = record(path.join(folder, f)); } catch { continue; }
       const appId = local(o?.sessionId);
       if (!appId || o.recordKind !== 'ccd') continue;
       const s = o.postTurnSummary && typeof o.postTurnSummary === 'object' ? o.postTurnSummary : {};

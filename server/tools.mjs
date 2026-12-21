@@ -39,7 +39,7 @@ function today() {
 
 // Problems and ideas are a running record, not decisions: stored straight away, no conflict check.
 const LOG_KINDS = ['problem', 'idea', 'todo'];
-const SECRET = /(sk-[a-z0-9]{10,}|AKIA[0-9A-Z]{12,}|-----BEGIN|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|password\s*[:=])/i;
+export const SECRET = /(sk-[a-z0-9]{10,}|AKIA[0-9A-Z]{12,}|-----BEGIN|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|password\s*[:=])/i;
 export function autoRemember(store, { kind, text, source, tags = [] }) {
   if (SECRET.test(text)) text = '[not stored: looked like a password, key or card number]';
   return store.update('memory', (memory) => {

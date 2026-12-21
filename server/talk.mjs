@@ -20,8 +20,16 @@ function save(list) {
 export function addToThread(...entries) {
   const list = readThread();
   let id = list.reduce((n, e) => Math.max(n, e.id || 0), 0);
-  for (const e of entries) list.push({ id: (id += 1), at: Date.now(), ...e });
-  save(list);
+  const added = entries.map((e) => ({ id: (id += 1), at: Date.now(), ...e }));
+  save([...list, ...added]);
+  return added;
+}
+
+// The founder's words were handed to a commander: remember which message, so its reply finds its way back.
+export function linkMessage(entryId, msgId) {
+  const list = readThread();
+  const e = list.find((x) => x.id === entryId);
+  if (e && msgId) { e.msgId = msgId; save(list); }
 }
 
 // Which project some words are for: a word of its name at the start picks it, otherwise where the last words went.

@@ -35,6 +35,7 @@ if(tab==='talk'){const last=(data.talk||[]).slice(-1)[0],mark=(last?last.id:0)+'
 function talk(q){document.getElementById('head').textContent='對話';const t=data.talk||[];
 const when=ms=>new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 let h=t.length?t.map(e=>'<div class="bub '+(e.from==='me'?'me':'it')+'">'+esc(e.text)+'<div class="proj">'+when(e.at)+'</div></div>').join(''):'<div class="bub it">想我做乜就打低。我會話你知交咗俾邊個，做完覆你。</div>';
+const end=t[t.length-1];if(end&&end.from==='me'&&Date.now()-end.at<95000)h+='<div class="bub it">諗緊…</div>';
 const x=q.find(y=>y.a.kind!=='rule')||q[0];if(x)h+='<div class="q">要你批</div>'+card(x.r,x.a);return h}
 async function send(){const i=document.getElementById('words'),text=i.value.trim();if(!text)return;const b=document.getElementById('send');b.disabled=true;try{const r=await fetch('/api/say?t='+encodeURIComponent(T),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text})});const j=await r.json();if(!r.ok)throw new Error(j.error||'唔得');i.value='';load()}catch(x){alert(x.message)}b.disabled=false}
 document.getElementById('send').addEventListener('click',send);document.getElementById('words').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)send()});

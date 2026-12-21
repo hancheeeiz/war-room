@@ -3,7 +3,8 @@
 // approves or declines a request exactly as the project's own page does. Every request needs the secret link token.
 import { wakeCommander } from './agents.mjs';
 import { SECRET } from './tools.mjs';
-import { addToThread, collectReplies, pickProject, readThread } from './talk.mjs';
+import { addToThread, collectReplies, linkMessage, pickProject, readThread } from './talk.mjs';
+import { ask, secretaryReady } from './secretary.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -86,7 +87,7 @@ function perFolder() {
     const approvals = all.filter((a) => a.status === 'pending').map((a) => {
       const e = explainApproval(a);
       return {
-        dir: p.dir, id: a.id, who: a.agent, title: e.fromGuard ? shortWhat(String(a.action).split(': ')[0]) : String(e.title).replace(/^New [^:]{0,20}rule for every chat: /, ''), askedBy: e.fromGuard ? 'guard' : 'chat', says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
+        dir: p.dir, id: a.id, who: a.agent, title: e.fromGuard ? shortWhat(String(a.action).split(': ')[0]) + (/^deleting data/.test(a.action) && !a.items?.length ? '（睇唔到刪乜，撳「睇指令」）' : '') : String(e.title).replace(/^New [^:]{0,20}rule for every chat: /, ''), askedBy: e.fromGuard ? 'guard' : 'chat', says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
         risks: (e.risks || []).map((r) => ({ title: r.title, meaning: r.meaning })), command: a.command ? String(a.command).slice(0, 600) : undefined,
         items: a.items?.map((x) => ({ path: x.path, show: shortPath(x.path, p.dir), kind: x.kind, size: x.bytes != null ? `${x.atLeast ? 'at least ' : ''}${plainSize(x.bytes)}` : '' })),
         times: a.times || 1, askedMs: a.askedMs, expiresMs: a.type === 'rule' || !a.askedMs ? null : a.askedMs + limit,
@@ -121,18 +122,42 @@ export function decide({ dir, id, yes, items }) {
 
 export { pushFounder, groupAsks };
 
-// The thread with War Room. What the founder says is left for that project's commander, which is started if it can be;
-// its one-line reply comes back into the same thread (the page and Telegram both show it).
-export function sayTo(room, words) {
+// The thread with War Room. The secretary answers at once. Work is left for that project's commander (started if it
+// can be) in the founder's own words; its one-line reply comes back into the same thread (page and Telegram).
+function handOver(room, words) {
   const store = storeOf(room.dir);
   const text = `Founder: ${words}\n(Close this with read_messages close=[its id] and a reply. The founder reads that reply: write it in Traditional Chinese.)`;
   const out = callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text });
-  if (out.error) return out.error;
-  const msg = store.read('messages').filter((m) => m.from === 'founder' && m.text === text).pop();
-  let ack = `收到，已留言俾 ${room.name} 嘅大佬，佢下次開工先睇到。`;
-  try { if (wakeCommander(store)) ack = `收到，${room.name} 嘅大佬開工緊，做完覆你。`; } catch {}
-  addToThread({ from: 'me', kind: 'say', project: room.name, text: words, dir: room.dir, msgId: msg?.id }, { from: 'it', kind: 'ack', project: room.name, text: ack });
-  return ack;
+  if (out.error) return { note: out.error };
+  const msgId = store.read('messages').filter((m) => m.from === 'founder' && m.text === text).pop()?.id;
+  let note = `已留言俾大佬，佢下次開工先睇到。`;
+  try { if (wakeCommander(store)) note = `大佬開工緊，做完覆你。`; } catch {}
+  return { note, msgId };
+}
+
+// Returns what to show straight away: nothing when the secretary is about to answer in the thread.
+export function sayTo(room, words) {
+  const history = readThread().filter((e) => e.kind !== 'ack').slice(-8);
+  const [mine] = addToThread({ from: 'me', kind: 'say', project: room.name, text: words, dir: room.dir });
+  const plain = () => {
+    const { note, msgId } = handOver(room, words);
+    linkMessage(mine.id, msgId);
+    const ack = `收到，${room.name}：${note}`;
+    addToThread({ from: 'it', kind: 'ack', project: room.name, text: ack });
+    return ack;
+  };
+  if (!secretaryReady()) return plain();
+  ask({ projects: overview(), history, words }).then((answer) => {
+    let text = answer.reply;
+    if (answer.forward) { const { note, msgId } = handOver(room, words); linkMessage(mine.id, msgId); text += `\n（${note}）`; }
+    addToThread({ from: 'it', kind: 'reply', project: room.name, text: SECRET.test(text) ? '（回覆入面有似密碼嘅嘢，冇顯示）' : text });
+  }).catch((e) => {
+    console.error(e.message);
+    const { note, msgId } = handOver(room, words);
+    linkMessage(mine.id, msgId);
+    addToThread({ from: 'it', kind: 'reply', project: room.name, text: `秘書答唔到。${note}` });
+  });
+  return '';
 }
 
 export function say(words) {

@@ -45,8 +45,8 @@ export function askMessage(room, ap, reason, key) {
 // The reason the guard gave, from the stored request ("reason: command").
 const reasonOf = (dir, id) => String(read(path.join(dir, '.warroom', 'approvals.json'), []).find((a) => a.id === id)?.action || '').split(': ')[0];
 
-// deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string
-export function telegramBot({ overview, decide, say }) {
+// deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added
+export function telegramBot({ overview, decide, say, main = () => [] }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: text.slice(0, 4000), ...extra });
 
@@ -69,23 +69,44 @@ export function telegramBot({ overview, decide, say }) {
     }
   }
 
+  // Two folders of the same project (a second clone, a worktree) are one project to the founder. The one they added
+  // to War Room comes first: that is where a message goes.
+  function projects() {
+    const mine = main();
+    const byName = new Map();
+    for (const r of overview().sort((a, b) => mine.includes(b.dir) - mine.includes(a.dir))) byName.set(r.name, [...(byName.get(r.name) || []), r]);
+    return [...byName].map(([name, rooms]) => ({ name, rooms }));
+  }
+
   function status() {
-    const rooms = overview();
-    if (!rooms.length) return '未有項目。';
-    return rooms.map((r) => {
-      const w = r.project.working;
-      return [`【${r.name}】${r.approvals.length ? `${r.approvals.length} 樣等你批 · ` : ''}${w.length} 個 chat 做緊`, ...w.slice(0, 6).map((c) => `• ${c.title}${c.doing ? `：${c.doing}` : ''}`)].join('\n');
+    const list = projects();
+    if (!list.length) return '未有項目。';
+    return list.map(({ name, rooms }) => {
+      const w = rooms.flatMap((r) => r.project.working);
+      const waiting = rooms.reduce((n, r) => n + r.approvals.length, 0);
+      return [`【${name}】${waiting ? `${waiting} 樣等你批 · ` : ''}${w.length} 個 chat 做緊`, ...w.slice(0, 6).map((c) => `• ${c.title}${c.doing ? `：${c.doing}` : ''}`)].join('\n');
     }).join('\n\n');
   }
 
+  // No name needed: with one project it goes there; with several, a word of the name at the start picks it,
+  // otherwise it goes where the last message went. The reply always says which.
   function route(text) {
-    const rooms = overview();
-    const m = text.match(/^([^:：]{1,40})[:：]\s*([\s\S]+)$/);
-    const named = m && rooms.find((r) => r.name.toLowerCase().includes(m[1].trim().toLowerCase()));
-    if (named) return say(named, m[2]);
-    if (rooms.length === 1) return say(rooms[0], text);
-    return `講邊個項目？咁打：項目名: 你想講嘅嘢\n${rooms.map((r) => `• ${r.name}`).join('\n')}`;
+    const list = projects();
+    if (!list.length) return '未有項目。';
+    const named = (word) => list.filter((p) => p.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).concat(p.name.toLowerCase()).includes(word.trim().toLowerCase()));
+    const colon = text.match(/^([^:：]{1,40})[:：]\s*([\s\S]+)$/);
+    const spaced = text.match(/^(\S+)\s+([\s\S]+)$/);
+    let target = null;
+    let words = text;
+    for (const m of [colon, spaced]) if (!target && m && named(m[1]).length === 1) { [target] = named(m[1]); words = m[2]; }
+    target ||= list.find((p) => p.name === load().last) || list[0];
+    write(stateFile(), { ...load(), last: target.name });
+    return say(target.rooms[0], words);
   }
+
+  const waiting = () => overview().flatMap((r) => r.approvals.map((ap) => ({ dir: r.dir, id: ap.id })));
+  // Turning everything down is always safe: nothing runs because of it. One button, so it is never by accident.
+  const CLEAR = /^(清|清舊|清空|clear)$|(remove|clear|delete)\b.*\b(wait|waiting|pending|old)|清.*(舊|等緊|請求)/i;
 
   async function handle(cfg, update) {
     const q = update.callback_query;
@@ -97,7 +118,11 @@ export function telegramBot({ overview, decide, say }) {
       const [yn, key] = String(q.data || '').split(':');
       const target = load().sent[key];
       let result = '呢個請求搵唔到。';
-      if (target) {
+      if (yn === 'clear') {
+        let done = 0;
+        for (const w of waiting()) try { decide({ ...w, yes: false }); done += 1; } catch (e) { console.error(e.message); }
+        result = `清咗 ${done} 個。`;
+      } else if (target) {
         try {
           const room = overview().find((r) => r.dir === target.dir);
           const ap = room?.approvals.find((a) => a.id === target.id);
@@ -115,9 +140,13 @@ export function telegramBot({ overview, decide, say }) {
     }
     const text = String(msg.text || '').trim();
     if (!text) return;
-    if (text === '/start') await send(cfg, '接通咗。有嘢要批我會傳俾你。打「狀態」睇邊個做緊乜。');
+    if (text === '/start') await send(cfg, '接通咗。有嘢要批我會傳俾你。打「狀態」睇邊個做緊乜，打「清」清走舊請求，其他字直接交俾項目。');
     else if (text === '/status' || text === '狀態') await send(cfg, status());
-    else await send(cfg, route(text));
+    else if (CLEAR.test(text)) {
+      const n = waiting().length;
+      if (!n) await send(cfg, '冇嘢等緊。');
+      else await send(cfg, `有 ${n} 樣等緊你。全部當「唔准」清走？`, { reply_markup: { inline_keyboard: [[{ text: `🧹 清走 ${n} 個`, callback_data: 'clear:all' }]] } });
+    } else await send(cfg, route(text));
   }
 
   // One round: hand over what Telegram holds for us, then tell the founder what is newly waiting.

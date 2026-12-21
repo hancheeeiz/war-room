@@ -538,7 +538,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
       if (out.error) return out.error;
       try { const run = wakeCommander(r); return run ? `收到，${room.name} 嘅 commander 開工處理。` : `收到，已交俾 ${room.name}。`; } catch { return `收到，已留俾 ${room.name}。`; }
     };
-    tg.telegramBot({ overview, decide, say }).run();
+    tg.telegramBot({ overview, decide, say, main: () => registered().map((p) => p.dir) }).run();
     try { await startHub({ port: Number(flag('port', HUB_PORT)) }); } catch (e) { console.error(e.code === 'EADDRINUSE' ? `Port ${HUB_PORT} is busy: the phone page is probably already running.` : e.message); process.exit(1); }
     console.log(`${now()} phone page on port ${flag('port', HUB_PORT)}`);
     break;

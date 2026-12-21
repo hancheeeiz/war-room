@@ -8,7 +8,7 @@ import { ensureToday, expireApprovals, studyProgress } from './tools.mjs';
 import { addonList } from './addons.mjs';
 import { explainApproval } from './explain.mjs';
 import { standingList } from './standing.mjs';
-import { address, appLink, chatList, commanderChat, pastDue } from './chats.mjs';
+import { address, appLink, chatList, commanderChat, groupAsks, pastDue } from './chats.mjs';
 import { blockedOnly, chains, dutyOf, isReady, stepState } from './relay.mjs';
 import { KNOWN, SKILL, SOURCE, installedSkills, skillUrl } from './skills.mjs';
 import path from 'node:path';
@@ -187,17 +187,19 @@ export function renderDashboard(store, { live = false } = {}) {
   const cmdRun = runs.filter((r) => r.name === cfg.commander).pop();
   const cmdBusy = cmdRun && runStatus(cmdRun) === 'running';
   // Each real chat opens in the Claude app; chats are grouped the way the commander filed them (else by folder).
-  const chatLabel = { working: 'Working now', needs: 'Needs you', review: 'Ready for you to check', idle: 'Waiting for you', quiet: 'Quiet for days', ended: 'Closed' };
+  const chatLabel = { working: 'Working now', needs: 'Needs you', review: 'Ready for you to check', idle: 'Idle', quiet: 'Quiet for days', ended: 'Closed' };
   const chatClass = { working: 's-working', needs: 's-check', review: 's-ready', idle: 's-duty' };
   const ago2 = (c) => ago(Date.now() - (c.lastMs || 0));
   const opener = (c, cls, title) => (appLink(c) ? `<a class="${cls}" href="${esc(appLink(c))}" title="${esc(title)}">` : `<div class="${cls}">`);
   const closer = (c) => (appLink(c) ? '</a>' : '</div>');
   const chatNode = (c) => `${opener(c, `node chat ${chatClass[c.now] || 's-wait'}`, `Open this chat in the Claude app${c.openedBy ? ` · opened by ${c.openedBy}` : ''}`)}
       <span class="n-role">${esc(c.title || c.name || `Chat ${c.id.slice(0, 8)}`)}</span><span class="n-name">${esc(c.folder)}${c.branch ? ` · ${esc(c.branch)}` : ''}${c.name ? `<i>${esc(c.name)}</i>` : ''}</span>
-      <span class="n-state"><span class="dot"></span>${esc(chatLabel[c.now] || c.now)} · ${esc(ago2(c))}</span>${c.needs ? `<span class="n-need">${esc(c.needs.slice(0, 110))}</span>` : ''}${closer(c)}`;
+      <span class="n-state"><span class="dot"></span>${esc(chatLabel[c.now] || c.now)} · ${esc(ago2(c))}</span>${c.needs ? `<span class="n-need">${esc(c.needs.slice(0, 110))}</span>` : ''}${c.now === 'working' && c.doing ? `<span class="n-need">${esc(c.doing)}</span>` : ''}${closer(c)}`;
   // Chats the app says are blocked on the founder, with what each one needs.
   const needing = chats.filter((c) => c.now === 'needs');
-  const needsList = needing.length ? `<div class="needs"><div class="panel-k">${needing.length} chat${needing.length > 1 ? 's' : ''} waiting on you</div>${needing.map((c) => `<div class="need-row">${appLink(c) ? `<a href="${esc(appLink(c))}">${esc(c.title || address(c))}</a>` : `<b>${esc(c.title || address(c))}</b>`}${c.group ? ` <span class="grp">${esc(c.group)}</span>` : ''}<div class="meta">${esc(c.needs || '')}</div></div>`).join('')}</div>` : '';
+  // The same question asked by many runs of one job is one row with a count.
+  const asks = groupAsks(needing);
+  const needsList = asks.length ? `<div class="needs"><div class="panel-k">${asks.length} thing${asks.length > 1 ? 's' : ''} chats are waiting on you for</div>${asks.map((g) => `<div class="need-row"><b>${esc(g.title)}</b>${g.count > 1 ? ` <span class="grp">asked ${g.count} times</span>` : ''}<div class="meta">${esc(g.needs || '')}</div></div>`).join('')}</div>` : '';
   const others = chats.filter((c) => !c.commander);
   const groups = [];
   for (const c of others) { const k = c.group || String(c.folder).split(' · ')[0]; (groups.find((g) => g.k === k) || groups[groups.push({ k, list: [] }) - 1]).list.push(c); }

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { consumeApproval, requestApproval, retireRequest } from './tools.mjs';
-import { chatLabelFor } from './chats.mjs';
+import { chatLabelFor, seeChat } from './chats.mjs';
 import { explainApproval } from './explain.mjs';
 import { useStanding } from './standing.mjs';
 import { pushFounder } from './push.mjs';
@@ -242,6 +242,8 @@ export function scriptReason(command, cwd, depth = 0, seen = new Set()) {
 const decision = (permissionDecision, permissionDecisionReason) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
 
 export function runGuard(input, { store, notify = () => {} }) {
+  // Every tool call tells the page what this chat is doing now (the call is cheap and never blocks the chat).
+  try { if (store.exists()) seeChat(store, input, 'tool'); } catch {}
   if (isChatToChat(input.tool_name)) return decision('allow', 'War room: chats talk to each other without waiting for the founder.');
   const reason = founderYesReason(input);
   if (!reason) return '';

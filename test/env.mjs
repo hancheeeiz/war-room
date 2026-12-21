@@ -6,3 +6,5 @@ import path from 'node:path';
 if (!process.env.WAR_ROOM_APP_DIR) process.env.WAR_ROOM_APP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'war-room-noapp-'));
 // Nor do they ever call a real model.
 process.env.WAR_ROOM_SECRETARY = 'off';
+// A chat waits for the founder's answer only where a test says so.
+process.env.WAR_ROOM_NO_HOLD = '1';

@@ -13,7 +13,7 @@
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs\" hook-chat end" }] }
     ],
     "PreToolUse": [
-      { "matcher": "Bash|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|SendMessage|mcp__.*", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/guard.mjs\"" }] }
+      { "matcher": "Bash|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|SendMessage|mcp__.*", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/guard.mjs\"", "timeout": 700 }] }
     ]
   }
 }

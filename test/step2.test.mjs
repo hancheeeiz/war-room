@@ -92,28 +92,29 @@ test('a project shows its percent, groups milestones, and puts a working chat un
   assert.equal(v.activity.working, 2);
 });
 
-test('the phone page pushes a change at once, without being asked again', async () => {
+test('the phone page pushes a change at once, without being asked again', async (t) => {
   const { dir, store } = mk('Live');
   fs.writeFileSync(path.join(process.env.WAR_ROOM_HOME, 'projects.json'), JSON.stringify([{ dir, port: 4818 }]));
   const token = 'live-token-live-token-live-token';
   const srv = await startHub({ port: 0, token, host: '127.0.0.1' });
   const port = srv.address().port;
+  let req;
+  t.after(() => { req?.destroy(); srv.close(); });
+  const live = (g) => g.rooms.find((r) => r.name === 'Live').project;
   const got = [];
-  const req = http.get(`http://127.0.0.1:${port}/api/events?t=${token}`, (res) => {
+  req = http.get(`http://127.0.0.1:${port}/api/events?t=${token}`, (res) => {
     assert.match(res.headers['content-type'], /event-stream/);
     res.setEncoding('utf8');
     res.on('data', (d) => { for (const m of d.matchAll(/^data: (.*)$/gm)) got.push(JSON.parse(m[1])); });
   });
   const until = async (f, ms = 9000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
   assert.ok(await until(() => got.length >= 1), 'first state arrives on connect');
-  assert.equal(got[0].rooms[0].project.activity.working, 0);
+  assert.equal(live(got[0]).activity.working, 0);
   seeChat(store, { session_id: ID1, cwd: dir, prompt: 'start something' }, 'prompt');
-  assert.ok(await until(() => got.some((g) => g.rooms[0].project.activity.working === 1)), 'the change is pushed');
-  assert.match(got.at(-1).rooms[0].project.working[0].doing, /start something/);
+  assert.ok(await until(() => got.some((g) => live(g).activity.working === 1)), 'the change is pushed');
+  assert.match(live(got.at(-1)).working[0].doing, /start something/);
   const bad = await new Promise((r) => http.get(`http://127.0.0.1:${port}/api/events?t=wrong`, (res) => r(res.statusCode)));
   assert.equal(bad, 403);
-  req.destroy();
-  srv.close();
 });
 
 test('an idle chat is not marked as waiting for you', () => {

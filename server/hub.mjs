@@ -16,6 +16,7 @@ import { APPROVAL_WAIT_HOURS, callTool, expireApprovals, resolveApproval } from 
 import { resumeAfterApproval } from './agents.mjs';
 import { summary } from './widget.mjs';
 import { PAGE } from './hubpage.mjs';
+import { knownProjects } from './brain.mjs';
 import { projectView } from './projectview.mjs';
 
 export const HUB_PORT = 4819;
@@ -41,7 +42,9 @@ export function phoneLinks(port = HUB_PORT, token = phoneToken()) {
   return out;
 }
 
-const rooms = () => registered().filter((p) => fs.existsSync(path.join(p.dir, '.warroom', 'config.json')));
+// Every war room the brain knows, plus those kept running by the engine.
+const allProjects = () => [...new Map([...knownProjects(), ...registered()].map((p) => [p.dir, p])).values()];
+const rooms = () => allProjects().filter((p) => fs.existsSync(path.join(p.dir, '.warroom', 'config.json')));
 const storeOf = (dir) => new Store(path.join(dir, '.warroom'));
 const MISSED_DAYS = 7;
 // A path as the founder reads it on a phone: inside the project from its folder, elsewhere from ~.

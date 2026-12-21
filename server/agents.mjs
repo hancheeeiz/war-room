@@ -1,5 +1,6 @@
 // Other coding agents: find which are installed, start worker chats, and run debates where agents from different
 // companies answer the same question blind, then argue with each other's answers.
+import { logUsage, pickModel } from './brain.mjs';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -156,6 +157,14 @@ export function setAccess(store, name, level) {
 
 export function startWorker(store, { name, agent = 'claude', model, prompt }) {
   if (!/^[\w.-]{1,40}$/.test(name)) throw new Error('Worker name: letters, numbers, dot, dash or underscore only.');
+  // Claude runs take the model the brain picks (server/brain.mjs); other companies' agents keep what they were given.
+  let tier;
+  let task;
+  const commander = name === store.config().commander;
+  if (agent === 'claude') {
+    task = store.read('tasks').find((t) => t.agent === name && ['open', 'claimed', 'rejected'].includes(t.status));
+    ({ model, tier } = pickModel({ pinned: model, commander, task }));
+  }
   const seat = { agent, model };
   const access = accessOf(store, name);
   const known = recipes()[agent];
@@ -182,6 +191,7 @@ export function startWorker(store, { name, agent = 'claude', model, prompt }) {
     fs.closeSync(fd);
     const run = { id: nextId(runs, 'r'), name, agent, model, access, company: cmd.company, pid: child.pid, started: now(), startedMs: Date.now(), log: path.relative(project, log) };
     runs.push(run);
+    if (tier) logUsage({ project: store.config().project, run: run.id, name, task: task?.id, tier, model });
     store.log({ agent: 'war-room', event: 'worker_started', id: run.id, text: `${name} (${agent}${model ? ` ${model}` : ''})` });
     return run;
   });

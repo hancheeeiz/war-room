@@ -792,6 +792,16 @@ If macOS asks to let it use your project folder, choose Allow.`);
     console.log(text);
     break;
   }
+  case 'brain': {
+    // What the brain holds across projects, and where to edit it.
+    const { brainDir, knownProjects, models, sharedMemory, profile } = await import('../server/brain.mjs');
+    console.log(`Brain folder: ${brainDir()}`);
+    console.log(`About you: ${profile() ? 'profile.md is set' : 'write profile.md in that folder (who you are, priorities); every chat reads it'}`);
+    console.log(`Projects (${knownProjects().length}): ${knownProjects().map((p) => p.name).join(', ') || 'none yet; one is added when a chat starts in it'}`);
+    console.log(`Shared facts: ${sharedMemory().length}`);
+    console.log(`Models: ${Object.entries(models()).map(([t, m]) => `${t}=${m}`).join(', ')} (change in models.json)`);
+    break;
+  }
   case 'hook-session-start': {
     // Silent when the chat belongs to no war room: no clear goal, no war room.
     const input = hookInput();

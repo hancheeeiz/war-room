@@ -128,7 +128,7 @@ test('asking in the chat lists what would go and keeps a copy', () => {
   fs.writeFileSync(path.join(store.root, 'config.json'), JSON.stringify({ ...store.config(), approveIn: undefined, remoteApprovals: false }));
   const out = guard(store, dir, 'rm -rf docs');
   assert.equal(out.permissionDecision, 'ask');
-  assert.match(out.permissionDecisionReason, /It would delete: .*docs\/ \(9 B\)/);
+  assert.match(out.permissionDecisionReason, /刪嘢：.*docs\/ \(9 B\)/);
   assert.equal(snapshots(store).length, 1);
 });
 

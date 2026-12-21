@@ -29,6 +29,39 @@ const PLAIN = {
 
 const lookUp = (reason) => PLAIN[Object.keys(PLAIN).filter((k) => String(reason).startsWith(k)).sort((a, b) => b.length - a.length)[0]];
 
+// The ask a chat shows the founder: one short line in their language, readable in a few seconds. What will happen,
+// then the one risk. The app already shows the whole command underneath, so nothing else is repeated here.
+const SHORT = {
+  'git push': '上載 code 去 GitHub',
+  'switching off or changing the safety guard': '改安全防護。你冇叫過就撳拒絕',
+  'approving, answering': '改 War Room 紀錄。chat 想代你答就拒絕',
+  'taking, reporting': '用第二個名做工作。通常拒絕',
+  deploy: '上線。用戶即刻見到',
+  'connecting another agent': '接另一個 AI 工具',
+  publishing: '公開發佈。好難收返',
+  'sending messages': '用你名寄訊息。寄咗收唔返',
+  'App Store': '上載 app 俾 Apple',
+  'deleting data': '刪嘢',
+  money: '掂到錢',
+  'passwords or keys (secret file)': '打開密碼檔',
+  'passwords or keys': '用你嘅登入或密碼',
+  'running downloaded or decoded code': '跑未睇過嘅 code。唔信就拒絕',
+  'pressing a button': 'chat 想代你撳掣。拒絕',
+  'making something start by itself': '設定自動啟動',
+  'starting an extra paid commander': '多開一個收費嘅 chat',
+  'installing a skill': '裝外掛',
+  'a git command hidden': '跑睇唔到內容嘅 git 指令',
+  'running hidden commands': '跑會叫其他程式嘅 code',
+  'changing an agent': '改 AI 工具嘅安全設定',
+  'changing what a team member': '改 chat 嘅權限',
+};
+export function shortAsk(reason, names = []) {
+  const key = Object.keys(SHORT).filter((k) => String(reason).startsWith(k)).sort((a, b) => b.length - a.length)[0];
+  const what = SHORT[key] || String(reason);
+  if (!names.length) return `${what}。准唔准？`;
+  return `${what}：${names.slice(0, 3).join('、')}${names.length > 3 ? ` 等 ${names.length} 樣` : ''}。會先留副本。准唔准？`;
+}
+
 export function explainApproval(ap) {
   const risks = commandRisks(ap.command).map(({ why, line }) => ({ title: lookUp(why)?.[0] || why, meaning: lookUp(why)?.[1] || '', line }));
   // The guard's own requests are titled "reason: command"; a chat's requests are titled in its own words.

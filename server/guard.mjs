@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { consumeApproval, requestApproval, retireRequest } from './tools.mjs';
 import { chatLabelFor, seeChat } from './chats.mjs';
-import { explainApproval } from './explain.mjs';
+import { shortAsk } from './explain.mjs';
 import { useStanding } from './standing.mjs';
 import { pushFounder } from './push.mjs';
 import { deleteItems, plainSize, snapshot } from './deletes.mjs';
@@ -283,10 +283,8 @@ export function runGuard(input, { store, notify = () => {} }) {
   }
   // What asked, so an audit can see which tool or command keeps stopping the chats.
   if (store.exists()) store.log({ agent: who, event: 'founder_yes_asked', reason, tool: input.tool_name, what: command ? String(command).slice(0, 400) : undefined });
-  const plain = command ? explainApproval({ action: `${reason}: ${command}`, command }).risks.map((r) => `${r.title}. ${r.meaning}`).join(' ') : '';
-  const list = items ? ` It would delete: ${itemLines(items).slice(0, 12).join('; ')}${items.length > 12 ? `; and ${items.length - 12} more` : ''}. A copy is kept first (war-room undo).` : '';
   keepCopy();
-  return decision('ask', `War room: ${plain ? `${plain} ` : ''}(${reason} needs the founder's yes for this exact action.)${list}`);
+  return decision('ask', `War room：${shortAsk(reason, items ? itemLines(items) : [])}\n(${reason} needs the founder's yes for this exact action)`);
 }
 
 // A guard that breaks must block, not wave things through. Exit code 2 is the only failure that stops the tool call.

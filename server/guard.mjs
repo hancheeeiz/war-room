@@ -116,6 +116,7 @@ function dropHarmlessSecretTouches(command) {
 }
 const applies = (command, why, re, roots = []) => {
   if (why.startsWith('approving, answering')) return !isReadOnly(command);
+  if (why === "switching off or changing the safety guard" && isReadOnly(command) && !/settings/.test(command)) return false;
   if (why === 'switching off or changing the safety guard') return GUARD_FILES.test(command.replace(WAR_ROOM_CLI, 'war-room.mjs'));
   if (why === 'deleting data' && re) { const rest = dropDisposableRm(command, roots); return rest === command || re.test(rest); }
   if (why === 'passwords or keys (secret file)' && re) { const rest = dropHarmlessSecretTouches(command); return rest === command || re.test(rest); }

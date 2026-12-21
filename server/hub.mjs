@@ -1,6 +1,9 @@
 // The phone page: ONE page for every war room on this computer, so the founder approves and checks progress from a
 // phone without opening any chat. It lists each registered war room's progress and what waits on the founder, and
 // approves or declines a request exactly as the project's own page does. Every request needs the secret link token.
+import { wakeCommander } from './agents.mjs';
+import { SECRET } from './tools.mjs';
+import { addToThread, collectReplies, pickProject, readThread } from './talk.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -118,6 +121,32 @@ export function decide({ dir, id, yes, items }) {
 
 export { pushFounder, groupAsks };
 
+// The thread with War Room. What the founder says is left for that project's commander, which is started if it can be;
+// its one-line reply comes back into the same thread (the page and Telegram both show it).
+export function sayTo(room, words) {
+  const store = storeOf(room.dir);
+  const text = `Founder: ${words}\n(Close this with read_messages close=[its id] and a reply. The founder reads that reply: write it in Traditional Chinese.)`;
+  const out = callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text });
+  if (out.error) return out.error;
+  const msg = store.read('messages').filter((m) => m.from === 'founder' && m.text === text).pop();
+  let ack = `收到，已留言俾 ${room.name} 嘅大佬，佢下次開工先睇到。`;
+  try { if (wakeCommander(store)) ack = `收到，${room.name} 嘅大佬開工緊，做完覆你。`; } catch {}
+  addToThread({ from: 'me', kind: 'say', project: room.name, text: words, dir: room.dir, msgId: msg?.id }, { from: 'it', kind: 'ack', project: room.name, text: ack });
+  return ack;
+}
+
+export function say(words) {
+  const list = overview();
+  if (!list.length) return '未有項目。';
+  const picked = pickProject(list, words, readThread().filter((e) => e.kind === 'say').pop()?.project);
+  return sayTo(picked.project, picked.words);
+}
+
+export function thread() {
+  return collectReplies((dir, id) => storeOf(dir).read('messages').find((m) => m.id === id), (t) => (SECRET.test(t) ? '（回覆入面有似密碼嘅嘢，冇顯示）' : t))
+    .slice(-60).map(({ id, at, from, kind, project, text }) => ({ id, at, from, kind, project, text }));
+}
+
 const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 // Pushes the overview to every open page the moment it changes (checked every 3 seconds, one check for all pages).
@@ -127,7 +156,7 @@ function liveStream() {
   let last = '';
   const tick = () => {
     let body;
-    try { body = JSON.stringify({ at: new Date().toISOString(), rooms: overview() }); } catch { return; }
+    try { body = JSON.stringify({ at: new Date().toISOString(), rooms: overview(), talk: thread() }); } catch { return; }
     const key = body.replace(/^\{"at":"[^"]*",/, '{');
     if (key === last) { for (const r of clients) r.write(': ping\n\n'); return; }
     last = key;
@@ -158,8 +187,8 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
       return res.end(PAGE);
     }
     if (req.method === 'GET' && url.pathname === '/api/events') return live.add(res);
-    if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, { at: new Date().toISOString(), rooms: overview() }); } catch (e) { return json(res, 500, { error: e.message }); } }
-    if (req.method === 'POST' && url.pathname === '/api/decide') {
+    if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, { at: new Date().toISOString(), rooms: overview(), talk: thread() }); } catch (e) { return json(res, 500, { error: e.message }); } }
+    if (req.method === 'POST' && (url.pathname === '/api/decide' || url.pathname === '/api/say')) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'JSON only.' });
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'Cross-site request refused.' });
       let body = '';
@@ -167,7 +196,14 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
       req.on('end', () => {
         let b;
         try { b = JSON.parse(body); } catch { return json(res, 400, { error: 'Bad request.' }); }
-        try { const ap = decide(b); return json(res, 200, { ok: true, status: ap.status }); } catch (e) { return json(res, 400, { error: e.message }); }
+        try {
+          if (url.pathname === '/api/say') {
+            const words = String(b.text || '').trim().slice(0, 2000);
+            if (!words) return json(res, 400, { error: '未打字。' });
+            return json(res, 200, { ok: true, ack: say(words) });
+          }
+          const ap = decide(b); return json(res, 200, { ok: true, status: ap.status });
+        } catch (e) { return json(res, 400, { error: e.message }); }
       });
       return;
     }

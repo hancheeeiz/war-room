@@ -138,6 +138,44 @@ test('Telegram: a rule is saved only after the button, and the founder can ask f
   assert.deepEqual(saved, [[['/main'], '用中文答我']]);
 });
 
+test('Talk: words reach the commander, and its reply comes back once, to the thread and to Telegram', async (t) => {
+  const { say, thread, startHub } = await import('../server/hub.mjs');
+  const dir = path.join(base, 'Shop');
+  const store = new Store(path.join(dir, '.warroom'));
+  const cfg = path.join(dir, '.warroom', 'config.json');
+  fs.writeFileSync(cfg, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfg, 'utf8')), autoCommander: false }));
+  assert.match(say('加個登入掣'), /收到/);
+  const msg = store.read('messages').filter((m) => m.from === 'founder').pop();
+  assert.equal(msg.to, 'commander');
+  const sent = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => { sent.push({ method: req.url.split('/').pop(), ...JSON.parse(body || '{}') }); res.end(JSON.stringify({ ok: true, result: req.url.endsWith('getUpdates') ? [] : {} })); });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  t.after(() => fake.close());
+  process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
+  fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7 }));
+  const bot = telegramBot({ overview: () => [], decide: () => {}, say: () => '', news: thread });
+  await bot.once({ wait: 0 });
+  store.update('messages', (all) => { Object.assign(all.find((m) => m.id === msg.id), { open: false, reply: '加咗喇' }); });
+  await bot.once({ wait: 0 });
+  await bot.once({ wait: 0 });
+  assert.equal(thread().filter((e) => e.kind === 'reply').length, 1);
+  assert.equal(sent.filter((s) => s.method === 'sendMessage' && /加咗喇/.test(s.text)).length, 1);
+
+  const server = await startHub({ port: 0, token: 'k', host: '127.0.0.1' });
+  t.after(() => { server.closeAllConnections?.(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}/api/say`;
+  const post = (query, headers, body) => fetch(url + query, { method: 'POST', headers, body });
+  const json = { 'content-type': 'application/json' };
+  assert.equal((await post('?t=wrong', json, '{"text":"x"}')).status, 403);
+  assert.equal((await post('?t=k', { ...json, origin: 'http://evil.example' }, '{"text":"x"}')).status, 403);
+  assert.equal((await post('?t=k', json, '{"text":"  "}')).status, 400);
+  assert.equal((await post('?t=k', json, '{"text":"再加一頁"}')).status, 200);
+});
+
 test('a chat cannot set Telegram up or read its token', () => {
   assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'node ~/.claude/plugins/cache/war-room/war-room/0.25.0/bin/war-room.mjs telegram --off' } }), /approving, answering/);
   assert.match(founderYesReason({ tool_name: 'Read', tool_input: { file_path: '/Users/me/.config/war-room/telegram.json' } }), /secret file/);

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { userDir } from './store.mjs';
 import { shortAsk } from './explain.mjs';
+import { pickProject } from './talk.mjs';
 
 const POLL_SECONDS = 25;
 const MAX_ITEMS = 8;
@@ -47,7 +48,7 @@ const reasonOf = (dir, id) => String(read(path.join(dir, '.warroom', 'approvals.
 
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
 // addRule(dirs, text) saves a rule the founder confirmed with a button
-export function telegramBot({ overview, decide, say, main = () => [], addRule = () => { throw new Error('唔支援。'); } }) {
+export function telegramBot({ overview, decide, say, main = () => [], addRule = () => { throw new Error('唔支援。'); }, news = () => [] }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: text.slice(0, 4000), ...extra });
 
@@ -101,20 +102,25 @@ export function telegramBot({ overview, decide, say, main = () => [], addRule = 
     }).join('\n\n');
   }
 
-  // No name needed: with one project it goes there; with several, a word of the name at the start picks it,
-  // otherwise it goes where the last message went. The reply always says which.
+  // No name needed: see pickProject. The reply always says which project took it.
   function route(text) {
     const list = projects();
     if (!list.length) return '未有項目。';
-    const named = (word) => list.filter((p) => p.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).concat(p.name.toLowerCase()).includes(word.trim().toLowerCase()));
-    const colon = text.match(/^([^:：]{1,40})[:：]\s*([\s\S]+)$/);
-    const spaced = text.match(/^(\S+)\s+([\s\S]+)$/);
-    let target = null;
-    let words = text;
-    for (const m of [colon, spaced]) if (!target && m && named(m[1]).length === 1) { [target] = named(m[1]); words = m[2]; }
-    target ||= list.find((p) => p.name === load().last) || list[0];
-    write(stateFile(), { ...load(), last: target.name });
-    return say(target.rooms[0], words);
+    const { project, words } = pickProject(list, text, load().last);
+    write(stateFile(), { ...load(), last: project.name });
+    return say(project.rooms[0], words);
+  }
+
+  // What came back since last time. The first time, only remember where the thread is: no old history.
+  async function pushReplies(cfg) {
+    const all = news();
+    const top = all.reduce((n, e) => Math.max(n, e.id), 0);
+    const told = load().told;
+    if (told === undefined) return void write(stateFile(), { ...load(), told: top });
+    for (const e of all.filter((x) => x.kind === 'reply' && x.id > told)) {
+      await send(cfg, `【${e.project}】${e.text}`);
+      write(stateFile(), { ...load(), told: e.id });
+    }
   }
 
   const waiting = () => overview().flatMap((r) => r.approvals.map((ap) => ({ dir: ap.dir || r.dir, id: ap.id, kind: ap.kind })));
@@ -188,6 +194,7 @@ export function telegramBot({ overview, decide, say, main = () => [], addRule = 
     const cfg = telegramConfig();
     if (!cfg) return false;
     await pushAsks(cfg);
+    await pushReplies(cfg);
     const updates = await api(cfg.token, 'getUpdates', { offset: load().offset, timeout: wait, allowed_updates: ['message', 'callback_query'] });
     for (const u of updates) {
       // Marked as read first, so one bad message cannot be handled over and over.

@@ -146,6 +146,26 @@ export function roomFor(input = {}, store = new Store()) {
   return room;
 }
 
+// One plain line on what a chat is doing right now, from the tool it just called. Names and kinds only: never file
+// contents, and a shell command shows just its first words with anything that looks like a key left out.
+export function describeTool(name, ti = {}) {
+  const base = (f) => path.basename(String(f || '')) || 'a file';
+  const n = String(name || '');
+  if (n === 'Bash') {
+    const first = String(ti.description || ti.command || '').replace(/[\w-]{24,}/g, '…').replace(/\s+/g, ' ').trim().slice(0, 60);
+    return first ? `Running: ${first}` : 'Running a command';
+  }
+  if (n === 'Edit' || n === 'MultiEdit') return `Editing ${base(ti.file_path)}`;
+  if (n === 'Write') return `Writing ${base(ti.file_path)}`;
+  if (n === 'NotebookEdit') return `Editing ${base(ti.notebook_path)}`;
+  if (n === 'Read') return `Reading ${base(ti.file_path)}`;
+  if (n === 'Grep') return 'Searching the code';
+  if (/^mcp__.*war-room/.test(n)) return 'Using the war room';
+  if (n.startsWith('mcp__')) return `Using ${n.split('__')[1] || 'a tool'}`;
+  return n ? `Using ${n}` : '';
+}
+const oneLine = (t, n = 90) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
+
 // Called from the hooks. event: start | prompt | tool | stop | end. Returns the chat's record (or null).
 export function seeChat(store, input = {}, event) {
   const id = chatId(input.session_id);
@@ -154,7 +174,12 @@ export function seeChat(store, input = {}, event) {
   const before = store.read('chats')[id];
   const state = { start: before?.state === 'working' ? 'working' : 'idle', prompt: 'working', tool: 'working', stop: 'idle', end: 'ended' }[event] || before?.state || 'idle';
   // A tool call only keeps a working chat fresh: write at most once a minute, so busy chats do not queue on the lock.
-  if (event === 'tool' && before && before.state === 'working' && nowMs - (before.lastMs || 0) < MIN) return before;
+  // The doing line changes with each tool, so a change is written after 5 seconds; the same line only once a minute.
+  const doing = event === 'tool' ? describeTool(input.tool_name, input.tool_input) : event === 'prompt' ? oneLine(input.prompt) : null;
+  if (event === 'tool' && before && before.state === 'working') {
+    const age = nowMs - (before.lastMs || 0);
+    if (age < 5000 || (age < MIN && (!doing || doing === before.doing))) return before;
+  }
   const title = event === 'tool' && before?.title ? before.title : chatTitle(input.transcript_path) || before?.title || null;
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : before?.cwd || '';
   let tookOver = null;
@@ -171,7 +196,9 @@ export function seeChat(store, input = {}, event) {
     }
     const c = chats[id] || { id, since: now() };
     Object.assign(c, { title, cwd, folder: folderLabel(cwd), branch: branchOf(cwd) || c.branch || null, state, last: now(), lastMs: nowMs });
-    if (event === 'prompt') c.turns = (c.turns || 0) + 1;
+    if (doing) { c.doing = doing; c.doingMs = nowMs; }
+    if (event === 'prompt') { c.turns = (c.turns || 0) + 1; if (doing) c.task = doing; }
+    if (event === 'stop') c.doing = c.task ? `Finished: ${c.task}`.slice(0, 100) : c.doing;
     chats[id] = c;
     return c;
   });
@@ -244,6 +271,20 @@ export function chatList(store, { days = 14 } = {}) {
     .map((c) => ({ ...c, last: stamp(c.lastMs), commander: !!cmd && (c.id === cmd || c.appId === cmd), label: c.name || c.title || `chat ${c.id.slice(0, 8)}` }))
     .filter((c) => c.lastMs >= cut || c.commander || c.now === 'working' || c.now === 'needs')
     .sort((a, b) => (b.commander - a.commander) || ((order[a.now] ?? 9) - (order[b.now] ?? 9)) || (b.lastMs || 0) - (a.lastMs || 0));
+}
+
+// "Run 14 of the 9:00 check" and "Run 15 of the 9:00 check" asking the same thing are one item with a count.
+const sameAsk = (c) => `${String(c.title || '').replace(/[\d:/.-]+/g, '#').replace(/\s+/g, ' ').trim()}|${String(c.needs || '').replace(/\d+/g, '#').slice(0, 160)}`;
+export function groupAsks(chats) {
+  const groups = new Map();
+  for (const c of chats) {
+    const k = sameAsk(c);
+    const g = groups.get(k) || { title: c.title || 'A chat', needs: c.needs || '', count: 0, lastMs: 0 };
+    g.count += 1;
+    if ((c.lastMs || 0) >= g.lastMs) Object.assign(g, { title: c.title || g.title, needs: c.needs || g.needs, lastMs: c.lastMs || 0 });
+    groups.set(k, g);
+  }
+  return [...groups.values()].sort((a, b) => b.lastMs - a.lastMs);
 }
 
 // Find a chat by its id (with or without "local_"), its app id, a war-room name, or a piece of its title.

@@ -68,7 +68,7 @@ test('every chat the Claude app lists in this project shows at once, filed in th
   assert.match(run(dir, a.dir, ['chats', '--all']).stdout, /Long ago/);
 
   const html = page(dir, a.dir);
-  assert.match(html, /1 chat waiting on you/);
+  assert.match(html, /1 thing chats are waiting on you for/);
   assert.match(html, /Pick one of the two hero images/);
   assert.match(html, new RegExp(`claude://claude.ai/epitaxy/local_${site}`));
   assert.match(html, /⚙️ App 系統/);

@@ -260,6 +260,14 @@ test('sending an answer: what was on screen goes, the line it gets back is shown
   assert.match(p.main(), /what q2\?/);
 });
 
+test('Talk opens at the newest line, the other tabs at the top', () => {
+  const p = page();
+  p.take([project('a')], [{ id: 1, from: 'me', at: 1, text: 'old' }, { id: 2, from: 'it', at: 2, text: 'new' }]);
+  p.run('var went=[];window.scrollTo=(x,y)=>went.push(y);document.body.scrollHeight=900');
+  const go = (name) => { p.on.click({ target: { closest: (s) => (s === 'button[data-tab]' ? { dataset: { tab: name } } : null) } }); return p.run('went.splice(0).pop()'); };
+  assert.deepEqual([go('talk'), go('projects'), go('talk')], [900, 0, 900], 'also the second time, with nothing new');
+});
+
 test('a chat on a 做到完 has ⏹ in its row, and says what came of it', async () => {
   let out = { error: '唔得' };
   const p = page({ reply: () => out });

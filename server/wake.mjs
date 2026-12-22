@@ -4,10 +4,13 @@
 // code 2 once the founder has answered, which is what makes Claude Code wake an idle chat.
 // It gives no permission: the guard still checks the founder's signed yes for that exact command, once.
 // The commander's chat also waits for what the founder writes from the phone or the page, so their words start work
-// instead of lying there until somebody opens that chat.
+// instead of lying there until somebody opens that chat. A chat that asked the founder something waits for the answer.
 import crypto from 'node:crypto';
 import { APPROVAL_TTL_MIN } from './tools.mjs';
-import { commanderChat, deliveryText, undelivered } from './chats.mjs';
+import { appNote } from './appchats.mjs';
+import { BEAT, busy, chatReach, commanderChat, deliveryText, namesOf, takeMessages, undelivered, waits } from './chats.mjs';
+
+export { BEAT, busy, chatReach, waits };
 
 const FRESH = APPROVAL_TTL_MIN * 60e3;
 const SETTLE = 4000; // a chat that is still waiting in the guard uses the yes itself within this time
@@ -15,8 +18,8 @@ const SETTLE = 4000; // a chat that is still waiting in the guard uses the yes i
 export function mine(ap, chat) {
   if (ap.type === 'rule' || ap.woke) return false;
   if (ap.session) return ap.session === chat.id;
-  // role: what the commander's chat calls itself when it asks with request_approval.
-  const names = [chat.name, chat.title, chat.role].filter(Boolean);
+  // names: what the chat calls itself when it asks with request_approval.
+  const names = [chat.name, chat.title, ...(chat.names || [])].filter(Boolean);
   return names.some((n) => ap.agent === n || ap.agent === `chat "${n}"`);
 }
 const open = (ap, nowMs) => ap.status === 'pending' || (ap.status === 'approved' && !ap.used && nowMs - ap.decidedMs < FRESH);
@@ -31,34 +34,29 @@ export function wakeText(ap) {
 Some time may have passed since you asked (${ap.asked}): first check that it still makes sense (process numbers, files, the branch). If it must change, the changed command needs a new yes; if it is no longer needed, skip it. Then carry on with the work it was holding up, to the end, without waiting for the founder to write.`;
 }
 
-// What the founder wrote for the commander and marked to wake it (the hub does that; see hub.mjs).
+// What the founder wrote for this chat and marked to wake it (founderSays in tools.mjs).
 const wordsFor = (store, chat) => undelivered(store, chat, { founderOnly: true }).filter((m) => m.wake);
 const isCommander = (store, chat) => store.config().commanderChat === chat.id;
-// The number of a finished process can go to another program, so the one that waits also leaves a sign of life.
-const BEAT = 60e3;
-const waits = (rec) => { if (!rec?.waiterPid || Date.now() - (rec.waiterMs || 0) > 3 * BEAT) return false; try { process.kill(rec.waiterPid, 0); return true; } catch { return false; } };
-// Seen at work a short while ago. A turn that ended without a word (Esc, a usage limit) leaves "working" behind, so that
-// alone must not keep a chat from being woken; waking one that is still busy only puts the words next in its queue.
-const BUSY = 10 * 60e3;
-const busy = (rec) => rec?.state === 'working' && Date.now() - (rec.lastMs || 0) < BUSY;
 
-// Can the founder's words reach the commander's chat by themselves? 'working': it reads them when it stops ·
-// 'listening': it is idle and is woken · 'unsure': it began a turn, but nothing was seen of it for a while (one long
-// step, or the turn broke off) · 'asleep': the founder has to open it · null: no commander chat.
-export function commanderReach(store) {
-  const c = commanderChat(store);
-  if (!c) return null;
-  const rec = store.read('chats')[store.config().commanderChat];
-  if (busy(rec)) return 'working';
-  if (waits(rec)) return 'listening';
-  return c.now === 'working' ? 'unsure' : 'asleep';
-}
+// Can the founder's words reach the commander's chat by themselves? See chatReach; null: there is no commander chat.
+export const commanderReach = (store) => (commanderChat(store) ? chatReach(store, store.config().commanderChat) : null);
+
+// Did a chat end its turn with something for the founder to answer?
+export const asksSomething = (said) => /[?？]|等你決定/.test(String(said || '').trim().slice(-400));
+const openQuestion = (store, chat) => { const names = namesOf(store, chat); return store.read('memory').some((m) => m.kind === 'question' && m.status === 'active' && names.includes(m.source)); };
 
 // Resolves to the text that wakes the chat, or null when there is nothing (left) to wait for.
-export async function waitForYes(store, chat, { words = false, pollMs = 2000, settleMs = SETTLE, graceMs = 0, alive = () => true, clock = () => Date.now() } = {}) {
+// words: also for what the founder writes: always in the commander's chat, elsewhere when the chat asked them something
+// (asked, or an open ask_founder question), until they type in it. When neither shows it, the app's own note on the turn
+// is looked at once, after noteMs: reading it costs too much to do more often.
+export async function waitForYes(store, chat, { words = false, asked = false, noteMs = 0, note = appNote, pollMs = 2000, settleMs = SETTLE, graceMs = 0, alive = () => true, clock = () => Date.now() } = {}) {
   const nap = (ms) => new Promise((r) => { setTimeout(r, ms); });
-  const listening = () => words && isCommander(store, chat);
-  const me = () => (isCommander(store, chat) ? { ...chat, role: store.config().commander } : chat);
+  const from = Date.now();
+  const { turns } = store.read('chats')[chat.id] || {};
+  let hears = words && (asked || openQuestion(store, chat));
+  let look = words && !hears && noteMs > 0;
+  const listening = () => words && (hears || look || isCommander(store, chat));
+  const me = () => ({ ...chat, names: namesOf(store, chat) });
   const wanted = () => listening() || store.read('approvals').some((a) => mine(a, me()) && open(a, clock()));
   // In a new war room, the step that makes this chat the commander runs at the same moment as this one.
   for (const until = Date.now() + graceMs; !wanted() && Date.now() < until && alive();) await nap(Math.min(pollMs, 500));
@@ -67,12 +65,17 @@ export async function waitForYes(store, chat, { words = false, pollMs = 2000, se
   const token = crypto.randomBytes(6).toString('hex');
   store.update('chats', (chats) => { if (chats[chat.id]) Object.assign(chats[chat.id], { waiter: token, waiterPid: process.pid, waiterMs: Date.now() }); });
   let beat = Date.now();
+  const leaves = (change) => store.update('chats', (chats) => { const c = chats[chat.id]; if (c?.waiter === token) { Object.assign(c, change); delete c.waiter; delete c.waiterPid; delete c.waiterMs; if (change) delete c.said; } });
   // It is about to be woken: nobody waits any more, and it counts as at work from now on.
-  const starts = () => store.update('chats', (chats) => { const c = chats[chat.id]; if (c?.waiter === token) { Object.assign(c, { state: 'working', lastMs: Date.now() }); delete c.said; delete c.waiter; delete c.waiterPid; delete c.waiterMs; } });
+  const starts = () => leaves({ state: 'working', lastMs: Date.now() });
   for (;;) {
-    if (!alive() || store.read('chats')[chat.id]?.waiter !== token) return null;
+    const now_ = store.read('chats')[chat.id];
+    if (!alive() || now_?.waiter !== token) return null;
+    // The founder is typing in it: they answer there.
+    if (now_.turns > (turns || 0)) { hears = false; look = false; }
+    if (look && Date.now() - from >= noteMs) { look = false; hears = !isCommander(store, chat) && note(chat.id)?.status === 'blocked'; }
     const list = store.read('approvals').filter((a) => mine(a, me()) && open(a, clock()));
-    if (!list.length && !listening()) return null;
+    if (!list.length && !listening()) { leaves(); return null; }
     if (Date.now() - beat > BEAT) { beat = Date.now(); store.update('chats', (chats) => { if (chats[chat.id]?.waiter === token) chats[chat.id].waiterMs = beat; }); }
     const yes = list.find((a) => a.status === 'approved');
     if (yes) {
@@ -96,12 +99,7 @@ export async function waitForYes(store, chat, { words = false, pollMs = 2000, se
       const rec = store.read('chats')[chat.id];
       if (!alive() || rec?.state === 'ended') return null;
       if (rec?.waiter !== token || busy(rec)) continue;
-      const ids = wordsFor(store, chat).map((m) => m.id);
-      const got = !ids.length ? [] : store.update('messages', (all) => {
-        const now_ = all.filter((m) => ids.includes(m.id) && m.open && !(m.deliveredTo || []).includes(chat.id)).slice(0, 6);
-        for (const m of now_) m.deliveredTo = [...(m.deliveredTo || []), chat.id];
-        return now_.map((m) => ({ ...m }));
-      });
+      const got = takeMessages(store, chat, wordsFor(store, chat).slice(0, 6).map((m) => m.id));
       if (got.length) {
         store.log({ agent: 'war-room', event: 'woke_chat', id: got.map((m) => m.id).join(', '), text: `founder's words · ${chat.title || chat.name || chat.id}` });
         starts();

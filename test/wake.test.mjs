@@ -15,8 +15,9 @@ delete process.env.WAR_ROOM_AGENT;
 fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 
 const { Store } = await import('../server/store.mjs');
-const { callTool, requestApproval, resolveApproval, consumeApproval } = await import('../server/tools.mjs');
-const { waitForYes } = await import('../server/wake.mjs');
+const { callTool, founderSays, requestApproval, resolveApproval, consumeApproval } = await import('../server/tools.mjs');
+const { asksSomething, waitForYes } = await import('../server/wake.mjs');
+const { chatReach, takeMessages } = await import('../server/chats.mjs');
 const { runGuard } = await import('../server/guard.mjs');
 
 const ID = '11111111-2222-3333-4444-555555555555';
@@ -116,6 +117,98 @@ test('the real hook: the guard notes the chat, and the background step ends with
   resolveApproval(store, { id: 'a1', yes: true });
   assert.equal(await done, 2);
   assert.match(err, /git push origin main/);
+});
+
+// ── An answer wakes the chat that asked (v0.36) ──────
+const says = { ...fast, words: true };
+const cooking = { id: ID, title: 'Cooking' };
+const answer = (store, text, to = ID) => founderSays(store, text, { to, answer: true, asked: 'Soup or salad?' });
+const set = (store, x, id = ID) => store.update('chats', (c) => { Object.assign(c[id], x); });
+
+test('a chat that asked the founder something is woken by the answer, once; one that did not ask is not', async () => {
+  const { store } = room('Asked');
+  assert.equal(await waitForYes(store, cooking, says), null, 'nothing asked');
+  assert.ok(asksSomething('整好咗。\n要唔要埋單？') && asksSomething('等你決定：邊隻顏色') && asksSomething('Shall I? '));
+  assert.ok(!asksSomething('做好晒，測試全過。') && !asksSomething(`Why? ${'done. '.repeat(100)}`) && !asksSomething());
+  const waiting = waitForYes(store, cooking, { ...says, asked: true });
+  assert.deepEqual(await quiet(waiting), ['waiting']);
+  assert.equal(chatReach(store, ID), 'listening');
+  answer(store, 'for the other one', OTHER);
+  assert.deepEqual(await quiet(waiting), ['waiting'], 'an answer for another chat');
+  answer(store, '湯');
+  const text = await waiting;
+  assert.match(text, /創辦人答咗你：湯。照做，唔使再問。（你問嘅係：Soup or salad\?）/);
+  assert.doesNotMatch(text, /other one/);
+  assert.equal(chatReach(store, ID), 'working');
+  set(store, { state: 'idle' });
+  assert.deepEqual(await quiet(waitForYes(store, cooking, { ...says, asked: true, alive: ((n) => () => (n += 1) < 9)(0) }), 5000), ['ended', null], 'delivered once');
+});
+
+test('an open question counts as asking; typing in the chat ends the wait', async () => {
+  const { store } = room('Question');
+  set(store, { as: 'cook', turns: 3 });
+  callTool(store, 'ask_founder', { agent: 'cook', question: 'Soup or salad?', suggested: 'soup' });
+  assert.equal(await waitForYes(store, { id: OTHER, title: 'Other' }, says), null, 'another chat did not ask');
+  const waiting = waitForYes(store, { ...cooking, as: 'cook' }, says);
+  assert.deepEqual(await quiet(waiting), ['waiting']);
+  set(store, { turns: 4 });
+  assert.equal(await waiting, null);
+  assert.equal(chatReach(store, ID), 'asleep', 'and nobody is said to be listening');
+});
+
+test('a busy chat is not woken: it gets the answer when it stops', async () => {
+  const { dir, store } = room('Busy');
+  set(store, { state: 'working', lastMs: Date.now() });
+  let up = true;
+  const waiting = waitForYes(store, cooking, { ...says, asked: true, alive: () => up });
+  answer(store, '沙律');
+  assert.deepEqual(await quiet(waiting), ['waiting']);
+  up = false;
+  assert.equal(await waiting, null);
+  const stop = () => execFileSync(process.execPath, [path.join(ROOT, 'bin/war-room.mjs'), 'hook-chat', 'stop'], { cwd: dir, env: { ...process.env, WAR_ROOM_DIR: dir }, input: JSON.stringify({ session_id: ID, cwd: dir, last_assistant_message: 'Soup or salad?' }), encoding: 'utf8' });
+  const out = JSON.parse(stop());
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /創辦人答咗你：沙律/);
+  assert.equal(store.read('chats')[ID].state, 'working', 'it goes on, so nothing takes it for idle');
+  assert.equal(stop(), '');
+});
+
+test('when its words do not show it, the app\'s note on the turn is looked at, once', async () => {
+  const { store } = room('Note');
+  let looks = 0;
+  const note = (status) => (id) => { looks += 1; assert.equal(id, ID); return { status }; };
+  assert.equal(await waitForYes(store, cooking, { ...says, noteMs: 50, note: note('completed') }), null);
+  assert.equal(looks, 1);
+  const waiting = waitForYes(store, cooking, { ...says, noteMs: 50, note: note('blocked') });
+  assert.deepEqual(await quiet(waiting, 300), ['waiting']);
+  assert.equal(looks, 2);
+  answer(store, '湯');
+  assert.match(await waiting, /湯/);
+});
+
+test('the answer gives a running 做到完 fresh turns', () => {
+  const { store } = room('Goal');
+  set(store, { goal: { text: 'dinner', n: 19, checked: true } });
+  callTool(store, 'post_message', { agent: 'x', to: ID, kind: 'info', text: 'hi' });
+  takeMessages(store, cooking, [1]);
+  assert.equal(store.read('chats')[ID].goal.n, 19, 'another chat\'s words do not');
+  answer(store, '湯');
+  assert.equal(takeMessages(store, cooking, [2]).length, 1);
+  assert.deepEqual(store.read('chats')[ID].goal, { text: 'dinner', n: 0, checked: false });
+  assert.equal(takeMessages(store, cooking, [2]).length, 0);
+});
+
+test('the real hook: a chat that ended on a question is woken by the answer', async () => {
+  const { dir, store } = room('HookAsk');
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin/war-room.mjs'), 'hook-wake'], { cwd: dir, env: { ...process.env, WAR_ROOM_DIR: dir } });
+  let err = '';
+  child.stderr.on('data', (d) => { err += d; });
+  const done = new Promise((r) => { child.on('close', r); });
+  child.stdin.end(JSON.stringify({ session_id: ID, cwd: dir, hook_event_name: 'Stop', last_assistant_message: '湯定沙律？' }));
+  for (let i = 0; i < 600 && chatReach(store, ID) !== 'listening'; i += 1) await later(50);
+  answer(store, '湯');
+  assert.equal(await done, 2);
+  assert.match(err, /創辦人答咗你：湯/);
 });
 
 // Costs a little of the founder's plan, so only on request: WAR_ROOM_LIVE=1. A real Claude chat, idle after its turn

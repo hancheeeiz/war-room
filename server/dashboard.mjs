@@ -543,7 +543,7 @@ document.querySelectorAll('[data-fill]').forEach(b=>b.onclick=()=>{b.closest('.q
 const shq=s=>"'"+s.replace(/'/g,"'\\\\''")+"'";
 async function post(path,body,out,fallback){
   if(!LIVE){out.className='note out';out.textContent='Copy and run in a terminal (or open this page with war-room serve to send from here):';const c=document.createElement('code');c.textContent=fallback;out.append(document.createElement('br'),c);return false}
-  try{const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-war-room-token':TOKEN},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.error||'failed');out.className='note out ok';out.textContent='Saved. The commander has it now.';return true}
+  try{const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-war-room-token':TOKEN},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.error||'failed');out.className='note out ok';out.textContent='Saved. The commander has it now.';return j.result||true}
   catch(e){out.className='note out bad';out.textContent='Not saved: '+e.message;return false}}
 // The one talk box: who it goes to is shown above it; tapping a team member or a question changes that.
 const say=document.getElementById('say'),sayOut=document.getElementById('sayOut'),toLabel=document.getElementById('toLabel'),toReset=document.getElementById('toReset');
@@ -555,7 +555,8 @@ document.querySelectorAll('[data-to]').forEach(n=>n.onclick=()=>{const to=n.data
 document.getElementById('sayBtn').onclick=async e=>{const text=say.value.trim();if(!text){sayOut.className='note out bad';sayOut.textContent='Type something first.';return}
   e.target.disabled=true;const body={text,...target};
   const fallback=target.answer?'war-room answer --question '+target.answer+' --text '+shq(text):'war-room call post_message '+shq(JSON.stringify({agent:'founder',to:target.to||'commander',kind:'info',text}));
-  if(await post('/api/say',body,sayOut,fallback)){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+'. It starts on it in the background.':target.answer?'Answer saved. The commander carries on.':CMD_CHAT?'Sent to '+CMD_CHAT+'. It starts by itself if that chat is open in the Claude app; otherwise when you open it.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
+  const sent=await post('/api/say',body,sayOut,fallback);
+  if(sent){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+'. It starts on it in the background.':target.answer?sent:CMD_CHAT?'Sent to '+CMD_CHAT+'. It starts by itself if that chat is open in the Claude app; otherwise when you open it.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
   e.target.disabled=false};
 // No browser pop-ups: the app's built-in browser and some phone browsers block confirm() silently, so the tap did
 // nothing. Approve asks on the page instead: the first tap arms the button, a second tap within 5 seconds sends.

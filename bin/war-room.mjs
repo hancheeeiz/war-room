@@ -15,7 +15,8 @@ import { notify } from '../server/notify.mjs';
 import { HUB_PORT, phoneLinks, phoneToken, startHub } from '../server/hub.mjs';
 import { STANDING_KINDS, grantStanding, revokeStanding, standingList } from '../server/standing.mjs';
 import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
-import { address, chatList, claimCommander, deliveryText, findChat, linkFolder, markDelivered, roomFor, seeChat, setCommanderChat, undelivered } from '../server/chats.mjs';
+import { address, chatList, claimCommander, deliveryText, findChat, goesOn, linkFolder, roomFor, seeChat, setCommanderChat, takeMessages, undelivered } from '../server/chats.mjs';
+import { answerQuestion, decideGoal } from '../server/answers.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
 import { autoRemember, brief, callTool, dailyCheck, founderSays, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
 
@@ -70,8 +71,9 @@ async function serve(opts = {}) {
   const version = () => ['memory', 'goals', 'tasks', 'messages', 'approvals', 'runs', 'debates', 'team', 'shelf', 'progress', 'skills'].map((n) => { try { return fs.statSync(`${store.root}/${n}.json`).mtimeMs; } catch { return 0; } }).join('-')
     + (fs.existsSync(`${store.root}/log.jsonl`) ? fs.statSync(`${store.root}/log.jsonl`).mtimeMs : 0);
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+  const told = (fn) => { try { return { text: fn() }; } catch (e) { return { error: e.message }; } };
   const actions = {
-    '/api/answer': (b) => callTool(store, 'founder_answer', { agent: store.config().commander, questionId: String(b.questionId), founderWords: String(b.text) }),
+    '/api/answer': (b) => told(() => answerQuestion(store, String(b.questionId), b.text)),
     '/api/thought': (b) => {
       const out = callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: `Founder thought: ${b.text}` });
       if (!out.error) autoRemember(store, { kind: 'idea', text: String(b.text), source: 'founder' });
@@ -83,10 +85,8 @@ async function serve(opts = {}) {
       const text = String(b.text);
       const commander = store.config().commander;
       let out;
-      if (b.answer) {
-        out = callTool(store, 'founder_answer', { agent: commander, questionId: String(b.answer), founderWords: text });
-        if (!out.error) founderSays(store, `Founder answered ${b.answer}: ${text}`);
-      } else if (b.to && b.to !== commander && b.to !== 'commander') {
+      if (b.answer) return told(() => answerQuestion(store, String(b.answer), text));
+      if (b.to && b.to !== commander && b.to !== 'commander') {
         if (!store.read('team').some((m) => m.name === b.to)) return { error: `No team member ${b.to}.` };
         out = callTool(store, 'post_message', { agent: 'founder', to: String(b.to), kind: 'request', text: `From the founder: ${text}` });
       } else {
@@ -96,7 +96,7 @@ async function serve(opts = {}) {
       }
       if (out.error) return out;
       try {
-        const run = b.to && b.to !== 'commander' && !b.answer ? wakeMember(store, String(b.to)) : wakeCommander(store);
+        const run = b.to && b.to !== 'commander' ? wakeMember(store, String(b.to)) : wakeCommander(store);
         return { text: run ? `started ${run.name}` : 'queued' };
       } catch (e) {
         autoRemember(store, { kind: 'problem', text: `Could not start a chat for the founder's message: ${e.message}`, source: 'war-room page' });
@@ -132,15 +132,7 @@ async function serve(opts = {}) {
     '/api/skill': (b) => {
       try { decideSkill(store, { id: String(b.id), approve: b.approve === true }); return { text: 'ok' }; } catch (e) { return { error: e.message }; }
     },
-    '/api/goal': (b) => {
-      const out = callTool(store, 'decide_goal', { agent: store.config().commander, goalId: String(b.goalId), choice: String(b.choice), founderWords: `chose "${b.choice}" on the war-room page` });
-      // A kept goal needs a plan next: let the commander carry on without the founder opening a chat.
-      if (!out.error && ['keep', 'improve'].includes(String(b.choice))) {
-        founderSays(store, `Founder chose "${b.choice}" for goal ${b.goalId} on the page. Plan it: set_plan, hire the roles it needs, hand out the first tasks.`);
-        try { wakeCommander(store); } catch {}
-      }
-      return out;
-    },
+    '/api/goal': (b) => told(() => decideGoal(store, b.goalId, b.choice)),
   };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -474,10 +466,11 @@ switch (cmd) {
   }
   case 'answer': {
     // The founder answers a queued question from the terminal (or a phone bridge calls this): instant, no polling.
-    const out = callTool(store, 'founder_answer', { agent: store.config().commander, questionId: flag('question'), founderWords: flag('text') });
-    if (out.error) { console.error(out.error); process.exitCode = 1; break; }
-    console.log(out.text);
-    notify(store, `Founder answered ${flag('question')} — the commander can continue.`);
+    try {
+      const said = answerQuestion(store, flag('question'), flag('text'));
+      console.log(`${flag('question')}: ${flag('text')}\n${said}`);
+      notify(store, `Founder answered ${flag('question')} — whoever asked can continue.`);
+    } catch (e) { console.error(e.message); process.exitCode = 1; }
     break;
   }
   case 'watch':
@@ -897,8 +890,8 @@ If macOS asks to let it use your project folder, choose Allow.`);
     break;
   }
   case 'hook-wake': {
-    // Beside a chat that has stopped: wait for the founder's answer to what it asked (and, for the commander, for what
-    // they write from the phone), then wake it (exit code 2).
+    // Beside a chat that has stopped: wait for the founder's yes or answer to what it asked (and, for the commander, for
+    // anything they write from the phone), then wake it (exit code 2).
     // Members the war room started itself are restarted by the approval instead.
     if (process.env.WAR_ROOM_AGENT) break;
     try {
@@ -910,8 +903,9 @@ If macOS asks to let it use your project folder, choose Allow.`);
       let chat;
       for (let i = 0; i < 10 && !(chat = room.exists() && room.read('chats')[id]); i += 1) await new Promise((r) => { setTimeout(r, 500); });
       if (!chat) break;
-      const { waitForYes } = await import('../server/wake.mjs');
-      const text = await waitForYes(room, { ...chat, id }, { words: true, graceMs: 5000, alive: () => process.ppid === parent });
+      const { asksSomething, waitForYes } = await import('../server/wake.mjs');
+      const { lastSaid } = await import('../server/carryon.mjs');
+      const text = await waitForYes(room, { ...chat, id }, { words: true, asked: asksSomething(lastSaid(input)), noteMs: 60e3, graceMs: 5000, alive: () => process.ppid === parent });
       if (text) { process.stderr.write(text); process.exitCode = 2; }
     } catch {}
     break;
@@ -933,23 +927,21 @@ If macOS asks to let it use your project folder, choose Allow.`);
         const { goalFromPrompt } = await import('../server/carryon.mjs');
         const goal = goalFromPrompt(room, chat, input.prompt);
         const msgs = undelivered(room, chat);
-        if (!msgs.length && !goal) break;
-        markDelivered(room, chat, msgs.map((m) => m.id));
-        const additionalContext = [goal, msgs.length ? deliveryText(msgs) : null].filter(Boolean).join('\n\n');
+        const got = takeMessages(room, chat, msgs.map((m) => m.id));
+        if (!got.length && !goal) break;
+        const additionalContext = [goal, got.length ? deliveryText(got) : null].filter(Boolean).join('\n\n');
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
       } else {
+        // Sent on: it is still at work, so nothing beside it takes it for idle.
+        const sendOn = (reason) => { process.stdout.write(JSON.stringify({ decision: 'block', reason })); goesOn(room, chat.id); };
         // The founder's own words keep a chat going after it meant to stop, also in the middle of a goal. Each message
         // is handed over once, so this ends by itself.
-        const msgs = undelivered(room, chat, { founderOnly: true });
-        if (msgs.length) {
-          markDelivered(room, chat, msgs.map((m) => m.id));
-          process.stdout.write(JSON.stringify({ decision: 'block', reason: deliveryText(msgs, { stopping: true }) }));
-          break;
-        }
+        const got = takeMessages(room, chat, undelivered(room, chat, { founderOnly: true }).map((m) => m.id));
+        if (got.length) { sendOn(deliveryText(got, { stopping: true })); break; }
         // So does the founder's 做到完, or a task it took and has not reported (each has its own limit).
         const { carryOn, changedSinceRun, goalOnStop } = ending;
         const reason = room.read('chats')[chat.id]?.goal ? goalOnStop(room, chat, said, changedSinceRun(input)) : carryOn(room, chat);
-        if (reason) process.stdout.write(JSON.stringify({ decision: 'block', reason }));
+        if (reason) sendOn(reason);
       }
     } catch {}
     break;

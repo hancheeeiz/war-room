@@ -93,6 +93,25 @@ test('the founder\'s commander chat can be one the war room only knows from the 
   assert.match(page(dir, a.dir), /Commander · 大佬/);
 });
 
+test('the note on one chat\'s last turn is found without opening every record', async (t) => {
+  const a = app();
+  const cli = () => crypto.randomUUID();
+  const [asks, busy, old] = [cli(), cli(), cli()];
+  a.add({ title: 'Asks', cli: asks, status: 'blocked', needs: 'Pick one' });
+  a.add({ title: 'Mid-turn', cli: busy, status: 'blocked', turn: 'u2', turnDone: false });
+  const id = a.add({ title: 'Long ago', cli: old, status: 'blocked' });
+  const ago = new Date(Date.now() - 3600e3);
+  fs.utimesSync(path.join(a.sessions, `local_${id}.json`), ago, ago);
+  const before = process.env.WAR_ROOM_APP_DIR;
+  process.env.WAR_ROOM_APP_DIR = a.dir;
+  t.after(() => { process.env.WAR_ROOM_APP_DIR = before; });
+  const { appNote } = await import('../server/appchats.mjs');
+  assert.deepEqual(appNote(asks), { status: 'blocked', needs: 'Pick one' });
+  assert.equal(appNote(busy), null, 'the note is of an earlier turn');
+  assert.equal(appNote(old), null);
+  assert.equal(appNote(cli()), null);
+});
+
 test('without the app\'s files the war room falls back to what the hooks report', () => {
   const dir = room();
   const none = tmp('war-room-noapp2-');

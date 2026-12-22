@@ -45,10 +45,12 @@ export const SECRET = /(\bsk-[a-z0-9]{10,}|\bsk-[\w-]{16,}|\bgh[pousr]_\w{20,}|\
 export const agentSecret = (text) => SECRET.test(text) || /password\s*[:=]/i.test(text);
 // The same in something the founder says, where a key or token is often given in passing ("個 token 係 …").
 export const saysSecret = (text) => SECRET.test(text) || /(?:token|secret|\bkey)\s*(?:[:=：]|係|是|\bis\b)\s*(?=[!-~]*\d)(?=[!-~]*[a-z])[!-~]{8,}/i.test(text);
-// The founder's own words for the commander, marked to wake its chat (see wake.mjs). Not a tool: no agent can do this.
-export function founderSays(store, text) {
+// The founder's own words, marked to wake the chat they are for (see wake.mjs): the commander, unless "to" names another
+// chat (its full id) or member. answer: it answers what that chat asked (asked: the question), so it is closed once it is
+// handed over. goal, words: it starts a 做到完 there, in these words. Not a tool: no agent can do this.
+export function founderSays(store, text, { to, answer, asked, goal, words } = {}) {
   return store.update('messages', (messages) => {
-    const m = { id: messages.length + 1, from: 'founder', to: store.config().commander, kind: 'info', text, date: now(), open: true, wake: true };
+    const m = { id: messages.length + 1, from: 'founder', to: to || store.config().commander, kind: 'info', text, date: now(), open: true, wake: true, ...(answer && { answer: true }), ...(asked && { asked }), ...(goal && { goal: true, words }) };
     messages.push(m);
     store.log({ agent: 'founder', event: 'message', id: m.id, to: m.to });
     return m;
@@ -572,6 +574,7 @@ export const TOOLS = [
       return store.update('memory', (memory) => {
         const q = memory.find((m) => m.id === a.questionId && m.kind === 'question');
         if (!q) throw new Refused(`No question ${a.questionId}.`);
+        if (q.status !== 'active') throw new Refused('呢條已經答咗。');
         const item = { id: nextId(memory, 'm'), kind: 'decision', text: `Q: ${q.text} → A: ${a.founderWords}`, date: now(), source: 'founder', tags: q.tags, status: 'active', replaces: q.id };
         q.status = 'replaced';
         q.replacedBy = item.id;

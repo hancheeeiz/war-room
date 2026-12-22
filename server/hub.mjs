@@ -23,6 +23,7 @@ import { summary } from './widget.mjs';
 import { PAGE } from './hubpage.mjs';
 import { keepLoose, knownProjects, looseThoughts, placeLoose, profile, rememberEverywhere, sharedMemory } from './brain.mjs';
 import { FROM_FOUNDER, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
+import { answerChat, answerQuestion, decideGoal, waitingFor } from './answers.mjs';
 import { commanderReach } from './wake.mjs';
 import { projectView } from './projectview.mjs';
 
@@ -74,10 +75,16 @@ export function overview() {
     const all = (pick) => same_.flatMap(pick);
     const once = (list) => [...new Map(list.map((c) => [c.id, c])).values()];
     const working = once(all((r) => r.project.working));
+    // The same question in both (a project that was moved): the folder its commander works in answers it.
+    let waiting = all((r) => r.waiting).sort((a, b) => b.atMs - a.atMs);
+    if (new Set(waiting.map((w) => w.key)).size < waiting.length) {
+      const home = homeOf({ dirs: same_.map((r) => r.dir) });
+      waiting = waiting.filter((w) => w === (waiting.find((x) => x.key === w.key && x.dir === home) || waiting.find((x) => x.key === w.key)));
+    }
     const tied = new Set(Object.values(base.project.groups).flat().flatMap((m) => m.chats || []).map((c) => c.id));
     return {
       ...base, dir: same_[0].dir, dirs: same_.map((r) => r.dir), approvals: all((r) => r.approvals), missed: all((r) => r.missed),
-      asks: all((r) => r.asks).sort((a, b) => b.lastMs - a.lastMs).slice(0, 8),
+      asks: all((r) => r.asks).sort((a, b) => b.lastMs - a.lastMs).slice(0, 8), waiting,
       project: { ...base.project, next: base.project.next || all((r) => r.project.next || [])[0] || null, said: Object.assign({}, ...all((r) => r.project.said || [])), working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
     };
   });
@@ -95,6 +102,7 @@ function perFolder() {
     const store = storeOf(p.dir);
     try { expireApprovals(store); } catch {}
     const s = summary(store);
+    const name = store.config().project || path.basename(p.dir);
     const limit = (Number(store.config().approvalExpireHours) || APPROVAL_WAIT_HOURS) * 3600e3;
     const all = store.read('approvals');
     const approvals = all.filter((a) => a.status === 'pending').map((a) => {
@@ -110,13 +118,16 @@ function perFolder() {
     const cut = Date.now() - MISSED_DAYS * 86400e3;
     const missed = all.filter((a) => a.status === 'expired' && a.type !== 'rule' && Date.parse(a.expired || 0) >= cut && !a.note).map((a) => ({ id: a.id, who: a.agent, title: titleOf(a, explainApproval(a), reasonsOf(a, p.dir)) }));
     let asks = [];
+    let waiting = [];
     let project = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity: { working: 0, today: 0, total: 0 }, working: [], next: null, said: {} };
     try {
       const chats = chatList(store, { days: 14 });
-      asks = groupAsks(chats.filter((c) => c.now === 'needs')).slice(0, 8);
+      const w = waitingFor(store, { chats, project: name });
+      asks = w.asks.slice(0, 8);
+      waiting = w.waiting.map((x) => ({ ...x, dir: p.dir }));
       project = { ...projectView(store, { chats }), said: lastWords(chats) };
     } catch {}
-    return { dir: p.dir, name: store.config().project || path.basename(p.dir), pct: s.pct, done: s.done, total: s.total, steps: s.steps, review: s.review, approvals, asks, missed, project };
+    return { dir: p.dir, name, pct: s.pct, done: s.done, total: s.total, steps: s.steps, review: s.review, approvals, asks, waiting, missed, project };
   });
 }
 
@@ -132,6 +143,38 @@ export function decide({ dir, id, yes, items }) {
   callTool(store, 'post_message', { agent: 'founder', to: ap.agent, kind: 'info', text: what });
   try { resumeAfterApproval(store, ap); } catch {}
   return ap;
+}
+
+// The founder's words for one item of "waiting" (see overview): to the chat that asked. Returns the line they read.
+export function answer({ dir, kind, id, text }) {
+  const p = rooms().find((x) => x.dir === dir);
+  if (!p) throw new Error('That war room is not on this computer.');
+  if (kind === 'chat') return answerChat(storeOf(p.dir), String(id), text);
+  if (kind !== 'question') throw new Error('Unknown kind of question.');
+  const q = inCopies(p.dir, 'memory', id);
+  const said = answerQuestion(storeOf(p.dir), String(id), text);
+  for (const s of q) callTool(s, 'founder_answer', { agent: s.config().commander, questionId: String(id), founderWords: String(text).trim() });
+  return said;
+}
+
+// Their choice on a new goal: keep, improve, later or drop.
+export function goal({ dir, id, choice }) {
+  const p = rooms().find((x) => x.dir === dir);
+  if (!p) throw new Error('That war room is not on this computer.');
+  const same = inCopies(p.dir, 'goals', id);
+  const said = decideGoal(storeOf(p.dir), String(id), choice);
+  for (const s of same) callTool(s, 'decide_goal', { agent: s.config().commander, goalId: String(id), choice: String(choice), founderWords: `chose "${choice}" on the war-room page` });
+  return said;
+}
+
+// A project that was moved has the same open question or goal in its old folder too: it is settled there as well, or it
+// would come back as if nobody had answered.
+function inCopies(dir, file, id) {
+  const open = (s) => s.read(file).find((x) => x.id === String(id) && ['active', 'judged'].includes(x.status));
+  const mine = open(storeOf(dir));
+  const name = storeOf(dir).config().project;
+  return !mine || !name ? [] : rooms().filter((x) => x.dir !== dir).map((x) => storeOf(x.dir))
+    .filter((s) => s.config().project === name && open(s) && (open(s).text || open(s).title) === (mine.text || mine.title));
 }
 
 export { pushFounder, groupAsks };
@@ -390,7 +433,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
     }
     if (req.method === 'GET' && url.pathname === '/api/events') return live.add(res);
     if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, { at: new Date().toISOString(), rooms: overview(), talk: thread() }); } catch (e) { return json(res, 500, { error: e.message }); } }
-    if (req.method === 'POST' && (url.pathname === '/api/decide' || url.pathname === '/api/say')) {
+    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal'].includes(url.pathname)) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'JSON only.' });
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'Cross-site request refused.' });
       let body = '';
@@ -404,6 +447,8 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
             if (!words) return json(res, 400, { error: '未打字。' });
             return json(res, 200, { ok: true, ack: say(words) });
           }
+          if (url.pathname === '/api/answer') return json(res, 200, { ok: true, line: answer(b) });
+          if (url.pathname === '/api/goal') return json(res, 200, { ok: true, line: goal(b) });
           const ap = decide(b); return json(res, 200, { ok: true, status: ap.status });
         } catch (e) { return json(res, 400, { error: e.message }); }
       });

@@ -49,6 +49,31 @@ function record(file) {
   return value;
 }
 
+const status = (s) => (['completed', 'review_ready', 'blocked'].includes(s.status_category) ? s.status_category : null);
+
+function recordFiles(dir) {
+  const root = path.join(dir, 'claude-code-sessions');
+  const list = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
+  return list(root).flatMap((a) => list(path.join(root, a)).map((b) => path.join(root, a, b)))
+    .flatMap((folder) => list(folder).filter((f) => /^local_[0-9a-f-]{36}\.json$/i.test(f)).map((f) => path.join(folder, f)));
+}
+
+// The app's note on the turn one chat just ended ({ status, needs }), or null when it has none for that turn. For a
+// hook: only records that changed in the last minutes are opened, not all of them.
+const JUST_NOW = 10 * 60e3;
+export function appNote(cliId) {
+  for (const file of recordFiles(appDir())) {
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs > JUST_NOW) continue;
+      const o = record(file);
+      if (o.cliSessionId !== cliId) continue;
+      const s = o.postTurnSummary && typeof o.postTurnSummary === 'object' ? o.postTurnSummary : null;
+      return s && o.postTurnSummaryFor === o.lastAssistantUuid ? { status: status(s), needs: str(s.needs_action, 200) || null } : null;
+    } catch {}
+  }
+  return null;
+}
+
 // Every chat the app knows about (archived ones flagged), newest first. Cached for a few seconds: the page, the
 // brief and the guard may all ask within one moment.
 export function appChats({ fresh = false } = {}) {
@@ -56,36 +81,29 @@ export function appChats({ fresh = false } = {}) {
   if (!fresh && cache.dir === dir && Date.now() - cache.at < 5000) return cache.list;
   const groups = sidebarGroups(dir);
   const list = [];
-  const root = path.join(dir, 'claude-code-sessions');
-  let scopes = [];
-  try { scopes = fs.readdirSync(root).flatMap((a) => { try { return fs.readdirSync(path.join(root, a)).map((b) => path.join(root, a, b)); } catch { return []; } }); } catch {}
-  for (const folder of scopes) {
-    let files = [];
-    try { files = fs.readdirSync(folder).filter((f) => /^local_[0-9a-f-]{36}\.json$/i.test(f)); } catch {}
-    for (const f of files) {
-      let o;
-      try { o = record(path.join(folder, f)); } catch { continue; }
-      const appId = local(o?.sessionId);
-      if (!appId || o.recordKind !== 'ccd') continue;
-      const s = o.postTurnSummary && typeof o.postTurnSummary === 'object' ? o.postTurnSummary : {};
-      list.push({
-        appId,
-        cliId: typeof o.cliSessionId === 'string' && /^[0-9a-f-]{36}$/i.test(o.cliSessionId) ? o.cliSessionId : null,
-        title: str(o.title, 120),
-        cwd: str(o.cwd, 1000) || str(o.originCwd, 1000),
-        branch: str(o.branch, 200),
-        archived: o.isArchived === true,
-        lastMs: num(o.lastActivityAt),
-        createdMs: num(o.createdAt),
-        openedBy: local(o.spawnedFrom?.sessionId),
-        group: groups[appId] || null,
-        // The app writes a note after each turn; a newer reply with no note yet means the chat is mid-turn.
-        turnOpen: typeof o.lastAssistantUuid === 'string' && o.postTurnSummaryFor !== o.lastAssistantUuid,
-        status: ['completed', 'review_ready', 'blocked'].includes(s.status_category) ? s.status_category : null,
-        needs: str(s.needs_action, 200) || null,
-        detail: str(s.status_detail, 200) || null,
-      });
-    }
+  for (const file of recordFiles(dir)) {
+    let o;
+    try { o = record(file); } catch { continue; }
+    const appId = local(o?.sessionId);
+    if (!appId || o.recordKind !== 'ccd') continue;
+    const s = o.postTurnSummary && typeof o.postTurnSummary === 'object' ? o.postTurnSummary : {};
+    list.push({
+      appId,
+      cliId: typeof o.cliSessionId === 'string' && /^[0-9a-f-]{36}$/i.test(o.cliSessionId) ? o.cliSessionId : null,
+      title: str(o.title, 120),
+      cwd: str(o.cwd, 1000) || str(o.originCwd, 1000),
+      branch: str(o.branch, 200),
+      archived: o.isArchived === true,
+      lastMs: num(o.lastActivityAt),
+      createdMs: num(o.createdAt),
+      openedBy: local(o.spawnedFrom?.sessionId),
+      group: groups[appId] || null,
+      // The app writes a note after each turn; a newer reply with no note yet means the chat is mid-turn.
+      turnOpen: typeof o.lastAssistantUuid === 'string' && o.postTurnSummaryFor !== o.lastAssistantUuid,
+      status: status(s),
+      needs: str(s.needs_action, 200) || null,
+      detail: str(s.status_detail, 200) || null,
+    });
   }
   list.sort((a, b) => b.lastMs - a.lastMs);
   cache = { at: Date.now(), dir, list };

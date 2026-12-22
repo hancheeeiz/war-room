@@ -249,7 +249,8 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     const all = news();
     const top = all.reduce((n, e) => Math.max(n, e.id), 0);
     const told = load().told;
-    if (told === undefined) return void write(stateFile(), { ...load(), told: top });
+    // Ahead of the thread: it went back to an older copy of itself (see shared.mjs), and its numbers with it.
+    if (told === undefined || (all.length && told > top)) return void write(stateFile(), { ...load(), told: top });
     for (const e of all.filter((x) => x.kind === 'reply' && x.id > told)) {
       await send(cfg, `【${e.project}】${e.text}`);
       write(stateFile(), { ...load(), told: e.id });

@@ -2,10 +2,11 @@
 // got done waits for one message in the morning. Also the list of how each 做到完 goal ended, which that message uses.
 import fs from 'node:fs';
 import path from 'node:path';
+import { readShared, updateShared } from './shared.mjs';
 import { userDir } from './store.mjs';
 
+const NEWS = 'goal-news.json';
 const file = () => path.join(userDir(), 'night.json');
-const newsFile = () => path.join(userDir(), 'goal-news.json');
 const read = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return dflt; } };
 const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(v), { mode: 0o600 }); fs.renameSync(tmp, f); };
 
@@ -30,8 +31,10 @@ export function isNight(ms = Date.now()) {
 
 // kind: done | waiting | paused
 export function addGoalNews(entry) {
-  const list = read(newsFile(), []);
-  const id = list.reduce((n, x) => Math.max(n, x.id || 0), 0) + 1;
-  write(newsFile(), [...list, { id, at: Date.now(), ...entry }].slice(-100));
+  updateShared(NEWS, [], (list) => {
+    const id = list.reduce((n, x) => Math.max(n, x.id || 0), 0) + 1;
+    list.push({ id, at: Date.now(), ...entry });
+    list.splice(0, list.length - 100);
+  });
 }
-export const goalNews = () => read(newsFile(), []);
+export const goalNews = () => readShared(NEWS, []);

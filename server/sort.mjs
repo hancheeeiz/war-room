@@ -1,11 +1,12 @@
 // One message, several things in it, several projects: this sorts them. A small model only points at pieces of what the
 // founder wrote and says where each belongs; what is handed on is always cut from the founder's own message here, never
 // the model's wording. So a wrong guess can put words in the wrong place, but never put words in the founder's mouth.
+import { FROM_FOUNDER } from './brain.mjs';
 import { SECRET } from './tools.mjs';
 import { likeness } from './store.mjs';
 
+export { FROM_FOUNDER };
 export const KINDS = ['do', 'idea', 'remember'];
-export const FROM_FOUNDER = 'founder (page or Telegram)';
 const MAX_PARTS = 30;
 
 // ── Memory the secretary may read ────────────────────

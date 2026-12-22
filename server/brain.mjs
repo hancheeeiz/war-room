@@ -5,22 +5,33 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { now, userDir } from './store.mjs';
+import { readShared, updateShared } from './shared.mjs';
+import { nextId, now, userDir } from './store.mjs';
+
+// The source of what the founder said themselves, word for word, on the page or in Telegram.
+export const FROM_FOUNDER = 'founder (page or Telegram)';
+// The arguments of a tool a chat calls (over MCP, or with "war-room call"). It can never carry the founder's own mark:
+// not as the source, and not as its name, which stands in when no source is given.
+export function fromChat(args) {
+  const marked = ['source', 'agent'].filter((k) => /^\s*founder\s*\(\s*page or telegram\s*\)\s*$/i.test(String(args?.[k] ?? '')));
+  return marked.length ? { ...args, ...Object.fromEntries(marked.map((k) => [k, 'a chat'])) } : args;
+}
 
 export const PROFILE_CAP = 4000;
-const MEMORY_CAP = 200;
+const PROJECTS = 'brain/projects.json';
+const MEMORY = 'brain/memory.json';
+const INBOX = 'brain/inbox.json';
 export function brainDir() {
   const dir = path.join(userDir(), 'brain');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 const file = (name) => path.join(brainDir(), name);
-const readJson = (name, dflt) => { try { return JSON.parse(fs.readFileSync(file(name), 'utf8')); } catch { return dflt; } };
-const writeJson = (name, value) => {
-  const tmp = `${file(name)}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
-  fs.renameSync(tmp, file(name));
-};
+// What leaves a full list goes to its archive file, never away.
+const putAway = (name, items) => items.length && updateShared(name, [], (kept) => {
+  const have = new Set(kept.map((x) => x.id));
+  kept.push(...items.filter((x) => !have.has(x.id)));
+});
 
 export function profile() {
   try { return fs.readFileSync(file('profile.md'), 'utf8').trim().slice(0, PROFILE_CAP); } catch { return ''; }
@@ -32,64 +43,84 @@ const toStored = (dir) => { const r = path.relative(os.homedir(), dir); return r
 const fromStored = (p) => (path.isAbsolute(p) ? p : path.join(os.homedir(), p));
 
 export function knownProjects() {
-  const list = readJson('projects.json', []);
-  return (Array.isArray(list) ? list : []).filter((p) => p && typeof p.path === 'string').map((p) => ({ dir: fromStored(p.path), name: p.name, seen: p.seen }));
+  return readShared(PROJECTS, []).filter((p) => p && typeof p.path === 'string').map((p) => ({ dir: fromStored(p.path), name: p.name, seen: p.seen }));
 }
 
 // Called when a chat starts or speaks in a war room. Writes at most once an hour per project.
 export function registerProject(store) {
   const dir = path.dirname(store.root);
-  const list = readJson('projects.json', []);
   const key = toStored(dir);
-  const have = list.find((p) => p.path === key);
+  const have = readShared(PROJECTS, []).find((p) => p?.path === key);
   const name = store.config().project || path.basename(dir);
   if (have && have.name === name && Date.now() - Date.parse(have.seen || 0) < 3600e3) return;
-  const entry = { path: key, name, seen: new Date().toISOString() };
-  writeJson('projects.json', [...list.filter((p) => p.path !== key), entry]);
+  updateShared(PROJECTS, [], (list) => {
+    list.splice(0, list.length, ...list.filter((p) => p?.path !== key), { path: key, name, seen: new Date().toISOString() });
+  });
 }
 
 // ── What every project should know ───────────────────
-export function sharedMemory() {
-  const list = readJson('memory.json', []);
-  return Array.isArray(list) ? list : [];
+// Items from before v0.36 have no status: they are active.
+const inForce = (m) => typeof m?.text === 'string' && (m.status || 'active') === 'active';
+// all: also what a newer item replaced.
+export const sharedMemory = ({ all = false } = {}) => readShared(MEMORY, []).filter((m) => (all ? typeof m?.text === 'string' : inForce(m)));
+
+// Above this many in force, the oldest facts written by chats go to the archive. A preference, a decision and anything
+// the founder said ("founder in chat" too) always stay.
+const MEMORY_CAP = 500;
+const saidByFounder = (m) => /\bfounder\b/i.test(String(m.source));
+function archiveOldFacts(list, added) {
+  const active = list.filter(inForce);
+  const old = active.filter((m) => m !== added && m.kind === 'fact' && !saidByFounder(m)).slice(0, Math.max(0, active.length - MEMORY_CAP));
+  if (!old.length) return;
+  putAway('brain/memory-archive.json', old);
+  list.splice(0, list.length, ...list.filter((m) => !old.includes(m)));
 }
 
 // max: the founder's own words are kept whole (see hub.mjs); what an agent writes stays short.
-export function rememberEverywhere({ kind, text, source, project, max = 500 }) {
-  const list = sharedMemory();
-  const same = list.find((m) => m.text.trim().toLowerCase() === String(text).trim().toLowerCase());
-  if (same) return same;
-  const id = `b${list.reduce((n, m) => Math.max(n, Number(String(m.id).slice(1)) || 0), 0) + 1}`;
-  const item = { id, kind, text: String(text).slice(0, max), date: now(), source, project };
-  writeJson('memory.json', [...list, item].slice(-MEMORY_CAP));
-  return item;
+// replaces: the id of the item in force that this one takes the place of.
+export function rememberEverywhere({ kind, text, source, project, replaces, max = 500 }) {
+  const said = String(text).slice(0, max);
+  const plain = (t) => t.trim().toLowerCase();
+  return updateShared(MEMORY, [], (list) => {
+    const old = replaces && list.find((m) => m?.id === replaces && inForce(m));
+    if (replaces && !old) throw new Error(`No item ${replaces} in the memory all projects share.`);
+    const same = list.find((m) => inForce(m) && plain(m.text) === plain(said));
+    // Told by a chat first and now by the founder: it is the founder's from here on.
+    if (same && source === FROM_FOUNDER) Object.assign(same, { kind, source });
+    const item = same || { id: nextId(list.filter(Boolean), 'b'), kind, text: said, date: now(), source, project, status: 'active' };
+    if (old && old !== item) {
+      Object.assign(old, { status: 'replaced', replacedBy: item.id });
+      item.replaces = old.id;
+    }
+    // Only next to a new item, which stays: the highest number is then still in the list, and none is given twice.
+    if (!same) { list.push(item); archiveOldFacts(list, item); }
+    return item;
+  });
 }
 
 // ── Thoughts that belong to no project yet ───────────
 // What the founder said that fits no known project (an idea for a game not started, say). Kept word for word until
 // they say where it goes; nothing here is acted on.
 const LOOSE_KEEP = 500;
-export function looseThoughts() {
-  const list = readJson('inbox.json', []);
-  return (Array.isArray(list) ? list : []).filter((x) => x && !x.went);
-}
+export const looseThoughts = () => readShared(INBOX, []).filter((x) => x && !x.went);
 export function keepLoose({ kind, text, about }) {
-  const list = readJson('inbox.json', []);
-  const id = `i${list.reduce((n, x) => Math.max(n, Number(String(x.id).slice(1)) || 0), 0) + 1}`;
-  const item = { id, kind, text: String(text).slice(0, 4096), ...(about ? { about } : {}), date: now() };
-  // What already found its place goes first when the list is full.
-  let next = [...list, item];
-  while (next.length > LOOSE_KEEP) { const i = next.findIndex((x) => x.went); next = next.filter((_, n) => n !== Math.max(0, i)); }
-  writeJson('inbox.json', next);
-  return item;
+  return updateShared(INBOX, [], (list) => {
+    const item = { id: nextId(list.filter(Boolean), 'i'), kind, text: String(text).slice(0, 4096), ...(about ? { about } : {}), date: now() };
+    list.push(item);
+    // What already found its place goes first when the list is full; a thought still waiting is put in the archive.
+    while (list.length > LOOSE_KEEP) {
+      const [x] = list.splice(Math.max(0, list.findIndex((y) => !y || y.went)), 1);
+      if (x && !x.went) putAway('brain/inbox-archive.json', [x]);
+    }
+    return item;
+  });
 }
 export function placeLoose(id, project) {
-  const list = readJson('inbox.json', []);
-  const x = list.find((y) => y.id === id && !y.went);
-  if (!x) return null;
-  x.went = project;
-  writeJson('inbox.json', list);
-  return x;
+  return updateShared(INBOX, [], (list) => {
+    const x = list.find((y) => y?.id === id && !y.went);
+    if (x) x.went = project;
+    return x || null;
+  });
 }
 
 export function brainBrief() {
@@ -104,7 +135,7 @@ export function brainBrief() {
 // ── Which model does which work ──────────────────────
 export const DEFAULT_MODELS = { small: 'claude-haiku-5-5', standard: 'claude-sonnet-5-5', strong: 'claude-opus-5-5', top: 'claude-fable-5-2' };
 export function models() {
-  const own = readJson('models.json', {});
+  const own = readShared('brain/models.json', {});
   return Object.fromEntries(Object.entries(DEFAULT_MODELS).map(([tier, id]) => [tier, typeof own?.[tier] === 'string' && own[tier] ? own[tier] : id]));
 }
 

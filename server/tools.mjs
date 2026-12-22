@@ -1,5 +1,5 @@
 // War room tools. The MCP server and the CLI both call these, so every agent sees the same rules.
-import { brainBrief, rememberEverywhere } from './brain.mjs';
+import { FROM_FOUNDER, brainBrief, rememberEverywhere } from './brain.mjs';
 import path from 'node:path';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
 import { createDebate, launchDebate, runStatus, startWorker, stoppedWorkers } from './agents.mjs';
@@ -55,7 +55,7 @@ export function founderSays(store, text) {
   });
 }
 export function autoRemember(store, { kind, text, source, tags = [] }) {
-  if ((source === 'founder (page or Telegram)' ? SECRET.test(text) : agentSecret(text))) text = '[not stored: looked like a password, key or card number]';
+  if ((source === FROM_FOUNDER ? SECRET.test(text) : agentSecret(text))) text = '[not stored: looked like a password, key or card number]';
   return store.update('memory', (memory) => {
     const item = { id: nextId(memory, 'm'), kind, text, date: now(), source, tags, status: 'active' };
     memory.push(item);
@@ -488,12 +488,12 @@ export const TOOLS = [
       required: ['agent', 'kind', 'text'],
     },
     run: (store, a) => {
-      if (a.source === 'founder (page or Telegram)' ? SECRET.test(a.text) : agentSecret(a.text)) {
+      if (a.source === FROM_FOUNDER ? SECRET.test(a.text) : agentSecret(a.text)) {
         throw new Refused('This looks like a secret (key, password or card number). The war room never stores secrets.');
       }
       if (a.everywhere) {
         if (!['fact', 'pref', 'decision'].includes(a.kind)) throw new Refused('Only a fact, pref or decision can be shared with every project. Rules stay per project, confirmed by the founder.');
-        return { stored: true, item: rememberEverywhere({ kind: a.kind, text: a.text, source: a.source || a.agent, project: store.config().project }) };
+        return { stored: true, item: rememberEverywhere({ kind: a.kind, text: a.text, source: a.source || a.agent, project: store.config().project, replaces: a.replaces }) };
       }
       if (LOG_KINDS.includes(a.kind) && !a.replaces) return { stored: true, item: autoRemember(store, { kind: a.kind, text: a.text, source: a.source || a.agent, tags: a.tags }) };
       if (['rule', 'never'].includes(a.kind)) {

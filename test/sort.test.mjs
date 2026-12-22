@@ -35,7 +35,14 @@ const forge = room('forge', 'The Forge', Date.now());
 const shop = room('shop', 'Shop');
 const founder = (s) => s.read('messages').filter((m) => m.from === 'founder');
 const answer = (o) => useRunner(async () => JSON.stringify({ reply: '明白。', ...o }));
-const tell = async (text) => { say(text); await later(60); return thread().pop().text; };
+const until = async (ok) => { for (let i = 0; i < 500 && !ok(); i += 1) await later(20); };
+const tell = async (text) => {
+  const top = thread().at(-1)?.id || 0;
+  say(text);
+  await later(60);
+  await until(() => { const e = thread().at(-1); return e?.from === 'it' && e.id > top; });
+  return thread().pop().text;
+};
 
 test('only words the founder wrote are handed on, with the "do not" in front of them', () => {
   const msg = 'Forge 唔好再用紫色，改做藍色。另外個遊戲想加多隻貓\n同埋 don\'t deploy theforge.com today, ok';
@@ -264,7 +271,7 @@ test('two messages in a row: the second follows the first', async () => {
   const n = founder(forge).length;
   say('幫我喺 Shop 加個大搜尋');
   say('仲要刪咗舊嗰版');
-  await later(200);
+  await until(() => /^Founder: 仲要刪咗舊嗰版\n/.test(last(shop)));
   assert.equal(founder(forge).length, n);
   assert.match(last(shop), /^Founder: 仲要刪咗舊嗰版\n/);
   await tell('The Forge: 早晨');

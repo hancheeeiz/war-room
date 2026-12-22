@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { Store, now, sign, userConfig, userDir } from '../server/store.mjs';
 import { addonList, approveAddon, startAddons } from '../server/addons.mjs';
 import { decideSkill, installedSkills } from '../server/skills.mjs';
+import { fromChat } from '../server/brain.mjs';
 import { LABEL, installedCli, launcherPath, launcherText, pageCopy, autoFindSkills, commanderCall, keepState, enginePidFile, enginePath, engineRunning, loginItem, morningRun, vbsText, plistPath, plistText, register, registered, sweepWork, tidyInbox, unregister } from '../server/engine.mjs';
 import { resumeAfterApproval, setAccess, shellSpec, wakeCommander, wakeMember } from '../server/agents.mjs';
 import { runGuardSafely } from '../server/guard.mjs';
@@ -246,7 +247,7 @@ switch (cmd) {
     console.log(brief(store, flag('agent', process.env.WAR_ROOM_AGENT)));
     break;
   case 'call': {
-    const out = await callTool(store, rest[0], rest[1] ? JSON.parse(rest[1]) : {});
+    const out = await callTool(store, rest[0], fromChat(rest[1] ? JSON.parse(rest[1]) : {}));
     if (out.error) { console.error(out.error); process.exitCode = 1; } else console.log(out.text);
     break;
   }

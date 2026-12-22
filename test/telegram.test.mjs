@@ -166,6 +166,14 @@ test('Talk: words reach the commander, and its reply comes back once, to the thr
   await bot.once({ wait: 0 });
   assert.equal(thread().filter((e) => e.kind === 'reply').length, 1);
   assert.equal(sent.filter((s) => s.method === 'sendMessage' && /加咗喇/.test(s.text)).length, 1);
+  // The thread went back to an older copy of itself: old replies stay quiet, new ones still arrive.
+  const { addToThread } = await import('../server/talk.mjs');
+  const stateFile = path.join(process.env.WAR_ROOM_HOME, 'telegram-state.json');
+  fs.writeFileSync(stateFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFile, 'utf8')), told: 999 }));
+  await bot.once({ wait: 0 });
+  addToThread({ from: 'it', kind: 'reply', project: 'Shop', text: '執好咗喇' });
+  await bot.once({ wait: 0 });
+  assert.deepEqual(sent.filter((s) => /加咗喇|執好咗喇/.test(s.text || '')).map((s) => s.text), ['【Shop】加咗喇', '【Shop】執好咗喇']);
 
   const server = await startHub({ port: 0, token: 'k', host: '127.0.0.1' });
   t.after(() => { server.closeAllConnections?.(); server.close(); });

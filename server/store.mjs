@@ -122,22 +122,26 @@ export class Store {
 
   locked(fn) {
     fs.mkdirSync(this.root, { recursive: true });
-    const lock = path.join(this.root, 'lock');
-    const deadline = Date.now() + 5000;
-    for (;;) {
-      try {
-        fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
-        break;
-      } catch (e) {
-        if (e.code !== 'EEXIST') throw e;
-        // A lock older than 10 s belongs to a crashed process.
-        try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmSync(lock, { force: true }); } catch {}
-        if (Date.now() > deadline) throw new Error('war room is busy (lock held); try again');
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-      }
-    }
-    try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
+    return withLock(path.join(this.root, 'lock'), fn);
   }
+}
+
+// Runs fn while holding this lock file, one process at a time. fn must not ask for the same lock again.
+export function withLock(lock, fn) {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      break;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      // A lock older than 10 s belongs to a crashed process.
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmSync(lock, { force: true }); } catch {}
+      if (Date.now() > deadline) throw new Error('war room is busy (lock held); try again');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
 }
 
 export function now() {

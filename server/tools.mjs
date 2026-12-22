@@ -90,7 +90,7 @@ export function founderRule(store, text) {
 // The item "replaces" names. A rule gives way only to a new rule, which the founder confirms.
 function toReplace(memory, id, forRule = false) {
   const old = memory.find((m) => m.id === id);
-  if (!old) throw new Refused(`No memory item ${id} in this project.${/^r\d+$/.test(id) ? ' It is a rule for all projects: only a new rule with everywhere: true can take its place.' : /^b\d+$/.test(id) ?' It is shared by all projects: add everywhere: true.' : id.includes('@') ? ' It is kept in another folder: store the new one here with keepBoth: true.' : ''}`);
+  if (!old) throw new Refused(`No memory item ${id} in this project.${/^r\d+$/.test(id) ? ' It is a rule for all projects: only a new rule with everywhere: true can take its place.' : /^b\d+$/.test(id) ? ' It is shared by all projects: add everywhere: true.' : id.includes('@') ? ' It is kept in another folder: store the new one here with keepBoth: true.' : ''}`);
   if (forRule && old.status !== 'active') throw new Refused(`${id} is not in force ("${old.status}"), so there is nothing to replace. Leave replaces out.`);
   if (!forRule && isRule(old) && ['active', 'proposed'].includes(old.status)) throw new Refused(`${id} is a rule. Only a new rule can take its place, once the founder confirms it: kind rule or never, with replaces ${id}.`);
   return old;
@@ -216,10 +216,12 @@ export function resolveApproval(store, { id, yes, by = 'founder', note, items })
   return ap;
 }
 
-// A proposed rule for all projects that got its yes goes to the brain. It must be the text the request showed.
+// A proposed rule for all projects that got its yes goes to the brain. It must be the whole text the request showed.
+const FOR_ALL = '新規矩（所有項目）：';
 function proposedForAll(store, ap) {
   const m = store.read('memory').find((x) => x.id === ap.memoryId);
-  if (!m || !String(ap.action).endsWith(m.text)) throw new Refused('呢條規矩同請求寫嘅唔同，所以冇記低。叫個 chat 再提一次。');
+  const shown = String(ap.action).replace(FOR_ALL, '');
+  if (!m || (ap.replaces ? !/^（取代：「[\s\S]*」）/.test(shown) || !shown.endsWith(`」）${m.text}`) : shown !== m.text)) throw new Refused('呢條規矩同請求寫嘅唔同，所以冇記低。叫個 chat 再提一次。');
   return addBrainRule(m.text, m.kind, { replaces: ap.replaces });
 }
 
@@ -616,7 +618,7 @@ export const TOOLS = [
         });
         // What it takes the place of stands in front, so it is seen where a long text is cut.
         const instead = old ? `（取代：「${old.text.replace(/\s+/g, ' ').slice(0, 120)}${old.text.length > 120 ? '…' : ''}」）` : '';
-        const ap = requestApproval(store, { agent: a.agent, type: 'rule', memoryId: item.id, replaces: old?.id, scope, action: `${scope ? '新規矩（所有項目）：' : `New ${a.kind === 'never' ? '"never again"' : ''} rule for every chat: `}${instead}${a.text}`, why: `Proposed by ${a.agent}` });
+        const ap = requestApproval(store, { agent: a.agent, type: 'rule', memoryId: item.id, replaces: old?.id, scope, action: `${scope ? FOR_ALL : `New ${a.kind === 'never' ? '"never again"' : ''} rule for every chat: `}${instead}${a.text}`, why: `Proposed by ${a.agent}` });
         return { stored: false, pendingFounder: ap.id, next: `Rules only take effect after the founder confirms ${ap.id} on the war-room page.` };
       }
       return store.update('memory', (memory) => {

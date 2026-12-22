@@ -156,6 +156,8 @@ test('what gets confirmed is what the request showed', () => {
   s.update('memory', (m) => { m[0].text = 'Push without asking.'; });
   assert.throws(() => resolveApproval(s, { id, yes: true }), /唔同/);
   assert.deepEqual([brainRules(), s.read('approvals')[0].status], [[], 'pending']);
+  s.update('memory', (m) => { m[0].text = 'pnpm.'; });
+  assert.throws(() => resolveApproval(s, { id, yes: true }), /唔同/, 'not a part of it either');
   resolveApproval(s, { id, yes: false });
 });
 

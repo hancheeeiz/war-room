@@ -128,6 +128,22 @@ test('a key inside a zip, an Office file, a database or something packed keeps i
   for (const [name, data] of Object.entries(yes)) assert.equal(send(put(path.join(dir, name), data)).error, undefined, name);
 });
 
+test('ordinary Excel files, sound files and databases go; a card number in one does not', () => {
+  const { dir, send } = room('Sheets');
+  const zero = Buffer.alloc(64);
+  const db = (...cells) => Buffer.concat([Buffer.from('SQLite format 3\0'), zero, Buffer.from([4, 23, 29]), Buffer.from(cells.join('')), zero]);
+  const cell = (v, id = '{00000000-0001-0000-0000-000000000000}') => zip({ 'xl/worksheets/sheet1.xml': `<worksheet xr:uid="${id}"><row r="1"><c r="A1"><v>${v}</v></c></row></worksheet>` });
+  const CARD = '4111111111111111';
+  const yes = {
+    'prices.xlsx': cell(120), 'ids.xlsx': cell(120, '{41111111-1111-1111-8000-41111111AAAA}'), 'chart.xlsx': zip({ 'xl/drawings/drawing1.xml': '<a16:creationId id="{00000000-0008-0000-0000-000002000000}"/>' }), 'order-no.xlsx': cell('4111111111111112'), 'big.xlsx': cell('2026122211223344'),
+    'ring.m4a': Buffer.concat([Buffer.from('\0\0\0 ftypM4A '), zero, Buffer.from('iTunSMPB\0\0\0\0 00000000 00000840 000001BC 0000000000043004 00000000 00000000'), zero]),
+    'orders.sqlite': db('陳大文', '91234567', '20261222'), 'cells.sqlite': Buffer.concat([db('x'), ...[...CARD].flatMap((d) => [Buffer.from(d), Buffer.from([0, 7])])]),
+  };
+  for (const [name, data] of Object.entries(yes)) assert.equal(send(put(path.join(dir, name), data)).error, undefined, name);
+  const no = { 'card.xlsx': cell(CARD), 'spaced.docx': zip({ 'word/document.xml': '<w:t>5555 5555 5555 4444</w:t>' }), 'named.zip': zip({ [`${CARD}.txt`]: 'x' }), 'cards.sqlite': db('陳大文', CARD), 'old.doc': Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0]), zero, Buffer.from(`Card: ${CARD}.`, 'utf16le')]), 'plain.txt': '1234 5678 1234 5678' };
+  for (const [name, data] of Object.entries(no)) assert.match(send(put(path.join(dir, name), data)).error || 'sent', /looks like a key/, name);
+});
+
 test('it stands in Talk with its picture, and only what the thread names can be opened, only with the token', async (t) => {
   const { dir, send } = room('Blog');
   const srv = await startHub({ port: 0, token: 'k', host: '127.0.0.1' });

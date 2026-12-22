@@ -116,6 +116,18 @@ function unzip(zip, most) {
   }
   return out;
 }
+// Outside plain text sixteen digits are mostly no card number: ids that Excel writes, notes in a sound file, a phone number
+// that stands next to a date in a database. So there they have to look like a card in every way: one that is issued, with a
+// right last digit, and not a piece of something longer.
+const DIGITS = String.raw`\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b`;
+const keysOnly = () => new RegExp(SECRET.source.split(`|${DIGITS}`).join(''), 'i'); // made when needed: tools.mjs loads this file first
+const ISSUED = /^(?:4|5[1-5]|2[2-7]|35|6(?:011|2|4[4-9]|5)|81)/;
+const NEAR_A_DATE = /20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
+const sumsUp = (n) => [...n].reverse().reduce((sum, d, i) => { const x = i % 2 ? d * 2 : Number(d); return sum + (x > 9 ? x - 9 : x); }, 0) % 10 === 0;
+// Letters with a zero byte beside each (an old Word file) are read as letters; nothing else is joined over a zero byte.
+const wide = (text) => text.replace(/(?:[ -~]\0){16,}/g, (run) => `\n${run.replaceAll('\0', '')}\n`);
+const holdsCard = (text) => [...wide(text).matchAll(/(?<![\w-])(?=(\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4})(?![\w-]))/g)].map((m) => m[1].replace(/\D/g, ''))
+  .some((n) => ISSUED.test(n) && !/0{8}/.test(n) && !NEAR_A_DATE.test(n) && sumsUp(n));
 // Is there a key in it, as far as it can be read? A picture and the inside of a PDF are not. Throws for what is packed in
 // a way that cannot be looked into.
 const PACKED = ['7z\xbc\xaf', 'Rar!', 'BZh', '\xfd7zXZ', '\x28\xb5\x2f\xfd'];
@@ -127,9 +139,10 @@ function holdsKey(data, name, deep = 0) {
   if (starts('PK\x03\x04')) return unzip(data, UNPACKED).some((x) => KEY_FILE.test(`/${x.name}`) || holdsKey(x.data, x.name, deep + 1));
   if (starts('\x1f\x8b')) return holdsKey(zlib.gunzipSync(data, { maxOutputLength: UNPACKED }), '', deep + 1);
   if (text && !deep) return SECRET.test(text);
-  // An old Word file has a zero byte after each letter. A cell of a sheet can hold 0.1234567890123456: no card number.
+  // A cell of a sheet can hold 0.1234567890123456: no card number.
   const all = (text || data.toString('utf8')).replace(/\.\d+/g, '.');
-  return [all, all.replaceAll('\0', ''), deep ? name : ''].some((t) => SECRET.test(t));
+  const keys = keysOnly();
+  return [all, all.replaceAll('\0', ''), deep ? name : ''].some((t) => keys.test(t)) || holdsCard(all) || (deep > 0 && holdsCard(name));
 }
 
 // { name, data } or { error }.

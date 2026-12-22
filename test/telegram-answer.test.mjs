@@ -231,6 +231,23 @@ test('a goal that used up its turns: a reply or 繼續 goes to that chat, ⏹ en
   assert.ok(!(s.markup.inline_keyboard.flat().some((k) => /停/.test(k.text))));
   await p.tap(before, '停「Forum」');
   assert.match(s.text, /已經停咗/);
+
+  // An older message is about what the chat did then: its ⏹ does not end what it was given since.
+  const D = '55555555-2222-3333-4444-555555555555';
+  const old = { ...(await pause(D, 'Depot')) };
+  goal20(D, 'Depot', { state: 'working' });
+  await p.write('👀 做緊乜');
+  const list = { ...p.last() };
+  const fresh = { text: 'new work', n: 20, since: '2026-12-22 11:00', sinceMs: 5 };
+  store.update('chats', (x) => { x[D].goal = fresh; });
+  goalOnStop(store, { id: D, title: 'Depot' }, '做緊', null, new Date(2026, 11, 22, 12, 0).getTime()); // it pauses too, with a message of its own
+  await p.round();
+  store.update('chats', (x) => { x[D].goal = fresh; });
+  await p.tap(old, '停');
+  assert.match(p.last().text, /^佢而家做緊另一樣嘢，所以冇停到佢。想停就撳「👀 做緊乜」。$/);
+  await p.tap(list, '停「Depot」');
+  assert.deepEqual(store.read('chats')[D].goal, fresh);
+  assert.match(stopChat({ dir, id: D }), /叫咗佢停/);
 });
 
 test('a goal that ended on "等你決定" can be answered at once, and is not asked a second time', async (t) => {

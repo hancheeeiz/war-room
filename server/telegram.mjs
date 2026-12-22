@@ -377,7 +377,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     try {
       if (w.kind === 'goal') line = goal({ dir: w.dir, id: w.id, choice: act, mark: w.mark });
       else if (act === 'sug' && w.suggested) line = answer({ dir: w.dir, kind: w.kind, id: w.id, text: w.suggested });
-      else if (act === 'stop') line = stop({ dir: w.dir, id: w.id });
+      else if (act === 'stop') line = stop({ dir: w.dir, id: w.id, since: w.since });
       else throw new Error('呢個掣用唔到。');
     } catch (e) { await toast(); return reply(cfg, why(e)); }
     await toast();
@@ -590,7 +590,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
         // It says what the chat needs, so it can be answered like any other question: the answer goes to that chat.
         const paused = g.kind === 'paused'; // its buttons are its own, whatever else the app lists for that chat
         let key = !paused && [...waiting.values()].find(({ w }) => w.kind === 'chat' && w.id === g.chat)?.w.key;
-        if (!key) { key = hashOf(`${g.dir}|${g.chat}`); direct[key] = { key, kind: 'chat', dir: g.dir, id: g.chat, who: g.title, text: g.words || g.goal || '', shown: line.text, at: g.at, ...(paused && { suggested: '繼續' }) }; }
+        if (!key) { key = hashOf(`${g.dir}|${g.chat}|${g.since}`); direct[key] = { key, kind: 'chat', dir: g.dir, id: g.chat, who: g.title, text: g.words || g.goal || '', shown: line.text, at: g.at, ...(paused && { suggested: '繼續', since: g.since }) }; }
         if (g.kind === 'waiting' && rooms.some((r) => askedBefore(r.waiting || [], g.chat, g.words))) continue;
         const button = (text, act) => ({ text, callback_data: `w:${key}:${act}` });
         Object.assign(line, { to: { key }, extra: { reply_markup: { inline_keyboard: [paused ? [button('▶️ 繼續', 'sug'), button('⏹ 停', 'stop')] : [button('✍️ 自己答', 'own')]] } } });
@@ -775,12 +775,12 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     reply_markup: { inline_keyboard: [['auto', '自動'], ['away', '出門：即刻話我知'], ['laptop', '喺電腦前：15 分鐘先提']].map(([m, label]) => [{ text: `${mode() === m ? '✅ ' : ''}${label}`, callback_data: `mode:${m}` }]) },
   });
   // A chat on a 做到完 can be stopped from here.
-  const onGoal = () => [...new Map(projects().flatMap(({ rooms }) => rooms.flatMap((r) => r.project.working)).filter((c) => c.stop).map((c) => [hashOf(`${c.stop}|${c.id}`), c]))];
+  const onGoal = () => [...new Map(projects().flatMap(({ rooms }) => rooms.flatMap((r) => r.project.working)).filter((c) => c.stop).map((c) => [hashOf(`${c.stop}|${c.id}|${c.since}`), c]))];
   const statusView = (note = '') => ({ text: [note, status()].filter(Boolean).join('\n\n'), reply_markup: { inline_keyboard: [...onGoal().slice(0, 10).map(([key, c]) => [{ text: `⏹ 停「${short(c.title, 30)}」`, callback_data: `stop:${key}` }]), [{ text: '🔄 更新', callback_data: 'status' }]] } });
   function pressStop(key) {
     const c = onGoal().find(([k]) => k === key)?.[1];
-    if (!c) return '嗰個 chat 已經停咗。';
-    try { return `⏹ 「${short(c.title, 40)}」：${stop({ dir: c.stop, id: c.id })}`; } catch (e) { return why(e); }
+    if (!c) return '嗰樣嘢已經停咗或者完咗。';
+    try { return `⏹ 「${short(c.title, 40)}」：${stop({ dir: c.stop, id: c.id, since: c.since })}`; } catch (e) { return why(e); }
   }
 
   // Returns the new look of the message for a button of the views above, or null for the other buttons.

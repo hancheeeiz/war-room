@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CARD_MOST, projectName, writtenCard } from './brain.mjs';
+import { goalSince } from './carryon.mjs';
 import { address, chatList, publicLine } from './chats.mjs';
 import { now } from './store.mjs';
 import { agentSecret, progress, saysSecret } from './tools.mjs';
@@ -79,10 +80,10 @@ export function projectView(store, { chats = chatList(store, { days: 14 }) } = {
   const goal = goals[0] || null;
   const tasks = store.read('tasks');
   const nowMs = Date.now();
-  // stop: the folder that ⏹ needs, for a chat on a 做到完.
+  // stop: the folder that ⏹ needs, for a chat on a 做到完. since: which one that is.
   // ending: its turn ended a moment ago (the Stop hook ran), and the app has not written that down yet.
   const ending = (c) => c.state === 'idle' && c.endedMs && (c.lastMs || 0) - c.endedMs < 60e3;
-  const live = (c) => ({ ...view(c), ...(c.goal && { stop: path.dirname(store.root) }), ...(ending(c) && { ending: true }) });
+  const live = (c) => ({ ...view(c), ...(c.goal && { stop: path.dirname(store.root), since: goalSince(c.goal) }), ...(ending(c) && { ending: true }) });
   const working = chats.filter((c) => c.now === 'working');
   const activity = {
     working: working.length,

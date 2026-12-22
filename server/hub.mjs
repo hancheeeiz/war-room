@@ -194,10 +194,10 @@ export function goal({ dir, id, choice, mark }) {
 }
 
 // ⏹: this chat's 做到完 ends. Returns the line the founder reads.
-export function stopChat({ dir, id }) {
+export function stopChat({ dir, id, since }) {
   const p = rooms().find((x) => x.dir === dir);
   if (!p) throw new Error('呢部機搵唔到呢個項目。');
-  return stopGoal(storeOf(p.dir), String(id));
+  return stopGoal(storeOf(p.dir), String(id), since);
 }
 
 // "唔使做到完" from the phone or the page: what they gave this project from there; only when there is none of that, also

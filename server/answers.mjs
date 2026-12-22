@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import { runStatus, wakeCommander, wakeMember } from './agents.mjs';
 import { whenText } from './broke.mjs';
-import { endGoal, endsGoal, leaveTasks } from './carryon.mjs';
+import { endGoal, endsGoal, goalSince, leaveTasks } from './carryon.mjs';
 import { chatList, chatReach, groupAsks } from './chats.mjs';
 import { covers } from './memory.mjs';
 import { dutyOf } from './relay.mjs';
@@ -70,9 +70,11 @@ export function answerChat(store, id, text, { note = '' } = {}) {
 // ── Stopping a 做到完 ─────────────────────────────────
 // It is never cut off in the middle of a step. A chat at work is told when it means to stop, so it can leave things
 // working; one that lies still is not called for it.
-export function stopGoal(store, id) {
+// since: of the goal as they saw it (goalSince). What it was given after that is not ended by an older button.
+export function stopGoal(store, id, since) {
   const chat = store.read('chats')[id];
   if (!chat?.goal) throw new Error('佢冇做緊「做到完」，唔使停。');
+  if (since && since !== goalSince(chat.goal)) throw new Error('佢而家做緊另一樣嘢，所以冇停到佢。想停就撳「👀 做緊乜」。');
   const reach = chatReach(store, id);
   leaveTasks(store, chat);
   endGoal(store, chat);

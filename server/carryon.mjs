@@ -137,6 +137,8 @@ function closeMessages(store, goal, by, reply) {
   });
 }
 
+// Tells one goal of a chat from the next.
+export const goalSince = (goal) => goal.sinceMs || goal.since;
 // The founder stops it. Returns the goal, or null when there was none.
 export const endsGoal = (text) => GOAL_OFF.test(text);
 export function endGoal(store, chat) {
@@ -248,7 +250,7 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
     return SECRET.test(words) || KEYS.test(words) ? '' : words.trim().slice(0, most);
   };
   // 'silent': nothing for the founder to read; Telegram then does not say "it stopped" either.
-  const news = (kind, words = '') => { try { addGoalNews({ kind, dir: path.dirname(store.root), chat: chat.id, title: chat.title || 'chat', project: projectName(store), goal: goal.text.slice(0, 120), words, at }); } catch {} };
+  const news = (kind, words = '') => { try { addGoalNews({ kind, dir: path.dirname(store.root), chat: chat.id, title: chat.title || 'chat', project: projectName(store), goal: goal.text.slice(0, 120), since: goalSince(goal), words, at }); } catch {} };
   const rest = (why) => { keepGoal(store, chat.id, { ...goal, rest: why, ...(edited && { edited }) }); return null; };
   const end = (how) => { setGoal(store, chat.id, null); store.log({ agent: 'war-room', event: 'chat_goal_done', text: `${chat.title || chat.id} ${how}` }); return null; };
 

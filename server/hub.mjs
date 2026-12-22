@@ -2,8 +2,7 @@
 // phone without opening any chat. It lists each registered war room's progress and what waits on the founder, and
 // approves or declines a request exactly as the project's own page does. Every request needs the secret link token.
 import { wakeCommander } from './agents.mjs';
-import { SECRET } from './tools.mjs';
-import { addToThread, collectReplies, linkMessage, pickProject, readThread } from './talk.mjs';
+import { aboutProject, addToThread, collectReplies, lastProject, linkMessage, pickProject, readThread } from './talk.mjs';
 import { ask, secretaryReady } from './secretary.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,15 +11,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { registered } from './engine.mjs';
 import { explainApproval, shortWhat } from './explain.mjs';
-import { Store, userDir } from './store.mjs';
-import { chatList, groupAsks } from './chats.mjs';
+import { Store, likeness, userDir } from './store.mjs';
+import { chatList, commanderChat, groupAsks } from './chats.mjs';
 import { plainSize } from './deletes.mjs';
 import { pushFounder } from './push.mjs';
-import { APPROVAL_WAIT_HOURS, callTool, expireApprovals, resolveApproval } from './tools.mjs';
+import { APPROVAL_WAIT_HOURS, SECRET, callTool, expireApprovals, founderSays, resolveApproval, saysSecret } from './tools.mjs';
 import { resumeAfterApproval } from './agents.mjs';
 import { summary } from './widget.mjs';
 import { PAGE } from './hubpage.mjs';
-import { knownProjects } from './brain.mjs';
+import { keepLoose, knownProjects, looseThoughts, placeLoose, profile, rememberEverywhere, sharedMemory } from './brain.mjs';
+import { FROM_FOUNDER, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
+import { commanderReach } from './wake.mjs';
 import { projectView } from './projectview.mjs';
 
 export const HUB_PORT = 4819;
@@ -70,7 +71,7 @@ export function overview() {
     const working = once(all((r) => r.project.working));
     const tied = new Set(Object.values(base.project.groups).flat().flatMap((m) => m.chats || []).map((c) => c.id));
     return {
-      ...base, dir: same_[0].dir, approvals: all((r) => r.approvals), missed: all((r) => r.missed),
+      ...base, dir: same_[0].dir, dirs: same_.map((r) => r.dir), approvals: all((r) => r.approvals), missed: all((r) => r.missed),
       asks: all((r) => r.asks).sort((a, b) => b.lastMs - a.lastMs).slice(0, 8),
       project: { ...base.project, working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
     };
@@ -122,40 +123,166 @@ export function decide({ dir, id, yes, items }) {
 
 export { pushFounder, groupAsks };
 
-// The thread with War Room. The secretary answers at once. Work is left for that project's commander (started if it
-// can be) in the founder's own words; its one-line reply comes back into the same thread (page and Telegram).
-function handOver(room, words) {
-  const store = storeOf(room.dir);
-  const text = `Founder: ${words}\n(Close this with read_messages close=[its id] and a reply. The founder reads that reply: write it in Traditional Chinese.)`;
-  const out = callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text });
-  if (out.error) return { note: out.error };
-  const msgId = store.read('messages').filter((m) => m.from === 'founder' && m.text === text).pop()?.id;
-  let note = `已留言俾大佬，佢下次開工先睇到。`;
-  try { if (wakeCommander(store)) note = `大佬開工緊，做完覆你。`; } catch {}
-  return { note, msgId };
+// ── The thread with War Room ─────────────────────────
+// The secretary answers at once and sorts what was said (sort.mjs): work goes to that project's commander in the
+// founder's own words, ideas and things to remember go into memory, and what fits no project is kept apart. The
+// commander's one-line reply comes back into the same thread (page and Telegram).
+
+// A project can live in two folders (it was moved, or cloned): the one the commander's chat really works in is where
+// words must go, or nobody reads them. A chat that ended, or an old copy nobody has touched for two weeks, does not count.
+const STILL_USED = 14 * 86400e3;
+function homeOf(room) {
+  const dirs = room.dirs || [room.dir];
+  if (dirs.length < 2) return dirs[0];
+  const seen = dirs.map((dir) => {
+    try {
+      const s = storeOf(dir);
+      const rec = s.read('chats')[s.config().commanderChat];
+      return { dir, live: !!commanderChat(s), at: rec && rec.state !== 'ended' && Date.now() - (rec.lastMs || 0) < STILL_USED ? rec.lastMs || 0 : 0 };
+    } catch { return { dir, live: false, at: 0 }; }
+  });
+  const latest = (list) => list.reduce((best, x) => (!best || x.at > best.at ? x : best), null);
+  return (latest(seen.filter((x) => x.live)) || latest(seen.filter((x) => x.at)) || seen[0]).dir;
+}
+
+// words: the founder's own; whole: their whole message, when this is only a piece of it; unsure: their words for this
+// project could not be told apart, so the whole message goes; said: the day they said it, when it is only placed now.
+function handOver(room, words, { whole = words, unsure = false, said = '' } = {}) {
+  const store = storeOf(homeOf(room));
+  const context = said
+    ? `\n(They said this on ${said}, when it was not clear which project it was for. Now they say it belongs here. What they said now:\n${whole})`
+    : unsure
+      ? `\n(Their whole message${words.trim() === whole.trim() ? ' is above' : `:\n${whole}\n`}. It holds several things, and which words are for this project could not be told apart. Do only what is about ${room.name}; the rest is for the other projects it names, and something they only wondered about is an idea, not an order.)`
+      : whole.trim() === words.trim() ? '' : `\n(Their whole message, for context. If your piece reads differently inside it, the whole message is right. Work in it for another project is not yours, and something they only wondered about is an idea, not an order. But a question or a job in it that only ${room.name} can take, and that is missing from your piece, is yours too:\n${whole})`;
+  const m = founderSays(store, `Founder: ${words}${context}\n(Look in memory with recall before you decide anything they may have settled already, and carry it through to the end. Close this with read_messages close=[its id] and a reply. The founder reads that reply: write it in Traditional Chinese.)`);
+  const link = { dir: path.dirname(store.root), project: room.name, msgId: m.id };
+  const reach = commanderReach(store);
+  if (reach === 'listening') return { link, note: '叫緊大佬起身做，做完覆你。' };
+  if (reach === 'working') return { link, note: '大佬做緊嘢，做完手頭嗰樣就睇。' };
+  if (reach === 'unsure') return { link, note: '大佬可能做緊嘢，亦可能停咗。如果等咗一陣都冇覆，喺電腦開返佢個 chat 講句嘢就得。' };
+  try { if (wakeCommander(store)) return { link, note: '大佬開工緊，做完覆你。' }; } catch {}
+  return { link, note: reach === 'asleep' ? '⚠️ 而家叫唔醒大佬。喺電腦開返大佬個 chat 講句嘢，佢就會收到。' : '已留言俾大佬，佢下次開工先睇到。' };
+}
+
+const short = (t, n = 60) => { const one = String(t).replace(/\s+/g, ' ').trim(); return one.length > n ? `${one.slice(0, n)}…` : one; };
+const HIDDEN = '（回覆入面有似密碼嘅嘢，冇顯示）';
+
+// Does what the pieces ask, and says so line by line. Returns { lines, links, names }.
+function carryOut(parts, whole) {
+  const lines = [];
+  const links = [];
+  const names = new Set();
+  const work = new Map();
+  const mixed = parts.filter((p) => !p.loose).length > 1;
+  let unclear = false;
+  // One piece that fails is told, and never holds back the others.
+  const safely = (words, fn) => { try { fn(); } catch (e) { console.error(e.message); lines.push(`⚠️ 呢樣未處理到，請再講一次：「${short(words)}」`); } };
+  const keep = (p, kind) => {
+    const out = callTool(storeOf(homeOf(p.project)), 'remember', { agent: 'founder', kind, text: p.words, source: FROM_FOUNDER, keepBoth: true });
+    if (out.error) throw new Error(out.error);
+  };
+  const send = (room, words, how) => { const { note, link } = handOver(room, words.join('\n'), how); links.push(link); lines.push(`📤 【${room.name}】${words.map((w) => `「${short(w)}」`).join('、')}\n${note}`); };
+  for (const p of parts) safely(p.words, () => {
+    if (p.project) names.add(p.project.name);
+    if (p.loose) {
+      // Kept apart earlier. It leaves that list only once it is safely in its place. Old work starts only when what
+      // they say now is about it; otherwise it waits in the project's list.
+      if (p.kind === 'do' && p.meant) send(p.project, [p.words], { whole, said: p.said });
+      else { keep(p, p.kind === 'do' ? 'todo' : p.kind === 'idea' ? 'idea' : 'pref'); lines.push(`📌 之前嗰樣放咗入【${p.project.name}】${p.kind === 'do' ? '嘅待辦（未開工）' : ''}：「${short(p.words)}」`); }
+      placeLoose(p.loose, p.project.name);
+    } else if (p.kind === 'do' && p.project) {
+      const w = work.get(p.project.name) || { room: p.project, words: [], unsure: false };
+      if (p.exact || !mixed) w.words.push(p.words); else w.unsure = true;
+      work.set(p.project.name, w);
+    } else if (!p.exact) {
+      // Which words they meant is not certain, so nothing is written down as their decision.
+      if (unclear) return;
+      unclear = true;
+      const x = keepLoose({ kind: p.kind, text: p.words, about: p.about });
+      lines.push(`📥 分唔清要記嘅係邊句，所以成段收起咗（${x.id}），未當係你嘅決定。想記邊句，單獨再講一次就得。`);
+    } else if (p.kind === 'remember' && p.everywhere) {
+      rememberEverywhere({ kind: 'pref', text: p.words, source: FROM_FOUNDER, max: 4096 });
+      lines.push(`🧠 記住咗（所有項目）：「${short(p.words)}」`);
+    } else if (!p.project) {
+      const x = keepLoose({ kind: p.kind, text: p.words, about: p.about });
+      lines.push(`📥 ${p.about ? `「${p.about}」未係項目` : '唔知屬於邊個項目'}，收起咗（${x.id}）：「${short(p.words)}」`);
+    } else {
+      keep(p, p.kind === 'idea' ? 'idea' : 'pref');
+      lines.push(`${p.kind === 'idea' ? '💡' : '🧠'} 【${p.project.name}】${p.kind === 'idea' ? '記低咗諗法' : '記住咗'}：「${short(p.words)}」`);
+    }
+  });
+  // A piece that is the whole message of several things is as uncertain as one that was not found.
+  for (const { room, words, unsure: lost } of work.values()) { const unsure = lost || (mixed && words.some((w) => w.trim() === whole.trim())); safely(words.join(' ') || whole, () => send(room, words.length ? words : [whole], { whole, unsure })); }
+  return { lines, links, names: [...names] };
+}
+
+// Something kept apart earlier, now that the founder said where it belongs. The words are the ones kept then.
+// only: they put this project's name in front, so nothing moves to another one.
+function placeEarlier(move, list, said, only) {
+  const kept = new Map(looseThoughts().map((x) => [x.id, x]));
+  const parts = [];
+  for (const m of move) {
+    const x = kept.get(String(m?.id));
+    const project = x && projectNamed(list, m.project);
+    if (!project || (only && project.name !== only.name)) continue;
+    kept.delete(x.id);
+    parts.push({ kind: x.kind, project, words: x.text, loose: x.id, said: String(x.date).slice(0, 10), meant: likeness(`${x.text} ${x.about || ''}`, said) > 0 || new RegExp(`\\b${x.id}\\b`, 'i').test(said) });
+  }
+  return parts;
 }
 
 // Returns what to show straight away: nothing when the secretary is about to answer in the thread.
-export function sayTo(room, words) {
-  const history = readThread().filter((e) => e.kind !== 'ack').slice(-8);
+// room is where the words go when nothing says otherwise; named means the founder said which project, sure that they put
+// its name in front of the whole message.
+export function sayTo(room, words, { sure = false, named = sure } = {}) {
+  if (saysSecret(words)) {
+    const text = '入面好似有密碼、key 或者卡號，所以我冇記低，亦冇傳俾任何人。呢啲嘢請唔好喺度講。';
+    addToThread({ from: 'it', kind: 'ack', project: room.name, text });
+    return text;
+  }
   const [mine] = addToThread({ from: 'me', kind: 'say', project: room.name, text: words, dir: room.dir });
-  const plain = () => {
-    const { note, msgId } = handOver(room, words);
-    linkMessage(mine.id, msgId);
-    const ack = `收到，${room.name}：${note}`;
+  let list = [];
+  let here = room;
+  const whole = () => { const { note, link } = handOver(here, words); linkMessage(mine.id, link); return note; };
+  if (!secretaryReady()) {
+    const ack = `收到，${room.name}：${whole()}`;
     addToThread({ from: 'it', kind: 'ack', project: room.name, text: ack });
     return ack;
+  }
+  // Read when its turn comes: a message sent just before this one may have changed the project, or kept a thought apart.
+  const question = () => {
+    list = overview();
+    const last = named ? room.name : lastProject(mine.id) || room.name;
+    here = list.find((p) => p.name === last) || list.find((p) => p.name === room.name) || room;
+    aboutProject(mine.id, here.name);
+    const history = readThread().filter((e) => e.kind !== 'ack' && !(e.from === 'me' && e.id >= mine.id)).slice(-8);
+    const memories = new Map(list.map((p) => [p.name, (p.dirs || [p.dir]).map((d) => { try { return storeOf(d).read('memory'); } catch { return []; } })]));
+    const about = [profile(), ...sharedMemory().slice(-40).map((m) => `- ${m.text}`)].filter((t) => t && !SECRET.test(t));
+    return { projects: list, history, words, about, loose: looseThoughts(), last: here.name, memory: (p, search) => memoryLines(memories.get(p.name) || [], search) };
   };
-  if (!secretaryReady()) return plain();
-  ask({ projects: overview(), history, words }).then((answer) => {
-    let text = answer.reply;
-    if (answer.forward) { const { note, msgId } = handOver(room, words); linkMessage(mine.id, msgId); text += `\n（${note}）`; }
-    addToThread({ from: 'it', kind: 'reply', project: room.name, text: SECRET.test(text) ? '（回覆入面有似密碼嘅嘢，冇顯示）' : text });
+  ask(question).then((answer) => {
+    const only = sure ? here : null;
+    const parts = readParts(answer.parts, words, list, { only, usual: here });
+    const earlier = placeEarlier(answer.move, list, words, only);
+    const done = carryOut([...earlier, ...parts], words);
+    const refused = refusedParts(answer.parts, words);
+    // It pointed at work, but nothing of it can be used: the commander gets the message as it is.
+    if (answer.parts.length && !parts.length && !earlier.length) done.lines.push(`📤 【${here.name}】${whole()}`);
+    else for (const r of refused) done.lines.push(`⚠️ 呢樣未交出去，請再講一次：「${short(r.words)}」`);
+    // Nothing is left out without a word.
+    const rest = parts.length ? leftOver(words, [...parts, ...refused]) : [];
+    if (rest.length) done.lines.push(`（冇交出去，當係背景或者已經答咗：${rest.map((t) => `「${short(t)}」`).join('、')}。有漏就再講一次嗰樣。）`);
+    for (const l of done.links) linkMessage(mine.id, l);
+    // What the next message without a name is about.
+    const now = only?.name || (done.names.length === 1 ? done.names[0] : projectNamed(list, answer.about)?.name || done.names.at(-1));
+    if (now) aboutProject(mine.id, now);
+    const said = SECRET.test(answer.reply) ? HIDDEN : answer.reply;
+    addToThread({ from: 'it', kind: 'reply', project: done.names.length > 1 ? 'War Room' : done.names[0] || now || here.name, text: [said, ...done.lines].filter(Boolean).join('\n\n') });
   }).catch((e) => {
     console.error(e.message);
-    const { note, msgId } = handOver(room, words);
-    linkMessage(mine.id, msgId);
-    addToThread({ from: 'it', kind: 'reply', project: room.name, text: `秘書答唔到。${note}` });
+    let text;
+    try { text = `秘書答唔到。${whole()}`; } catch (e2) { console.error(e2.message); text = '⚠️ 秘書答唔到，亦未交到俾大佬，請再講一次。'; }
+    addToThread({ from: 'it', kind: 'reply', project: here.name, text });
   });
   return '';
 }
@@ -170,12 +297,12 @@ export async function advise() {
 export function say(words) {
   const list = overview();
   if (!list.length) return '未有項目。';
-  const picked = pickProject(list, words, readThread().filter((e) => e.kind === 'say').pop()?.project);
-  return sayTo(picked.project, picked.words);
+  const picked = pickProject(list, words, lastProject());
+  return sayTo(picked.project, picked.words, { sure: picked.sure, named: picked.named });
 }
 
 export function thread() {
-  return collectReplies((dir, id) => storeOf(dir).read('messages').find((m) => m.id === id), (t) => (SECRET.test(t) ? '（回覆入面有似密碼嘅嘢，冇顯示）' : t))
+  return collectReplies((dir, id) => storeOf(dir).read('messages').find((m) => m.id === id), (t) => (SECRET.test(t) ? HIDDEN : t))
     .slice(-60).map(({ id, at, from, kind, project, text }) => ({ id, at, from, kind, project, text }));
 }
 
@@ -230,7 +357,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
         try { b = JSON.parse(body); } catch { return json(res, 400, { error: 'Bad request.' }); }
         try {
           if (url.pathname === '/api/say') {
-            const words = String(b.text || '').trim().slice(0, 2000);
+            const words = String(b.text || '').trim().slice(0, 4000);
             if (!words) return json(res, 400, { error: '未打字。' });
             return json(res, 200, { ok: true, ack: say(words) });
           }

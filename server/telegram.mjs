@@ -9,7 +9,7 @@ import path from 'node:path';
 import { goalNews, isNight, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
 import { shortAsk, shortWhat } from './explain.mjs';
-import { pickProject } from './talk.mjs';
+import { lastProject, pickProject } from './talk.mjs';
 
 const POLL_SECONDS = 25;
 const LAPTOP_WAIT = 15 * 60e3; // at the laptop: only a chat left this long is worth a message
@@ -145,9 +145,10 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
   function route(text) {
     const list = projects();
     if (!list.length) return '未有項目。';
-    const { project, words } = pickProject(list, text, load().last);
+    const spoke = lastProject();
+    const { project, words, sure, named } = pickProject(list, text, list.some((p) => p.name === spoke) ? spoke : load().last);
     write(stateFile(), { ...load(), last: project.name });
-    return say(project.rooms[0], words);
+    return say(project.rooms[0], words, { sure, named });
   }
 
   // Tell the founder what changed without being asked: a chat that worked a while has stopped, a chat is asking

@@ -16,7 +16,7 @@ import { STANDING_KINDS, grantStanding, revokeStanding, standingList } from '../
 import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
 import { address, chatList, claimCommander, deliveryText, findChat, linkFolder, markDelivered, roomFor, seeChat, setCommanderChat, undelivered } from '../server/chats.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
-import { autoRemember, brief, callTool, dailyCheck, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
+import { autoRemember, brief, callTool, dailyCheck, founderSays, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name, dflt) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : dflt; };
@@ -84,12 +84,13 @@ async function serve(opts = {}) {
       let out;
       if (b.answer) {
         out = callTool(store, 'founder_answer', { agent: commander, questionId: String(b.answer), founderWords: text });
-        if (!out.error) callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: `Founder answered ${b.answer}: ${text}` });
+        if (!out.error) founderSays(store, `Founder answered ${b.answer}: ${text}`);
       } else if (b.to && b.to !== commander && b.to !== 'commander') {
         if (!store.read('team').some((m) => m.name === b.to)) return { error: `No team member ${b.to}.` };
         out = callTool(store, 'post_message', { agent: 'founder', to: String(b.to), kind: 'request', text: `From the founder: ${text}` });
       } else {
-        out = callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: `Founder: ${text}` });
+        if (!text.trim() || text.length > 8000) return { error: text.trim() ? 'Too long (max 8000 characters).' : 'Type something first.' };
+        out = founderSays(store, `Founder: ${text}`);
         if (!out.error) autoRemember(store, { kind: 'idea', text, source: 'founder' });
       }
       if (out.error) return out;
@@ -134,7 +135,7 @@ async function serve(opts = {}) {
       const out = callTool(store, 'decide_goal', { agent: store.config().commander, goalId: String(b.goalId), choice: String(b.choice), founderWords: `chose "${b.choice}" on the war-room page` });
       // A kept goal needs a plan next: let the commander carry on without the founder opening a chat.
       if (!out.error && ['keep', 'improve'].includes(String(b.choice))) {
-        callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: `Founder chose "${b.choice}" for goal ${b.goalId} on the page. Plan it: set_plan, hire the roles it needs, hand out the first tasks.` });
+        founderSays(store, `Founder chose "${b.choice}" for goal ${b.goalId} on the page. Plan it: set_plan, hire the roles it needs, hand out the first tasks.`);
         try { wakeCommander(store); } catch {}
       }
       return out;
@@ -895,18 +896,21 @@ If macOS asks to let it use your project folder, choose Allow.`);
     break;
   }
   case 'hook-wake': {
-    // Beside a chat that has stopped: wait for the founder's answer to what it asked, then wake it (exit code 2).
+    // Beside a chat that has stopped: wait for the founder's answer to what it asked (and, for the commander, for what
+    // they write from the phone), then wake it (exit code 2).
     // Members the war room started itself are restarted by the approval instead.
     if (process.env.WAR_ROOM_AGENT) break;
     try {
       const input = hookInput();
       const room = roomFor(input, store);
       const id = String(input.session_id || '');
-      const chat = room.exists() && room.read('chats')[id];
+      const parent = process.ppid;
+      // In a new war room this chat's record is being written at this very moment by the other Stop hook.
+      let chat;
+      for (let i = 0; i < 10 && !(chat = room.exists() && room.read('chats')[id]); i += 1) await new Promise((r) => { setTimeout(r, 500); });
       if (!chat) break;
       const { waitForYes } = await import('../server/wake.mjs');
-      const parent = process.ppid;
-      const text = await waitForYes(room, { ...chat, id }, { alive: () => process.ppid === parent });
+      const text = await waitForYes(room, { ...chat, id }, { words: true, graceMs: 5000, alive: () => process.ppid === parent });
       if (text) { process.stderr.write(text); process.exitCode = 2; }
     } catch {}
     break;
@@ -931,8 +935,9 @@ If macOS asks to let it use your project folder, choose Allow.`);
         const additionalContext = [goal, msgs.length ? deliveryText(msgs) : null].filter(Boolean).join('\n\n');
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
       } else {
-        // The founder's own words keep a chat going after it meant to stop; once in a row.
-        const msgs = input.stop_hook_active ? [] : undelivered(room, chat, { founderOnly: true });
+        // The founder's own words keep a chat going after it meant to stop, also in the middle of a goal. Each message
+        // is handed over once, so this ends by itself.
+        const msgs = undelivered(room, chat, { founderOnly: true });
         if (msgs.length) {
           markDelivered(room, chat, msgs.map((m) => m.id));
           process.stdout.write(JSON.stringify({ decision: 'block', reason: deliveryText(msgs, { stopping: true }) }));

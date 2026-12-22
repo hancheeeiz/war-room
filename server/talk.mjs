@@ -25,19 +25,32 @@ export function addToThread(...entries) {
   return added;
 }
 
-// The founder's words were handed to a commander: remember which message, so its reply finds its way back.
-export function linkMessage(entryId, msgId) {
+// The founder's words were handed to a commander (or to several): remember each message and the folder it is in, so
+// every reply finds its way back.
+export function linkMessage(entryId, link) {
   const list = readThread();
   const e = list.find((x) => x.id === entryId);
-  if (e && msgId) { e.msgId = msgId; save(list); }
+  if (e && link?.msgId) { e.links = [...(e.links || []), link]; save(list); }
 }
+// The project a message turned out to be about, so the next one without a name follows it.
+export function aboutProject(entryId, project) {
+  const list = readThread();
+  const e = list.find((x) => x.id === entryId);
+  if (e && e.project !== project) { e.project = project; save(list); }
+}
+// The project of the last thing the founder said (before entry `before`, when given).
+export const lastProject = (before = Infinity) => readThread().filter((e) => e.kind === 'say' && e.id < before).pop()?.project;
+// Entries written before a message could go to several projects hold one link in the entry itself.
+const linksOf = (e) => e.links || (e.msgId ? [e] : []);
 
 // Which project some words are for: a word of its name at the start picks it, otherwise where the last words went.
+// named: they said which project. "Name: words" is certain (sure); a name that is only the first word may be the start of a longer, mixed message.
 export function pickProject(list, text, last) {
   const named = (word) => list.filter((p) => p.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).concat(p.name.toLowerCase()).includes(word.trim().toLowerCase()));
-  for (const m of [text.match(/^([^:：]{1,40})[:：]\s*([\s\S]+)$/), text.match(/^(\S+)\s+([\s\S]+)$/)]) {
-    if (m && named(m[1]).length === 1) return { project: named(m[1])[0], words: m[2] };
-  }
+  const colon = text.match(/^([^:：]{1,40})[:：]\s*([\s\S]+)$/);
+  if (colon && named(colon[1]).length === 1) return { project: named(colon[1])[0], words: colon[2], sure: true, named: true };
+  const first = text.match(/^(\S+)\s+[\s\S]+$/);
+  if (first && named(first[1]).length === 1) return { project: named(first[1])[0], words: text, named: true };
   return { project: list.find((p) => p.name === last) || list[0], words: text };
 }
 
@@ -47,15 +60,18 @@ export function collectReplies(lookup, clean = (t) => t) {
   const found = [];
   let changed = false;
   for (const e of list) {
-    if (e.kind !== 'say' || e.answered || !e.msgId) continue;
-    let m;
-    try { m = lookup(e.dir, e.msgId); } catch { continue; }
-    if (!m || m.open) continue;
-    e.answered = true;
-    changed = true;
-    const text = m.reply && clean(String(m.reply).slice(0, 1500));
-    // One reply that closed several messages is shown once.
-    if (text && !found.some((f) => f.text === text && f.project === e.project)) found.push({ from: 'it', kind: 'reply', project: e.project, text });
+    if (e.kind !== 'say') continue;
+    for (const l of linksOf(e)) {
+      if (l.answered) continue;
+      let m;
+      try { m = lookup(l.dir, l.msgId); } catch { continue; }
+      if (!m || m.open) continue;
+      l.answered = true;
+      changed = true;
+      const text = m.reply && clean(String(m.reply).slice(0, 1500));
+      // One reply that closed several messages is shown once.
+      if (text && !found.some((f) => f.text === text && f.project === l.project)) found.push({ from: 'it', kind: 'reply', project: l.project, text });
+    }
   }
   if (changed) { save(list); if (found.length) addToThread(...found); }
   return readThread();

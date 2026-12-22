@@ -307,3 +307,14 @@ test('做到完: "done" is refused while files were changed after the last comma
   assert.ok(next === '' || !/nothing has tested/.test(next), 'tested after the change; a note does not count');
   if (next) assert.equal(stop(), '');
 });
+
+test('in the middle of a goal the founder\'s words are handed over at the next stop, once', () => {
+  const dir = room();
+  const boss = chat(dir, '🧠 大佬');
+  run(dir, ['hook-chat', 'prompt'], { ...boss, prompt: '做到完: 整好個網站' });
+  assert.equal(run(dir, ['commander', '--chat', '大佬']).status, 0);
+  call(dir, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: 'Founder: 停咗佢啦' });
+  const stop = () => run(dir, ['hook-chat', 'stop'], { ...boss, stop_hook_active: true }).stdout;
+  assert.match(stop(), /停咗佢啦/);
+  assert.doesNotMatch(stop(), /停咗佢啦/);
+});

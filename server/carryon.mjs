@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { sharedMemory } from './brain.mjs';
 import { addGoalNews, isNight } from './night.mjs';
 import { now, overlap } from './store.mjs';
-import { SECRET as KEYS } from './tools.mjs';
+import { SECRET as KEYS, agentSecret, saysSecret } from './tools.mjs';
 
 const DEFAULT_MAX = 8;
 
@@ -154,6 +154,17 @@ export function lastSaid(input = {}) {
     if (t) return t;
   }
   return '';
+}
+
+// The end of what a chat said, fit for the founder's phone: without the lines that look like a key, a card or a
+// password. The value may stand on the line after its name ("Password:"), so that one goes too.
+const secret = (t) => SECRET.test(t) || agentSecret(t) || saysSecret(t);
+const NAMES_ONE = /(password|passcode|token|secret|key|密碼)\W{0,3}[:=：]\W{0,3}$/i;
+export function publicWords(text, most = 300) {
+  const lines = String(text || '').replace(/-----BEGIN[\s\S]*?(-----END[^\n]*|$)/g, '').split('\n').map((l) => l.trimEnd()).filter(Boolean);
+  const kept = lines.filter((l, i) => !secret(l) && !NAMES_ONE.test(lines[i - 1] || '')).join('\n').trim();
+  if (secret(kept)) return '';
+  return (kept.length > most ? `…${kept.slice(1 - most)}` : kept).replace(/^…[\uDC00-\uDFFF]/, '…');
 }
 
 // Were project files changed with the edit tools after the last command, browser or simulator step? Notes do not count.

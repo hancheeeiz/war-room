@@ -68,7 +68,7 @@ export async function waitForYes(store, chat, { words = false, pollMs = 2000, se
   store.update('chats', (chats) => { if (chats[chat.id]) Object.assign(chats[chat.id], { waiter: token, waiterPid: process.pid, waiterMs: Date.now() }); });
   let beat = Date.now();
   // It is about to be woken: nobody waits any more, and it counts as at work from now on.
-  const starts = () => store.update('chats', (chats) => { const c = chats[chat.id]; if (c?.waiter === token) { Object.assign(c, { state: 'working', lastMs: Date.now() }); delete c.waiter; delete c.waiterPid; delete c.waiterMs; } });
+  const starts = () => store.update('chats', (chats) => { const c = chats[chat.id]; if (c?.waiter === token) { Object.assign(c, { state: 'working', lastMs: Date.now() }); delete c.said; delete c.waiter; delete c.waiterPid; delete c.waiterMs; } });
   for (;;) {
     if (!alive() || store.read('chats')[chat.id]?.waiter !== token) return null;
     const list = store.read('approvals').filter((a) => mine(a, me()) && open(a, clock()));

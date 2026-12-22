@@ -10,6 +10,15 @@ const open = (t) => t.status !== 'verified' && t.status !== 'dropped';
 
 const view = (c) => ({ id: c.id, title: c.name || c.title || `chat ${c.id.slice(0, 8)}`, doing: c.doing || null, model: c.model ? c.model.replace(/^claude-/, '').replace(/-(\d+)-(\d+).*$/, ' $1.$2') : null, now: c.now, agoMs: c.lastMs || 0, group: c.group || c.folder || null });
 
+// The next step of the plan, in the plan's own words: the first thing left on today's list, else the first check that
+// is still open. goals: the main one first.
+export function nextStep(goals, tasks) {
+  const checks = goals.flatMap((g) => (g.milestones || []).flatMap((m) => m.checks || []));
+  const checked = new Set(checks.filter((c) => c.verified).map((c) => c.id));
+  const item = goals.flatMap((g) => progress(g, tasks).today).find((it) => !it.done && !checked.has(it.checkId));
+  return (item || checks.find((c) => !c.verified))?.text || null;
+}
+
 export function projectView(store, { chats = chatList(store, { days: 14 }) } = {}) {
   const goals = store.read('goals').filter((g) => ['approved', 'active'].includes(g.status));
   const goal = goals.find((g) => g.milestones?.length) || goals[0] || null;
@@ -21,7 +30,8 @@ export function projectView(store, { chats = chatList(store, { days: 14 }) } = {
     today: chats.filter((c) => nowMs - (c.lastMs || 0) < DAY && !['ended'].includes(c.now)).length,
     total: chats.length,
   };
-  const out = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity, working: working.slice(0, 12).map(view) };
+  const next = nextStep(goal ? [goal, ...goals.filter((g) => g !== goal)] : [], tasks);
+  const out = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity, working: working.slice(0, 12).map(view), next };
   if (!goal) { out.other = out.working; return out; }
 
   const p = progress(goal, tasks);

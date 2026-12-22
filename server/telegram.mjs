@@ -6,10 +6,10 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { goalNews, isNight, nightHours } from './night.mjs';
+import { goalNews, isNight, newsText, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
 import { shortAsk, shortWhatAll } from './explain.mjs';
-import { lastProject, pickProject } from './talk.mjs';
+import { addToThread, lastProject, pickProject } from './talk.mjs';
 import { SECRET } from './tools.mjs';
 
 const POLL_SECONDS = 25;
@@ -31,7 +31,7 @@ const MAX_ITEMS = 8;
 export const telegramFile = () => path.join(userDir(), 'telegram.json');
 const stateFile = () => path.join(userDir(), 'telegram-state.json');
 const read = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return dflt; } };
-const write = (f, v) => fs.writeFileSync(f, JSON.stringify(v), { mode: 0o600 });
+const write = (f, v) => { fs.writeFileSync(`${f}.tmp`, JSON.stringify(v), { mode: 0o600 }); fs.renameSync(`${f}.tmp`, f); };
 
 export const telegramConfig = () => { const c = read(telegramFile(), null); return c?.token && c?.chatId ? c : null; };
 
@@ -42,7 +42,8 @@ export async function api(token, method, body = {}) {
     res = await fetch(`${base}/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout((POLL_SECONDS + 10) * 1000) });
   } catch (e) { throw new Error(`Telegram ${method}: ${e.name === 'TimeoutError' ? 'timed out' : 'could not connect'}`); } // never the address: it holds the token
   const out = await res.json().catch(() => ({}));
-  if (!out.ok) throw new Error(`Telegram ${method}: ${out.description || res.status}`);
+  // refused: Telegram will not take this message, however often it is sent (unlike a limit, or a bot that is blocked).
+  if (!out.ok) throw Object.assign(new Error(`Telegram ${method}: ${out.description || res.status}`), { refused: (out.error_code || res.status) === 400 });
   return out.result;
 }
 
@@ -52,7 +53,7 @@ const atTheComputer = (reasons) => reasons.some((r) => AT_THE_COMPUTER.test(r));
 const unseenDelete = (ap, reasons) => reasons.some((r) => r.startsWith('deleting data')) && !ap.items?.length;
 // A chat's own words, without the command and without anything that looks like a key or password.
 const clean = (t) => (SECRET.test(t) ? '（入面有似密碼嘅嘢，冇顯示）' : String(t));
-const wordsOf = (ap) => { const t = String(ap.title || '一個請求'); return clean(ap.command ? t.split(ap.command).join('…') : t).slice(0, 200); };
+const wordsOf = (ap) => { const t = String(ap.title || '一個請求'); const at = ap.command ? t.indexOf(ap.command) : -1; return clean(at < 0 ? t : `${t.slice(0, at)}…`).slice(0, 200); };
 
 const LIST_ITEMS = 3; // a delete of more than this is opened from the list before it can be allowed
 // A long path keeps its start and its end, so a message is never cut off with something unseen in it.
@@ -85,35 +86,73 @@ const KEYS = { list: '📋 等我批', status: '👀 做緊乜', today: '☀️ 
 const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」';
 const KEYBOARD = { keyboard: [[{ text: KEYS.list }, { text: KEYS.status }], [{ text: KEYS.today }, { text: KEYS.mode }]], resize_keyboard: true, is_persistent: true };
 
+// Half of an emoji at a cut makes Telegram refuse the whole message.
+const whole = (t) => t.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+// A text too long for one message, cut at the ends of lines.
+function pieces(text) {
+  const out = [];
+  let rest = String(text);
+  while (rest.length > 3900) {
+    const at = rest.lastIndexOf('\n', 3900);
+    out.push(rest.slice(0, at > 1000 ? at : 3900));
+    rest = rest.slice(at > 1000 ? at + 1 : 3900);
+  }
+  return [...out, rest].filter((t) => t.trim());
+}
+
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
 // addRule(dirs, text) saves a rule the founder confirmed with a button
 export function telegramBot({ overview, decide, say, idle = idleSeconds, main = () => [], addRule = () => { throw new Error('唔支援。'); }, news = () => [], advise = async () => '', clock = () => Date.now() }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
-  const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: text.slice(0, 4000), ...extra });
+  const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: whole(text.slice(0, 4000)), ...extra });
+
+  // ── What still has to be sent ──
+  // It is written down together with the state it belongs to and taken off only once Telegram has it, so a broken
+  // connection loses nothing. later: it does not go out at night.
+  const OUTBOX = 50;
+  const queued = (state, items) => {
+    const outbox = [...(state.outbox || []), ...items.flatMap(({ text, ...rest }) => pieces(text).map((t, i, all) => ({ ...rest, text: t, extra: i === all.length - 1 ? rest.extra : undefined, tries: 0 })))];
+    while (outbox.length > OUTBOX) outbox.splice(Math.max(0, outbox.findIndex((x) => x.later)), 1);
+    return { ...state, outbox };
+  };
+  // In order; stops at the first one that fails, and the next round goes on from there. One that Telegram refuses five
+  // times is dropped, or it would hold back all the others.
+  async function flush(cfg) {
+    for (;;) {
+      const night = isNight(clock());
+      const at = (load().outbox || []).findIndex((x) => !(night && x.later));
+      if (at < 0) return;
+      const item = load().outbox[at];
+      const put = (change) => { const state = load(); change(state.outbox); write(stateFile(), state); };
+      try { await send(cfg, item.text, { disable_notification: night, ...item.extra }); } catch (e) {
+        if (!e.refused || item.tries < 4) { if (e.refused) put((box) => { box[at].tries += 1; }); throw e; }
+        console.error(`not sent, refused 5 times: ${e.message}`);
+      }
+      put((box) => { box.splice(at, 1); });
+    }
+  }
+  const tryFlush = (cfg) => flush(cfg).then(() => true, (e) => { console.error(e.message); return false; });
+  // The answer to something the founder wrote: at once, or as soon as Telegram can be reached again.
+  async function reply(cfg, text, extra) {
+    try { await send(cfg, text, extra); } catch (e) { console.error(e.message); write(stateFile(), queued(load(), [{ text, extra }])); }
+  }
 
   const mode = () => load().mode || 'auto';
   const atLaptop = () => mode() === 'laptop' || (mode() === 'auto' && idle() < AWAY_AFTER);
   const modeText = () => ({ laptop: '喺電腦前：淨係有 chat 擺咗超過 15 分鐘先提你', away: '出門：即時話你知邊個 chat 要乜、做到邊', auto: `自動（而家當你${atLaptop() ? '喺電腦前' : '唔喺度'}）：用鍵盤滑鼠有冇郁判斷` }[mode()]);
 
   async function pushAsks(cfg) {
-    const state = load();
-    let changed = false;
     const hold = atLaptop() ? LAPTOP_WAIT : 0;
     for (const room of overview()) {
       for (const ap of room.approvals) {
         const dir = ap.dir || room.dir;
         const key = crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
-        if (state.sent[key]) continue;
+        if (load().sent[key]) continue;
         if (hold && clock() - (ap.askedMs || clock()) < hold) continue;
         await send(cfg, ...(({ text, reply_markup }) => [text, { reply_markup, disable_notification: isNight(clock()) }])(askMessage(room, ap, ap.reasons, key)));
-        state.sent[key] = { dir, id: ap.id };
-        changed = true;
+        // Noted one by one: an error at the next one must not send this one again.
+        write(stateFile(), { ...load(), sent: Object.fromEntries([...Object.entries(load().sent), [key, { dir, id: ap.id }]].slice(-500)) });
       }
-    }
-    if (changed) {
-      const keys = Object.keys(state.sent);
-      for (const k of keys.slice(0, Math.max(0, keys.length - 500))) delete state.sent[k];
-      write(stateFile(), { ...load(), sent: state.sent });
     }
   }
 
@@ -160,7 +199,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
   // Tell the founder what changed without being asked: a chat that worked a while has stopped, a chat is asking
   // something, and a short brief every morning. At night see night.mjs, and never more than a few lines an hour.
   const hourOf = (ms) => new Date(ms).getHours();
-  async function pushNews(cfg) {
+  function pushNews() {
     const state = load();
     const t = clock();
     const rooms = overview();
@@ -190,11 +229,13 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       waiting[key] = { since: state.waitAsk?.[key]?.since || t, project: r.name, title: g.title, needs: g.needs, doing: g.doing };
     }
     const mins = (ms) => Math.max(1, Math.round(ms / 60e3));
-    const lines = [];
+    const said = Object.assign({}, ...rooms.map((r) => r.project.said || {}));
+    const lines = []; // needs: it waits on the founder
+    const last = (doing) => (doing ? `\n最後做咗：${String(doing).replace(/^Finished: /, '').slice(0, 140)}` : '');
     const night = isNight(t);
     const kept = [...(state.night || [])]; // for the morning
-    // How each 做到完 ended. One that is being worked on again is old news. At night only what needs the founder is
-    // sent (without a sound); the rest waits for the morning.
+    // How each 做到完 ended, and what War Room tells by itself. A goal that is being worked on again is old news. At
+    // night only what needs the founder is sent (without a sound); the rest waits for the morning.
     const ended = goalNews();
     const top = ended.reduce((n, x) => Math.max(n, x.id), 0);
     const goalSeen = state.goalSeen ?? top;
@@ -203,64 +244,69 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     for (const g of goals) {
       delete stopped[g.chat];
       delete watch[g.chat];
-      if (t - g.at < wait && !night) { goalsLater.push(g); continue; }
-      const head = { done: '🎉', waiting: '🙋', paused: '⏸' }[g.kind];
-      const what = { done: '做完咗', waiting: '要你決定', paused: '做咗好多轉都未完，停低等你睇。喺個 chat 講「繼續」佢就再做' }[g.kind];
-      const line = `${head} 【${g.project}】${g.title} ${what}${g.goal ? `\n目標：${g.goal}` : ''}${g.words ? `\n${g.words}` : ''}`;
-      if (night) kept.push(line);
-      if (!night || g.kind === 'waiting') lines.push(line);
+      if (wait && t - g.at < wait && !night) { goalsLater.push(g); continue; }
+      const line = { text: newsText(g), needs: g.kind === 'waiting' || g.needs === true };
+      if (night) kept.push(line.text);
+      if (!night || line.needs) lines.push(line);
     }
-    const goalTitles = new Set(goals.map((g) => g.title));
+    const goalTitles = new Set(goals.map((g) => g.title).filter(Boolean));
     for (const [key, w] of Object.entries(waiting)) if (goalTitles.has(w.title)) { delete waiting[key]; asked[key] = t; }
     for (const [id, s] of Object.entries(stopped)) {
       if (t - s.at < wait) continue;
       delete stopped[id];
-      (night ? kept : lines).push(`✅ 【${s.project}】${s.title} 停咗${wait ? ` ${mins(t - s.at)} 分鐘` : ''}${s.doing ? `\n最後做咗：${String(s.doing).replace(/^Finished: /, '').slice(0, 140)}` : ''}`);
+      const next = rooms.find((r) => r.name === s.project)?.project.next;
+      const text = `✅ 【${s.project}】${s.title} 停咗${wait ? ` ${mins(t - s.at)} 分鐘` : ''}${said[id] ? `\n佢話：${said[id]}` : last(s.doing)}${next ? `\n項目下一步：${String(next).slice(0, 140)}` : ''}`;
+      if (night) kept.push(text); else lines.push({ text });
     }
     for (const [key, w] of Object.entries(waiting)) {
       if (t - w.since < wait) continue;
       delete waiting[key];
       asked[key] = t;
-      lines.push(`💬 【${w.project}】${w.title} 等你${wait ? `（已等 ${mins(t - w.since)} 分鐘）` : ''}\n要你：${String(w.needs || '等你答').slice(0, 160)}${w.doing ? `\n最後做咗：${String(w.doing).replace(/^Finished: /, '').slice(0, 140)}` : ''}`);
+      lines.push({ needs: true, text: `💬 【${w.project}】${w.title} 等你${wait ? `（已等 ${mins(t - w.since)} 分鐘）` : ''}\n要你：${String(w.needs || '等你答').slice(0, 160)}${last(w.doing)}` });
     }
     for (const k of Object.keys(asked).slice(0, Math.max(0, Object.keys(asked).length - 300))) delete asked[k];
-    // At most 6 of these an hour; the rest wait for the brief.
+    // At most 6 an hour of what needs nothing; the rest wait for the next day's brief.
     const hour = Math.floor(t / 3600e3);
     const sentThisHour = state.hour === hour ? state.hourCount || 0 : 0;
-    const out = lines.slice(0, Math.max(0, 6 - sentThisHour));
-    kept.push(...lines.slice(out.length));
-    write(stateFile(), { ...load(), watch, stopped, askedGroups: asked, waitAsk: waiting, hour, hourCount: sentThisHour + out.length, goalSeen: top, goals: goalsLater, night: [...new Set(kept)].slice(-15) });
-    for (const text of out) await send(cfg, text, { disable_notification: night });
-    await maybeBrief(cfg, t);
+    let left = 6 - sentThisHour;
+    const out = lines.filter((l) => l.needs || (left -= 1) >= 0);
+    const over = [...(state.over || []), ...lines.filter((l) => !out.includes(l)).map((l) => ({ day: new Date(t).toDateString(), text: l.text }))].slice(-40);
+    write(stateFile(), queued({ ...load(), watch, stopped, askedGroups: asked, waitAsk: waiting, hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: [...new Set(kept)].slice(-40), over },
+      out.map((l) => ({ text: l.text, later: !l.needs }))));
   }
 
   // Once a day, after the brief hour: where each project is, and what to do first.
-  async function maybeBrief(cfg, t) {
+  async function maybeBrief(cfg) {
+    const t = clock();
     const at = cfg.briefHour === undefined ? 8 : cfg.briefHour;
     const day = new Date(t).toDateString();
     const night = load().night || [];
+    const over = (load().over || []).filter((x) => x.day !== day);
     if (isNight(t) || load().briefDay === day || hourOf(t) >= 20) return;
-    // With the brief off, only a night that left something to say is worth a message.
-    if (at === false ? !night.length : hourOf(t) < at) return;
-    write(stateFile(), { ...load(), briefDay: day, night: [] });
-    if (night.length) await send(cfg, `🌙 你瞓咗之後：\n\n${night.map((x) => x.slice(0, 420)).join('\n\n')}`);
-    if (at === false) return;
-    let advice = '';
-    try { advice = await advise(); } catch (e) { console.error(e.message); }
-    await send(cfg, ['🌅 早晨', today(), advice].filter(Boolean).join('\n\n'));
+    // With the brief off, only something that was not told yet is worth a message.
+    if (at === false ? !night.length && !over.length : hourOf(t) < at) return;
+    let brief = '';
+    if (at !== false) {
+      const list = today(); // before the paid call: if this fails, the call is not made again every round
+      let advice = '';
+      try { advice = await advise(); } catch (e) { console.error(e.message); }
+      brief = ['🌅 早晨', list, advice].filter(Boolean).join('\n\n');
+    }
+    const listed = (head, list) => (list.length ? `${head}\n\n${list.map((x) => x.slice(0, 420)).join('\n\n')}` : '');
+    const texts = [listed('🌙 你瞓咗之後：', night), listed('📋 之前太多嘢，未講嘅：', over.map((x) => x.text)), brief].filter(Boolean);
+    write(stateFile(), queued({ ...load(), briefDay: day, night: [], over: (load().over || []).filter((x) => x.day === day) }, texts.map((text) => ({ text }))));
+    if (brief) try { addToThread({ from: 'it', kind: 'news', project: 'War Room', text: brief }); } catch (e) { console.error(e.message); }
   }
 
   // What came back since last time. The first time, only remember where the thread is: no old history.
-  async function pushReplies(cfg) {
+  function pushReplies() {
     const all = news();
     const top = all.reduce((n, e) => Math.max(n, e.id), 0);
     const told = load().told;
     // Ahead of the thread: it went back to an older copy of itself (see shared.mjs), and its numbers with it.
     if (told === undefined || (all.length && told > top)) return void write(stateFile(), { ...load(), told: top });
-    for (const e of all.filter((x) => x.kind === 'reply' && x.id > told)) {
-      await send(cfg, `【${e.project}】${e.text}`);
-      write(stateFile(), { ...load(), told: e.id });
-    }
+    const fresh = all.filter((x) => x.kind === 'reply' && x.id > told);
+    if (fresh.length) write(stateFile(), queued({ ...load(), told: fresh.at(-1).id }, fresh.map((e) => ({ text: `【${e.project}】${e.text}` }))));
   }
 
   const waiting = () => overview().flatMap((r) => r.approvals.map((ap) => ({ dir: ap.dir || r.dir, id: ap.id, kind: ap.kind })));
@@ -409,7 +455,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
         await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
         if (!ap) return void await show(listView(msg.message_id, '嗰樣已經處理咗或者過期。'));
         const view = pickView(0, ap, 0);
-        return void await send(cfg, view.text, { reply_markup: view.reply_markup });
+        return void await reply(cfg, view.text, { reply_markup: view.reply_markup });
       }
       let view = null;
       try { view = press(msg.message_id, String(q.data || '')); } catch (e) { view = { text: `${msg.text || ''}\n\n${e.message}` }; }
@@ -453,36 +499,36 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     if (rule) {
       const body = (rule[1] || rule[2]).trim().slice(0, 500);
       const list = projects();
-      if (!list.length) return void await send(cfg, '未有項目。');
+      if (!list.length) return void await reply(cfg, '未有項目。');
       const target = list.find((p) => p.name === load().last) || list[0];
       const key = crypto.randomBytes(8).toString('hex');
       const rules = { ...load().rules, [key]: { text: body, dirs: target.rooms.flatMap((r) => [r.dir, ...r.approvals.map((a) => a.dir || r.dir)]).filter((d, i, all) => all.indexOf(d) === i) } };
       write(stateFile(), { ...load(), rules });
-      await send(cfg, `【${target.name}】新規矩：${body}\n所有 chat 都要跟。記低？`, { reply_markup: { inline_keyboard: [[{ text: '✅ 記低', callback_data: `rule:${key}` }, { text: '❌ 唔使', callback_data: `norule:${key}` }]] } });
+      await reply(cfg, `【${target.name}】新規矩：${body}\n所有 chat 都要跟。記低？`, { reply_markup: { inline_keyboard: [[{ text: '✅ 記低', callback_data: `rule:${key}` }, { text: '❌ 唔使', callback_data: `norule:${key}` }]] } });
     } else if (/^(\/away|出門|唔喺度)$/.test(text) || /^(\/laptop|喺電腦前|返工)$/.test(text) || /^(\/auto|自動)$/.test(text)) {
       const mode_ = /away|出門|唔喺度/.test(text) ? 'away' : /laptop|電腦|返工/.test(text) ? 'laptop' : 'auto';
       write(stateFile(), { ...load(), mode: mode_ });
-      await send(cfg, `好。提醒模式：${modeText()}`);
+      await reply(cfg, `好。提醒模式：${modeText()}`);
     } else if (text === KEYS.list || text === '/list' || /^(等我批|批|有咩要批)$/.test(text)) {
       const view = listView(0);
-      await send(cfg, view.text, { reply_markup: view.reply_markup });
+      await reply(cfg, view.text, { reply_markup: view.reply_markup });
     } else if (text === KEYS.mode) {
       const view = modeView();
-      await send(cfg, view.text, { reply_markup: view.reply_markup });
+      await reply(cfg, view.text, { reply_markup: view.reply_markup });
     } else if (text === KEYS.status || text === '/status' || text === '狀態') {
       const view = statusView();
-      await send(cfg, view.text, { reply_markup: view.reply_markup });
-    } else if (text === '/rule' || text === '規矩') await send(cfg, '咁打：規矩：你想所有 chat 跟嘅嘢');
-    else if (text === '/today' || text === '今日' || text === KEYS.today) await send(cfg, today());
-    else if (text === '/start') await send(cfg, WELCOME, { reply_markup: KEYBOARD });
+      await reply(cfg, view.text, { reply_markup: view.reply_markup });
+    } else if (text === '/rule' || text === '規矩') await reply(cfg, '咁打：規矩：你想所有 chat 跟嘅嘢');
+    else if (text === '/today' || text === '今日' || text === KEYS.today) await reply(cfg, today());
+    else if (text === '/start') await reply(cfg, WELCOME, { reply_markup: KEYBOARD });
     else if (CLEAR.test(text) || text === '/clear') {
       const n = waiting().length;
       const rules = waiting().filter((w) => w.kind === 'rule').length;
-      if (!n) await send(cfg, '冇嘢等緊。');
-      else await send(cfg, `有 ${n} 樣等緊你${rules ? `（包括 ${rules} 條新規矩提議）` : ''}。全部當「唔准」清走？`, { reply_markup: { inline_keyboard: [[{ text: `🧹 清走 ${n} 個`, callback_data: 'clear:all' }]] } });
+      if (!n) await reply(cfg, '冇嘢等緊。');
+      else await reply(cfg, `有 ${n} 樣等緊你${rules ? `（包括 ${rules} 條新規矩提議）` : ''}。全部當「唔准」清走？`, { reply_markup: { inline_keyboard: [[{ text: `🧹 清走 ${n} 個`, callback_data: 'clear:all' }]] } });
     } else {
       const now_ = route(text);
-      if (now_) await send(cfg, now_); else await api(cfg.token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
+      if (now_) await reply(cfg, now_); else await api(cfg.token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
     }
   }
 
@@ -490,14 +536,20 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
   async function once({ wait = POLL_SECONDS } = {}) {
     const cfg = telegramConfig();
     if (!cfg) return false;
+    let up = await tryFlush(cfg); // when it fails, the rest waits for the next round
     await pushAsks(cfg);
-    await pushReplies(cfg);
-    try { await pushNews(cfg); } catch (e) { console.error(e.message); }
+    for (const look of [pushReplies, pushNews]) try { look(); } catch (e) { console.error(e.message); }
+    up = up && await tryFlush(cfg);
+    try { await maybeBrief(cfg); } catch (e) { console.error(e.message); }
+    if (up) await tryFlush(cfg);
     const updates = await api(cfg.token, 'getUpdates', { offset: load().offset, timeout: wait, allowed_updates: ['message', 'callback_query'] });
     for (const u of updates) {
       // Marked as read first, so one bad message cannot be handled over and over.
       write(stateFile(), { ...load(), offset: u.update_id + 1 });
-      try { await handle(cfg, u); } catch (e) { console.error(e.message); }
+      try { await handle(cfg, u); } catch (e) {
+        console.error(e.message);
+        if (u.message) await reply(cfg, '⚠️ 呢句未處理到，請再講一次。');
+      }
     }
     return true;
   }

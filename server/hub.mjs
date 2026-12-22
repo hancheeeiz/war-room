@@ -13,6 +13,8 @@ import { registered } from './engine.mjs';
 import { explainApproval, reasonsOf, shortWhat, shortWhatAll } from './explain.mjs';
 import { Store, likeness, userDir } from './store.mjs';
 import { chatList, commanderChat, groupAsks } from './chats.mjs';
+import { goalNews, newsText } from './night.mjs';
+import { readShared, updateShared } from './shared.mjs';
 import { plainSize } from './deletes.mjs';
 import { pushFounder } from './push.mjs';
 import { APPROVAL_WAIT_HOURS, SECRET, callTool, expireApprovals, founderSays, resolveApproval, saysSecret } from './tools.mjs';
@@ -52,6 +54,9 @@ const allProjects = () => [...new Map([...knownProjects(), ...registered()].map(
 const rooms = () => allProjects().filter((p) => fs.existsSync(path.join(p.dir, '.warroom', 'config.json')));
 const storeOf = (dir) => new Store(path.join(dir, '.warroom'));
 const MISSED_DAYS = 7;
+const SAID_FOR = 2 * 3600e3;
+// What each chat that stopped a short while ago said last: { chat id: text }.
+const lastWords = (chats) => Object.fromEntries(chats.filter((c) => c.said && c.now !== 'working' && Date.now() - (c.lastMs || 0) < SAID_FOR).map((c) => [c.id, c.said]));
 // A path as the founder reads it on a phone: inside the project from its folder, elsewhere from ~.
 const shortPath = (p, dir) => { const r = path.relative(dir, p); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : p.replace(os.homedir(), '~'); };
 
@@ -73,7 +78,7 @@ export function overview() {
     return {
       ...base, dir: same_[0].dir, dirs: same_.map((r) => r.dir), approvals: all((r) => r.approvals), missed: all((r) => r.missed),
       asks: all((r) => r.asks).sort((a, b) => b.lastMs - a.lastMs).slice(0, 8),
-      project: { ...base.project, working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
+      project: { ...base.project, next: base.project.next || all((r) => r.project.next || [])[0] || null, said: Object.assign({}, ...all((r) => r.project.said || [])), working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
     };
   });
 }
@@ -105,11 +110,11 @@ function perFolder() {
     const cut = Date.now() - MISSED_DAYS * 86400e3;
     const missed = all.filter((a) => a.status === 'expired' && a.type !== 'rule' && Date.parse(a.expired || 0) >= cut && !a.note).map((a) => ({ id: a.id, who: a.agent, title: titleOf(a, explainApproval(a), reasonsOf(a, p.dir)) }));
     let asks = [];
-    let project = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity: { working: 0, today: 0, total: 0 }, working: [] };
+    let project = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity: { working: 0, today: 0, total: 0 }, working: [], next: null, said: {} };
     try {
       const chats = chatList(store, { days: 14 });
       asks = groupAsks(chats.filter((c) => c.now === 'needs')).slice(0, 8);
-      project = projectView(store, { chats });
+      project = { ...projectView(store, { chats }), said: lastWords(chats) };
     } catch {}
     return { dir: p.dir, name: store.config().project || path.basename(p.dir), pct: s.pct, done: s.done, total: s.total, steps: s.steps, review: s.review, approvals, asks, missed, project };
   });
@@ -239,6 +244,9 @@ function placeEarlier(move, list, said, only) {
   return parts;
 }
 
+// Once the words are handed over, a note about it that cannot be saved must not make the founder say them again.
+const quietly = (fn) => { try { fn(); } catch (e) { console.error(e.message); } };
+
 // Returns what to show straight away: nothing when the secretary is about to answer in the thread.
 // room is where the words go when nothing says otherwise; named means the founder said which project, sure that they put
 // its name in front of the whole message.
@@ -251,10 +259,10 @@ export function sayTo(room, words, { sure = false, named = sure } = {}) {
   const [mine] = addToThread({ from: 'me', kind: 'say', project: room.name, text: words, dir: room.dir });
   let list = [];
   let here = room;
-  const whole = () => { const { note, link } = handOver(here, words); linkMessage(mine.id, link); return note; };
+  const whole = () => { const { note, link } = handOver(here, words); quietly(() => linkMessage(mine.id, link)); return note; };
   if (!secretaryReady()) {
     const ack = `收到，${room.name}：${whole()}`;
-    addToThread({ from: 'it', kind: 'ack', project: room.name, text: ack });
+    quietly(() => addToThread({ from: 'it', kind: 'ack', project: room.name, text: ack }));
     return ack;
   }
   // Read when its turn comes: a message sent just before this one may have changed the project, or kept a thought apart.
@@ -263,16 +271,18 @@ export function sayTo(room, words, { sure = false, named = sure } = {}) {
     const last = named ? room.name : lastProject(mine.id) || room.name;
     here = list.find((p) => p.name === last) || list.find((p) => p.name === room.name) || room;
     aboutProject(mine.id, here.name);
-    const history = readThread().filter((e) => e.kind !== 'ack' && !(e.from === 'me' && e.id >= mine.id)).slice(-8);
+    const history = latest(readThread().filter((e) => e.kind !== 'ack' && !(e.from === 'me' && e.id >= mine.id)), 8, 2);
     const memories = new Map(list.map((p) => [p.name, (p.dirs || [p.dir]).map((d) => { try { return storeOf(d).read('memory'); } catch { return []; } })]));
     const about = [profile(), ...sharedMemory().slice(-40).map((m) => `- ${m.text}`)].filter((t) => t && !SECRET.test(t));
     return { projects: list, history, words, about, loose: looseThoughts(), last: here.name, memory: (p, search) => memoryLines(memories.get(p.name) || [], search) };
   };
+  let done = null;
+  let answered = null;
   ask(question).then((answer) => {
     const only = sure ? here : null;
     const parts = readParts(answer.parts, words, list, { only, usual: here });
     const earlier = placeEarlier(answer.move, list, words, only);
-    const done = carryOut([...earlier, ...parts], words);
+    done = carryOut([...earlier, ...parts], words);
     const refused = refusedParts(answer.parts, words);
     // It pointed at work, but nothing of it can be used: the commander gets the message as it is.
     if (answer.parts.length && !parts.length && !earlier.length) done.lines.push(`📤 【${here.name}】${whole()}`);
@@ -280,17 +290,19 @@ export function sayTo(room, words, { sure = false, named = sure } = {}) {
     // Nothing is left out without a word.
     const rest = parts.length ? leftOver(words, [...parts, ...refused]) : [];
     if (rest.length) done.lines.push(`（冇交出去，當係背景或者已經答咗：${rest.map((t) => `「${short(t)}」`).join('、')}。有漏就再講一次嗰樣。）`);
-    for (const l of done.links) linkMessage(mine.id, l);
+    for (const l of done.links) quietly(() => linkMessage(mine.id, l));
     // What the next message without a name is about.
     const now = only?.name || (done.names.length === 1 ? done.names[0] : projectNamed(list, answer.about)?.name || done.names.at(-1));
-    if (now) aboutProject(mine.id, now);
+    if (now) quietly(() => aboutProject(mine.id, now));
     const said = SECRET.test(answer.reply) ? HIDDEN : answer.reply;
-    addToThread({ from: 'it', kind: 'reply', project: done.names.length > 1 ? 'War Room' : done.names[0] || now || here.name, text: [said, ...done.lines].filter(Boolean).join('\n\n') });
+    answered = { project: done.names.length > 1 ? 'War Room' : done.names[0] || now || here.name, text: [said, ...done.lines].filter(Boolean).join('\n\n') };
+    addToThread({ from: 'it', kind: 'reply', ...answered });
   }).catch((e) => {
     console.error(e.message);
-    let text;
-    try { text = `秘書答唔到。${whole()}`; } catch (e2) { console.error(e2.message); text = '⚠️ 秘書答唔到，亦未交到俾大佬，請再講一次。'; }
-    addToThread({ from: 'it', kind: 'reply', project: here.name, text });
+    // Work that was already handed over is never handed over twice: then only the note of it is written again.
+    let text = answered?.text || done?.lines.join('\n\n');
+    if (!text) try { text = `秘書答唔到。${whole()}`; } catch (e2) { console.error(e2.message); text = '⚠️ 秘書答唔到，亦未交到俾大佬，請再講一次。'; }
+    quietly(() => addToThread({ from: 'it', kind: 'reply', project: answered?.project || here.name, text }));
   });
   return '';
 }
@@ -309,9 +321,32 @@ export function say(words) {
   return sayTo(picked.project, picked.words, { sure: picked.sure, named: picked.named });
 }
 
+// The newest lines of talk and the newest of what War Room said by itself, in their order.
+function latest(list, talk, news) {
+  const isNews = (e) => e.kind === 'news';
+  const keep = new Set([...list.filter((e) => !isNews(e)).slice(-talk), ...list.filter(isNews).slice(-news)]);
+  return list.filter((e) => keep.has(e));
+}
+
+// How each 做到完 ended and what War Room told by itself stand in the thread too, each once. The first time only the
+// place is noted: no old history.
+const SEEN = 'brain/thread-seen.json';
+function takeNews() {
+  const all = goalNews();
+  const top = all.reduce((n, x) => Math.max(n, x.id || 0), 0);
+  const seen = readShared(SEEN, {}).id;
+  if (seen === top || (seen && !all.length)) return;
+  updateShared(SEEN, {}, (s) => {
+    const fresh = s.id === undefined ? [] : all.filter((x) => x.id > s.id);
+    if (fresh.length) addToThread(...fresh.map((x) => { const text = newsText(x); return { from: 'it', kind: 'news', project: x.project, at: x.at, text: SECRET.test(text) ? HIDDEN : text }; }));
+    s.id = top;
+  });
+}
+
 export function thread() {
-  return collectReplies((dir, id) => storeOf(dir).read('messages').find((m) => m.id === id), (t) => (SECRET.test(t) ? HIDDEN : t))
-    .slice(-60).map(({ id, at, from, kind, project, text }) => ({ id, at, from, kind, project, text }));
+  quietly(takeNews);
+  const list = collectReplies((dir, id) => storeOf(dir).read('messages').find((m) => m.id === id), (t) => (SECRET.test(t) ? HIDDEN : t));
+  return latest(list, 60, 20).map(({ id, at, from, kind, project, text }) => ({ id, at, from, kind, project, text }));
 }
 
 const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));

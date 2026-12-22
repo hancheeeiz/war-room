@@ -925,7 +925,9 @@ If macOS asks to let it use your project folder, choose Allow.`);
       const room = roomFor(input, store);
       try { claimCommander(room, input, event); } catch {}
       if (!room.exists()) break;
-      const chat = seeChat(room, input, event);
+      const ending = event === 'stop' ? await import('../server/carryon.mjs') : null;
+      const said = ending ? ending.lastSaid(input) : '';
+      const chat = seeChat(room, { ...input, said: ending ? ending.publicWords(said) : '' }, event);
       if (!chat || !['prompt', 'stop'].includes(event)) break;
       if (event === 'prompt') {
         const { goalFromPrompt } = await import('../server/carryon.mjs');
@@ -945,8 +947,8 @@ If macOS asks to let it use your project folder, choose Allow.`);
           break;
         }
         // So does the founder's 做到完, or a task it took and has not reported (each has its own limit).
-        const { carryOn, changedSinceRun, goalOnStop, lastSaid } = await import('../server/carryon.mjs');
-        const reason = room.read('chats')[chat.id]?.goal ? goalOnStop(room, chat, lastSaid(input), changedSinceRun(input)) : carryOn(room, chat);
+        const { carryOn, changedSinceRun, goalOnStop } = ending;
+        const reason = room.read('chats')[chat.id]?.goal ? goalOnStop(room, chat, said, changedSinceRun(input)) : carryOn(room, chat);
         if (reason) process.stdout.write(JSON.stringify({ decision: 'block', reason }));
       }
     } catch {}

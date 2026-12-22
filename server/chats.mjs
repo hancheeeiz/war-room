@@ -216,6 +216,9 @@ export function seeChat(store, input = {}, event) {
     if (doing) { c.doing = doing; c.doingMs = nowMs; }
     if (event === 'prompt') { c.turns = (c.turns || 0) + 1; if (doing) c.task = doing; }
     if (event === 'stop') c.doing = c.task ? `Finished: ${c.task}`.slice(0, 100) : c.doing;
+    // Its last words (input.said, already without secrets: see publicWords) hold until it works again.
+    if (event === 'stop' && input.said) c.said = input.said;
+    else if (['stop', 'prompt', 'tool'].includes(event)) delete c.said;
     chats[id] = c;
     return c;
   });

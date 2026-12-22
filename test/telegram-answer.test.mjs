@@ -84,7 +84,7 @@ async function phone(t, deps = {}) {
     assert.ok(b, `no button ${label} in: ${m.text}`);
     await p.press(m, b.callback_data, from);
   };
-  p.press = async (m, data, from = 7) => { updates = [{ update_id: p.n += 1, callback_query: { id: 'q', from: { id: from }, data, message: { message_id: m.id, chat: { id: from }, text: m.text } } }]; await p.round(); };
+  p.press = async (m, data, from = 7) => { updates = [{ update_id: p.n += 1, callback_query: { id: 'q', from: { id: from }, data, message: { message_id: m.id, chat: { id: from }, text: m.text, reply_markup: m.markup } } }]; await p.round(); };
   p.last = () => p.messages.at(-1);
   p.find = (word) => p.messages.find((m) => m.text.includes(word));
   await p.round(); // the first look only counts what is there
@@ -112,6 +112,16 @@ test('what took the place of the founder\'s words can be taken back with one but
   await p.round();
   await p.tap(p.find('（取代：'), '用返舊嗰樣');
   assert.deepEqual(inForce(), ['Buttons are blue']);
+  // Two in one answer: taking one back leaves the button of the other.
+  const day = said('We open on Monday');
+  tool(store, 'remember', { agent: 'founder', kind: 'pref', text: 'Buttons are black', replaces: id });
+  tool(store, 'remember', { agent: 'founder', kind: 'pref', text: 'We open on Friday', replaces: day });
+  addToThread({ from: 'it', kind: 'reply', project: 'Undo', text: 'two things', undo: [[dir, id], [dir, day]] });
+  await p.round();
+  await p.tap(p.find('two things'), '1 用返');
+  assert.deepEqual(inForce(), ['Buttons are blue', 'We open on Friday']);
+  await p.tap(p.find('two things'), '2 用返');
+  assert.deepEqual(inForce(), ['Buttons are blue', 'We open on Monday']);
 });
 
 test('two chats asking the same thing: a reply reaches the one it is written to, and nobody else', async (t) => {

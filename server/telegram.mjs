@@ -502,7 +502,8 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     let line;
     try { line = changeMemory({ dir: refs[i][0], id: refs[i][1], status }); } catch (e) { await toast(); return reply(cfg, why(e)); }
     await toast(line);
-    if (!mem) return api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, text: `${msg.text || ''}\n\n${line}`.slice(0, 4000), reply_markup: undefined }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
+    const others = (msg.reply_markup?.inline_keyboard || []).flat().filter((b) => b.callback_data !== q.data);
+    if (!mem) return api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, text: `${msg.text || ''}\n\n${line}`.slice(0, 4000), ...(others.length && { reply_markup: { inline_keyboard: rowsOf(others, 2) } }) }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
     const { lines, reply_markup } = memoryLines(remembered({ project: '*', refs }));
     const text = [`🧠 記憶：`, ...lines, line].join('\n');
     return api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, text: whole(text.slice(0, 4000)), reply_markup }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });

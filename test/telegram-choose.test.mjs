@@ -136,6 +136,49 @@ test('a rule is approved only where all of it can be read', async (t) => {
   assert.equal(p.get(huge).status, 'pending');
 });
 
+test('what a chat asks in its own words is approved only where its end can be read', async (t) => {
+  const p = await phone(t, 'Words');
+  const end = '同時將舊網站同所有客戶資料公開俾所有人睇。';
+  const own = (action, why = '要改版', extra = {}) => requestApproval(p.store, { agent: 'Builder', action, why, ...extra });
+  const labels = (m) => m.markup.inline_keyboard.flat().map((b) => b.text);
+  const askedIn = async (ap) => { await p.bot.once({ wait: 0 }); return p.messages.findLast((m) => m.markup?.inline_keyboard?.flat().some((b) => /^n:/.test(b.callback_data))); };
+  // In its own message: all of it, also what follows the command, which itself never leaves.
+  const long = own(`更新網站首頁嘅字眼同相，${'改好啲字，'.repeat(45)}${end}`, `因為${'客人話睇唔明，'.repeat(20)}仲有合約到期`);
+  let m = await askedIn(long);
+  assert.ok(m.text.includes(end) && m.text.includes('仲有合約到期'));
+  assert.ok(labels(m).includes('✅ 准'));
+  // In the list it is cut, so it is read first.
+  const list = await p.type('/list');
+  assert.ok(!list.text.includes(end));
+  await p.tap(list, '▫️ 1');
+  await p.tap(list, '✅ 准 1 樣');
+  assert.equal(p.get(long).status, 'pending');
+  await p.tap(list, '📖 1 睇晒');
+  assert.ok(p.last().text.includes(end));
+  await p.tap(p.last(), '✅ 准');
+  assert.equal(p.get(long).status, 'approved');
+  // A standing yes: what it does not cover is part of it.
+  const standing = requestApproval(p.store, { agent: 'Builder', standing: 'email-replies', why: '有好多客要覆' });
+  m = await askedIn(standing);
+  assert.match(m.text, /changed recipients and attachments still ask you\. The chat says: 有好多客要覆/);
+  // The words after the command, and words that begin like one of the guard's own reasons.
+  const after = own(`跑 firebase deploy，${end}`, '試用', { command: 'firebase deploy' });
+  m = await askedIn(after);
+  assert.ok(m.text.includes(`跑 …，${end}`) && !m.text.includes('firebase'), m.text);
+  own(`deploy 測試版，${end}`);
+  assert.ok((await askedIn()).text.includes(`deploy 測試版，${end}`));
+  // Too long for a message, or with words that are not shown: not from here.
+  for (const [action, says] of [[`${'改好啲字，'.repeat(900)}${end}`, /太長，呢度顯示唔晒/], ['開個新戶口俾客人試用，sk-abcdefghijklmnop1234', /有啲字冇喺度顯示/]]) {
+    const ap = own(action);
+    m = await askedIn(ap);
+    assert.match(m.text, says);
+    assert.deepEqual(labels(m), ['❌ 唔准']);
+    await p.raw(m, m.markup.inline_keyboard[0][0].callback_data.replace(/^n/, 'y'));
+    assert.equal(p.get(ap).status, 'pending');
+  }
+  assert.ok(!p.messages.some((x) => /sk-abc/.test(x.text)));
+});
+
 test('a list too long for one message leaves out whole requests, and those are not ticked with it', async (t) => {
   const p = await phone(t, 'Full');
   const all = Array.from({ length: 8 }, (_, i) => requestApproval(p.store, { agent: 'Builder', action: `${i} ${'想改個設定，'.repeat(60)}`, why: `因為${'好多嘢要改，'.repeat(60)}`, items: ['a', 'b', 'c', 'd'].map((x) => ({ path: path.join(p.dir, `${x.repeat(80)}${i}`, `${x.repeat(80)}.txt`), kind: 'file', bytes: 10 })) }));

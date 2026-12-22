@@ -93,7 +93,20 @@ const atTheComputer = (reasons) => reasons.some((r) => AT_THE_COMPUTER.test(r));
 const unseenDelete = (ap, reasons) => reasons.some((r) => r.startsWith('deleting data')) && !ap.items?.length;
 // A chat's own words, without the command and without anything that looks like a key or password.
 const clean = (t) => (SECRET.test(t) ? '（入面有似密碼嘅嘢，冇顯示）' : String(t));
-const wordsOf = (ap) => { const t = String(ap.title || '一個請求'); const at = ap.command ? t.indexOf(ap.command) : -1; const words = clean(at < 0 ? t : `${t.slice(0, at)}…`); return words.length > 200 ? `${words.slice(0, 199)}…` : words; };
+// all: nothing of them is left out but that command. (A very long one is itself cut by overview(), so where it ends is
+// not known.)
+function saidBy(ap) {
+  const t = String(ap.title || '一個請求');
+  const at = ap.command ? t.indexOf(ap.command) : -1;
+  const lost = at >= 0 && ap.command.length >= 600;
+  const words = at < 0 ? t : `${t.slice(0, at)}…${lost ? '' : t.slice(at + ap.command.length)}`;
+  return { text: clean(words), all: !lost && !SECRET.test(words) };
+}
+const cutTo = (t, n) => (t.length > n ? `${whole(t.slice(0, n - 1))}…` : t);
+const SAID_SHOWN = 200; // in the list, of a chat's words and of its reason; its own message has all of both
+const wordsOf = (ap) => cutTo(saidBy(ap).text, SAID_SHOWN);
+// A chat's own request, or a yes would go by nothing else: its words are shown.
+const speaks = (ap, reasons) => ap.kind !== 'rule' && (!reasons.length || ap.askedBy === 'chat');
 
 const ONE_MESSAGE = 3900; // Telegram takes 4096
 const LIST_ITEMS = 3; // a delete of more than this is opened from the list before it can be allowed
@@ -105,23 +118,26 @@ const BLIND = '⚠️ 睇唔到刪乜。想睇清楚：手機頁撳「睇指令�
 export function askMessage(room, ap, reason, key) {
   const reasons = [reason].flat().filter(Boolean);
   const items = ap.items || [];
+  const said = saidBy(ap);
   const lines = [`【${room.name}】${ap.who}`];
   if (ap.kind === 'rule') lines.push(ap.way ? clean(ap.title) : `新規矩：${ap.title}`);
   else if (items.length) lines.push(`${shortWhatAll(reasons)}（${items.length} 樣，會先留副本）：`, ...items.slice(0, MAX_ITEMS).map((x) => `• ${nameOf(x)}`));
-  else lines.push(shortAsk(reasons.length ? reasons : wordsOf(ap)));
-  if (ap.askedBy === 'chat' && ap.kind !== 'rule' && reasons.length) lines.push(`個 chat 話：${wordsOf(ap)}`);
-  if (ap.says) lines.push(clean(ap.says).slice(0, 120));
+  else lines.push(reasons.length ? shortAsk(reasons) : `${said.text}。准唔准？`);
+  if (speaks(ap, reasons) && reasons.length) lines.push(`個 chat 話：${said.text}`);
+  if (ap.says) lines.push(clean(ap.says));
   // A delete whose targets cannot be listed must not be approved on the title alone.
   if (unseenDelete(ap, reasons)) lines.push(BLIND);
   const yes = { text: items.length > 1 ? '✅ 全部准' : '✅ 准', callback_data: `y:${key}` };
   const no = { text: '❌ 唔准', callback_data: `n:${key}` };
   const pick = [{ text: '☑️ 逐樣揀', callback_data: `pick:${key}:0` }];
-  if (atTheComputer(reasons)) { lines.push('🔒 呢類唔可以喺 Telegram 批，返電腦批。'); return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[no]] } }; }
-  // Too many to show at once: only what was shown and ticked can be allowed.
-  if (items.length > MAX_ITEMS) { lines.push(`…仲有 ${items.length - MAX_ITEMS} 樣。撳「逐樣揀」睇晒同揀。`); return { text: lines.join('\n'), reply_markup: { inline_keyboard: [pick, [no]] } }; }
   const text = lines.join('\n');
-  // Nothing can be allowed whose end is cut off.
-  if (text.length > ONE_MESSAGE) return { text: `${whole(text.slice(0, ONE_MESSAGE - 100))}…\n⚠️ 太長，呢度顯示唔晒。喺手機頁或者電腦睇晒先准得。`, reply_markup: { inline_keyboard: [[no]] } };
+  const long = text.length > ONE_MESSAGE;
+  const cut = cutTo(text, ONE_MESSAGE - 100);
+  if (atTheComputer(reasons)) return { text: `${cut}\n🔒 呢類唔可以喺 Telegram 批，返電腦批。`, reply_markup: { inline_keyboard: [[no]] } };
+  // Nothing can be allowed whose end is cut off, or that holds words that are not shown.
+  if (long || (speaks(ap, reasons) && !said.all)) return { text: `${long ? `${cut}\n⚠️ 太長，呢度顯示唔晒` : `${text}\n⚠️ 有啲字冇喺度顯示`}。喺手機頁或者電腦睇晒先准得。`, reply_markup: { inline_keyboard: [[no]] } };
+  // Too many to show at once: only what was shown and ticked can be allowed.
+  if (items.length > MAX_ITEMS) return { text: `${text}\n…仲有 ${items.length - MAX_ITEMS} 樣。撳「逐樣揀」睇晒同揀。`, reply_markup: { inline_keyboard: [pick, [no]] } };
   return { text, reply_markup: { inline_keyboard: items.length > 1 ? [[yes, no], pick] : [[yes, no]] } };
 }
 const mayAllow = (view) => view.reply_markup.inline_keyboard.flat().some((b) => b.callback_data.startsWith('y:'));
@@ -729,11 +745,13 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
 
   // Too long for the list: it is read in a message of its own first.
   const RULE_SHOWN = 200;
-  const toRead = (ap) => !!ap.way || (ap.kind === 'rule' && String(ap.title).length > RULE_SHOWN);
+  const toRead = (ap) => !!ap.way || (ap.kind === 'rule' && String(ap.title).length > RULE_SHOWN) || clean(ap.says || '').length > SAID_SHOWN
+    || (speaks(ap, ap.reasons) && (!saidBy(ap).all || saidBy(ap).text.length > SAID_SHOWN));
   function lineOf(a, i) {
     const items = a.items || [];
     const line = a.way ? `${what(a)}（撳「睇晒」先准得）` : a.kind === 'rule' ? `新規矩：${whole(String(a.title).slice(0, RULE_SHOWN))}${toRead(a) ? '…（撳「睇晒」先准得）' : ''}` : `${what(a)}${items.length ? `：${items.slice(0, LIST_ITEMS).map(nameOf).join('、')}${items.length > LIST_ITEMS ? ` …共 ${items.length} 樣（撳「逐樣揀」先准得）` : ''}` : ''}`;
-    return [`${i + 1}. 【${a.room}】${line}`, `     ${String(a.who || '').slice(0, 40)}${a.askedMs ? ` · 等咗 ${since(a.askedMs)}` : ''}`, a.askedBy === 'chat' && a.kind !== 'rule' && a.reasons.length ? `     個 chat 話：${wordsOf(a)}` : null, a.says ? `     ${clean(a.says).slice(0, 100)}` : null,
+    return [`${i + 1}. 【${a.room}】${line}`, `     ${String(a.who || '').slice(0, 40)}${a.askedMs ? ` · 等咗 ${since(a.askedMs)}` : ''}`, speaks(a, a.reasons) && a.reasons.length ? `     個 chat 話：${wordsOf(a)}` : null, a.says ? `     ${cutTo(clean(a.says), SAID_SHOWN)}` : null,
+      !a.way && a.kind !== 'rule' && toRead(a) && !locked(a) ? '     （撳「睇晒」先准得）' : null,
       unseenDelete(a, a.reasons) ? `     ${BLIND}` : null, locked(a) ? '     🔒 要返電腦批（呢度只可以唔准）' : null].filter(Boolean).join('\n');
   }
   // As many as fit in one message, the newest first: what is not shown cannot be ticked.

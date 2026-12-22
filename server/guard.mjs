@@ -293,7 +293,7 @@ export function runGuard(input, { store, notify = () => {} }) {
     const ok = consumeApproval(store, command, items);
     if (ok) { keepCopy(); return decision('allow', `War room: founder approved ${ok.id}${ok.chosen ? ' for these items' : ' for this exact command'} at ${ok.decided}.`); }
     if (process.env.WAR_ROOM_AGENT || store.config().approveIn === 'page') {
-      const ap = requestApproval(store, { agent: who, action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description, items });
+      const ap = requestApproval(store, { agent: who, action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description, items, session: input.session_id });
       notify(store, `Approval needed: ${ap.id} ${reason}`);
       // Once per request, a line to the founder's phone (if they turned push on): the project and the kind of thing.
       if (!ap.pushed) { try { store.update('approvals', (list) => { const x = list.find((y) => y.id === ap.id); if (x) x.pushed = true; }); pushFounder(`${store.config().project || 'A war room'}: ${reason.split(' (inside')[0]} waits for you`); } catch {} }
@@ -309,7 +309,7 @@ export function runGuard(input, { store, notify = () => {} }) {
         }
         if (now_ && now_.status !== 'pending' && now_.status !== 'approved') return decision('deny', `War room: the founder said no to ${ap.id}${now_.note ? ` (${String(now_.note).slice(0, 200)})` : ''}. Do not try the same thing another way; tell the founder what you could not do.`);
       }
-      return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page${items ? ', with the list of what would go, so the founder may tick only some' : ''}. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved${items ? ' (or, if it says only some items were approved, delete only those)' : ''}.`);
+      return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page${items ? ', with the list of what would go, so the founder may tick only some' : ''}. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved${items ? ' (or, if it says only some items were approved, delete only those)' : ''}. With nothing else left to do, end your turn: you are woken when the founder says yes.`);
     }
     retireRequest(store, command, 'asked in the chat instead');
   }

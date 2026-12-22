@@ -383,7 +383,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     if (!chosen.length) return pickView(id, ap, 0, '你未揀。');
     decide({ dir: ap.dir, id: ap.id, yes: true, items: chosen });
     setTicks(id, []);
-    return { text: `【${ap.room}】✅ 淨係准刪呢 ${chosen.length} 樣：\n${ap.items.filter((x) => chosen.includes(x.path)).map((x) => `• ${nameOf(x)}`).join('\n')}\n\n其他唔會刪。如果個 chat 停咗，同佢講聲「繼續」。` };
+    return { text: `【${ap.room}】✅ 淨係准刪呢 ${chosen.length} 樣：\n${ap.items.filter((x) => chosen.includes(x.path)).map((x) => `• ${nameOf(x)}`).join('\n')}\n\n其他唔會刪。個 chat 會自己繼續（部 Mac 同 Claude 要開住）。` };
   }
 
   async function handle(cfg, update) {
@@ -431,7 +431,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
           // Checked again here: a button is only data, and the same limits hold however it arrives.
           if (yes && (AT_THE_COMPUTER.test(reasonOf(ap.dir, ap.id)) || (ap.items?.length || 0) > MAX_ITEMS)) throw new Error('呢個唔可以喺 Telegram 批');
           decide({ dir: ap.dir, id: ap.id, yes });
-          result = yes ? '✅ 已批。如果個 chat 停咗，同佢講聲「繼續」。' : '❌ 已拒絕。';
+          result = yes ? '✅ 已批。個 chat 會自己繼續（部 Mac 同 Claude 要開住）。' : '❌ 已拒絕。';
         } catch (e) { result = e.message; }
       }
       await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});

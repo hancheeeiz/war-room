@@ -42,6 +42,12 @@ export function aboutProject(entryId, project) {
     if (e) e.project = project;
   });
 }
+// The secretary is done with it, well or not (thinking: the process it was asked in). False when it was already.
+export const thoughtOver = (entryId) => updateShared(THREAD, [], (list) => {
+  const e = list.find((x) => x.id === entryId && x.thinking);
+  if (e) delete e.thinking;
+  return !!e;
+});
 // The project of the last thing the founder said (before entry `before`, when given).
 export const lastProject = (before = Infinity) => readThread().filter((e) => e.kind === 'say' && e.id < before).pop()?.project;
 // Entries written before a message could go to several projects hold one link in the entry itself.

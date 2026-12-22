@@ -6,7 +6,7 @@ import { whenText } from './broke.mjs';
 import { tellsBreak } from './carryon.mjs';
 import { chatReach, namesOf } from './chats.mjs';
 import { tidyFiles } from './files.mjs';
-import { failing, overview, reminders, rooms, storeOf } from './hub.mjs';
+import { failing, overview, pickUpLost, reminders, rooms, storeOf } from './hub.mjs';
 import { jobStates } from './jobs.mjs';
 import { briefText } from './morning.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
@@ -161,7 +161,7 @@ function tidy(nowMs) {
 
 // One that fails never holds up the others.
 export function round(nowMs = Date.now()) {
-  for (const job of [remind, broken, jobs, chase, morning, tidy]) try { job(nowMs); } catch (e) { console.error(e.message); }
+  for (const job of [pickUpLost, remind, broken, jobs, chase, morning, tidy]) try { job(nowMs); } catch (e) { console.error(e.message); }
 }
 
 export function startRounds({ every = MIN, clock = () => Date.now() } = {}) {

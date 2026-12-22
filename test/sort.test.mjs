@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,8 @@ fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 
 const { Store } = await import('../server/store.mjs');
 const { leftOver, locate, widen, readParts, refusedParts, memoryLines, projectNamed } = await import('../server/sort.mjs');
-const { sayTo, say, thread } = await import('../server/hub.mjs');
+const { pickUpLost, sayTo, say, thread } = await import('../server/hub.mjs');
+const { addToThread, readThread } = await import('../server/talk.mjs');
 const { runApi, useRunner } = await import('../server/secretary.mjs');
 const { callTool, saysSecret } = await import('../server/tools.mjs');
 const { keepLoose, looseThoughts, registerProject, sharedMemory } = await import('../server/brain.mjs');
@@ -130,6 +132,29 @@ test('a named project is final, a secret goes nowhere, and a failing model loses
   assert.ok(!JSON.stringify(thread()).includes('hunter2'));
   assert.match(await tell('Shop: 加張相'), /秘書答唔到/);
   assert.match(founder(shop).pop().text, /加張相/);
+});
+
+test('what the secretary was still thinking about when War Room stopped reaches the commander, once', async () => {
+  let think;
+  useRunner(() => new Promise((r) => { think = r; }));
+  say('Shop: 加個購物車');
+  await until(() => think);
+  const mine = readThread().at(-1);
+  pickUpLost();
+  assert.equal(readThread().at(-1).id, mine.id, 'this one is still being answered');
+  // The same, left behind by a process that is gone.
+  const pid = spawnSync(process.execPath, ['-e', '']).pid;
+  const [lost, old] = addToThread(...[0, 2].map((days) => ({ from: 'me', kind: 'say', project: 'Shop', text: `改返 ${days} 個掣`, re: '首頁做好咗', thinking: pid, at: Date.now() - days * 86400e3 })));
+  const before = founder(shop).length;
+  pickUpLost();
+  pickUpLost();
+  assert.deepEqual(founder(shop).slice(before).map((m) => m.words), ['改返 0 個掣']);
+  assert.match(founder(shop).at(-1).text, /as a reply to: "首頁做好咗"/);
+  assert.deepEqual(readThread().slice(-2).map((e) => [e.kind, e.text.split('\n')[0]]), [['reply', 'War Room 重開過，「改返 0 個掣」嗰句而家先原文交俾大佬。'], ['reply', '⚠️ War Room 重開過，「改返 2 個掣」嗰句未交俾任何人。仲要嘅話，請再講一次。']]);
+  assert.equal(readThread().find((e) => e.id === lost.id).links.length, 1, 'its reply finds the way back');
+  think(JSON.stringify({ reply: '明白。', parts: [] }));
+  await until(() => readThread().at(-1).text.startsWith('明白'));
+  assert.ok(!readThread().some((e) => e.thinking), `nothing left thinking (${old.id})`);
 });
 
 test('it looks in memory once more when it needs to', async () => {

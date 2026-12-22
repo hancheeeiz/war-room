@@ -137,7 +137,7 @@ export function ask(question, run = runner || answerText) {
   if (today !== day) { day = today; used = 0; }
   if (used >= DAILY_LIMIT) return Promise.reject(new Error('Daily limit reached.'));
   used += 1;
-  const promptOf = ({ projects, history, words, memory, about = [], loose = [], reminders = [], last = '' }) => (search) => `而家係 ${rightNow()}。\n\n而家情況：\n${snapshot(projects, memory && ((p) => memory(p, search)))}${about.length ? `\n\n所有項目都啱嘅記憶：\n${about.join('\n')}` : ''}${looseLines(loose)}${reminders.length ? `\n\n會提佢（唔使提就喺「今日」撳掣）：\n${reminders.join('\n')}` : ''}${last ? `\n\n佢上次講緊嘅項目：${last}` : ''}\n\n之前嘅對話：\n${history.map((e) => `${e.from === 'me' ? '創辦人' : '你'}：${String(e.text).slice(0, 300)}`).join('\n') || '（未有）'}\n\n創辦人而家講：${words}`;
+  const promptOf = ({ projects, history, words, memory, about = [], loose = [], reminders = [], last = '', re = '' }) => (search) => `而家係 ${rightNow()}。\n\n而家情況：\n${snapshot(projects, memory && ((p) => memory(p, search)))}${about.length ? `\n\n所有項目都啱嘅記憶：\n${about.join('\n')}` : ''}${looseLines(loose)}${reminders.length ? `\n\n會提佢（唔使提就喺「今日」撳掣）：\n${reminders.join('\n')}` : ''}${last ? `\n\n佢上次講緊嘅項目：${last}` : ''}\n\n之前嘅對話：\n${history.map((e) => `${e.from === 'me' ? '創辦人' : '你'}：${String(e.text).slice(0, 300)}`).join('\n') || '（未有）'}${re ? `\n\n佢覆緊呢句（chat 或者 War Room 寫嘅，唔係佢講）：「${re}」` : ''}\n\n創辦人而家講：${words}`;
   // One more look in memory when the model asks for it; if that fails, the first answer stands and says so.
   const answer = queue.then(async () => {
     const q = typeof question === 'function' ? question() : question;

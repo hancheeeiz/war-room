@@ -178,7 +178,8 @@ function pieces(text) {
 // project is; answer({dir,kind,id,text}) and goal({dir,id,choice}) settle something in "waiting"; stop({dir,id}) ends a
 // chat's 做到完; changeMemory({dir,id,status}) takes something out of memory or back; dropReminder({id}) takes a reminder
 // away. These seven return the line the founder reads. say (in its third argument) and answer (as a second one) also take
-// files, what they attached: [{ id, name }]. remembered({project,q,most,refs}) gives what is remembered, reminders() those
+// files, what they attached: [{ id, name }]; say also takes re, the message they replied to, which is not their words.
+// remembered({project,q,most,refs}) gives what is remembered, reminders() those
 // still to come, failing() the names of scheduled jobs that keep failing
 const none = () => { throw new Error('唔支援。'); };
 export function telegramBot({ overview, decide, say, answer = none, goal = none, stop = none, idle = idleSeconds, main = () => [], addRule = none, describe = none, remembered = none, changeMemory = none, reminders = () => [], dropReminder = none, failing = () => [], news = () => [], advise = async () => '', clock = () => Date.now() }) {
@@ -386,7 +387,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     if (to.project) {
       const room = projects().find((p) => p.name === to.project)?.rooms[0];
       if (!room) return false;
-      const line = say(room, `關於「${short(to.about, 200)}」：${text}`, { sure: true, named: true, ...(files.length && { files }) });
+      const line = say(room, text, { sure: true, named: true, re: short(to.about, 200), ...(files.length && { files }) });
       if (to.files) letGo(text);
       if (line) await reply(cfg, line);
       return true;
@@ -407,7 +408,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       if (choice) await settled(cfg, w, at, shown, `✓ 你揀咗：${CHOICE[choice]}\n${goal({ dir: w.dir, id: w.id, choice })}`);
       else {
         // Not one of the choices: the project hears what they think of it, and the goal goes on waiting.
-        const line = say(w.room, `關於新目標「${w.text}」：${text}`, { sure: true, named: true, ...(files.length && { files }) });
+        const line = say(w.room, text, { sure: true, named: true, re: short(`新目標：${w.text}`, 200), ...(files.length && { files }) });
         if (to.files) letGo(text);
         if (line) await reply(cfg, line);
       }

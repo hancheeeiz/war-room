@@ -183,7 +183,7 @@ test('a new goal: choose with a button or a word; other words go to its project'
   assert.equal(m.text, '🎯 【Goals】新目標：Sell mugs\n改良版：Sell mugs to order\n建議：遲啲，因為 出街先');
   assert.deepEqual(m.markup.inline_keyboard.flat().map((k) => k.text), ['照做', '做改良版', '遲啲', '唔做']);
   await p.write('可以，但係唔好賣杯', m);
-  assert.deepEqual(p.said, [['Goals', '關於新目標「Sell mugs」：可以，但係唔好賣杯', { sure: true, named: true }]]);
+  assert.deepEqual(p.said, [['Goals', '可以，但係唔好賣杯', { sure: true, named: true, re: '新目標：Sell mugs' }]], 'their own words only; what they are about goes beside them');
   assert.equal(status(one), 'judged');
   await p.tap(m, '遲啲');
   assert.equal(status(one), 'later');
@@ -297,8 +297,8 @@ test('an answer to "stopped after three tries" goes to that project, not to the 
   tell('🛑 【Stuck】「加搜尋」試咗三次都唔得，停低咗。\n原因：太慢', { project: 'Stuck', needs: true });
   await p.round();
   await p.write('試下第二個方法', p.find('試咗三次'));
-  assert.deepEqual(p.said.map(([name, text]) => [name, text]), [['Other', 'Other 改個標題'], ['Stuck', '關於「🛑 【Stuck】「加搜尋」試咗三次都唔得，停低咗。」：試下第二個方法']]);
-  assert.deepEqual(p.said[1][2], { sure: true, named: true });
+  assert.deepEqual(p.said.map(([name, text]) => [name, text]), [['Other', 'Other 改個標題'], ['Stuck', '試下第二個方法']]);
+  assert.deepEqual(p.said[1][2], { sure: true, named: true, re: '🛑 【Stuck】「加搜尋」試咗三次都唔得，停低咗。' });
 });
 
 test('a task that failed too often: one message, and the answer to it settles it', async (t) => {

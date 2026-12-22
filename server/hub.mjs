@@ -10,7 +10,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { registered } from './engine.mjs';
-import { explainApproval, shortWhat } from './explain.mjs';
+import { explainApproval, reasonsOf, shortWhat, shortWhatAll } from './explain.mjs';
 import { Store, likeness, userDir } from './store.mjs';
 import { chatList, commanderChat, groupAsks } from './chats.mjs';
 import { plainSize } from './deletes.mjs';
@@ -78,6 +78,13 @@ export function overview() {
   });
 }
 
+// The guard's own request: everything the command does. A chat's request: its own words.
+function titleOf(a, e, reasons) {
+  if (!e.fromGuard) return String(e.title).replace(/^New [^:]{0,20}rule for every chat: /, '');
+  const blind = a.status === 'pending' && reasons.some((r) => r.startsWith('deleting data')) && !a.items?.length;
+  return `${shortWhatAll(reasons)}${blind ? '（睇唔到刪乜，撳「睇指令」）' : ''}`;
+}
+
 function perFolder() {
   return rooms().map((p) => {
     const store = storeOf(p.dir);
@@ -87,15 +94,16 @@ function perFolder() {
     const all = store.read('approvals');
     const approvals = all.filter((a) => a.status === 'pending').map((a) => {
       const e = explainApproval(a);
+      const reasons = reasonsOf(a, p.dir);
       return {
-        dir: p.dir, id: a.id, who: a.agent, title: e.fromGuard ? shortWhat(String(a.action).split(': ')[0]) + (/^deleting data/.test(a.action) && !a.items?.length ? '（睇唔到刪乜，撳「睇指令」）' : '') : String(e.title).replace(/^New [^:]{0,20}rule for every chat: /, ''), askedBy: e.fromGuard ? 'guard' : 'chat', says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
-        risks: (e.risks || []).map((r) => ({ title: r.title, meaning: r.meaning })), command: a.command ? String(a.command).slice(0, 600) : undefined,
+        dir: p.dir, id: a.id, who: a.agent, title: titleOf(a, e, reasons), askedBy: e.fromGuard ? 'guard' : 'chat', says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
+        reasons, risks: reasons.map(shortWhat), command: a.command ? String(a.command).slice(0, 600) : undefined,
         items: a.items?.map((x) => ({ path: x.path, show: shortPath(x.path, p.dir), kind: x.kind, size: x.bytes != null ? `${x.atLeast ? 'at least ' : ''}${plainSize(x.bytes)}` : '' })),
         times: a.times || 1, askedMs: a.askedMs, expiresMs: a.type === 'rule' || !a.askedMs ? null : a.askedMs + limit,
       };
     });
     const cut = Date.now() - MISSED_DAYS * 86400e3;
-    const missed = all.filter((a) => a.status === 'expired' && a.type !== 'rule' && Date.parse(a.expired || 0) >= cut && !a.note).map((a) => ({ id: a.id, who: a.agent, title: explainApproval(a).title }));
+    const missed = all.filter((a) => a.status === 'expired' && a.type !== 'rule' && Date.parse(a.expired || 0) >= cut && !a.note).map((a) => ({ id: a.id, who: a.agent, title: titleOf(a, explainApproval(a), reasonsOf(a, p.dir)) }));
     let asks = [];
     let project = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity: { working: 0, today: 0, total: 0 }, working: [] };
     try {

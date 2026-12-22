@@ -8,8 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { goalNews, isNight, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
-import { shortAsk, shortWhat } from './explain.mjs';
+import { shortAsk, shortWhatAll } from './explain.mjs';
 import { lastProject, pickProject } from './talk.mjs';
+import { SECRET } from './tools.mjs';
 
 const POLL_SECONDS = 25;
 const LAPTOP_WAIT = 15 * 60e3; // at the laptop: only a chat left this long is worth a message
@@ -47,25 +48,33 @@ export async function api(token, method, body = {}) {
 
 // Never answered from Telegram: whoever holds the phone or the chat must not be able to do these.
 const AT_THE_COMPUTER = /^(money|passwords or keys|switching off|approving, answering|pressing a button|changing an agent|changing what a team member)/;
+const atTheComputer = (reasons) => reasons.some((r) => AT_THE_COMPUTER.test(r));
+const unseenDelete = (ap, reasons) => reasons.some((r) => r.startsWith('deleting data')) && !ap.items?.length;
+// A chat's own words, without the command and without anything that looks like a key or password.
+const clean = (t) => (SECRET.test(t) ? '（入面有似密碼嘅嘢，冇顯示）' : String(t));
+const wordsOf = (ap) => { const t = String(ap.title || '一個請求'); return clean(ap.command ? t.split(ap.command).join('…') : t).slice(0, 200); };
 
 const LIST_ITEMS = 3; // a delete of more than this is opened from the list before it can be allowed
 // A long path keeps its start and its end, so a message is never cut off with something unseen in it.
 const nameOf = (x) => { const s = String(x.show || x.path); return `${s.length > 90 ? `${s.slice(0, 40)}…${s.slice(-48)}` : s}${x.size ? ` (${x.size})` : ''}`; };
 const BLIND = '⚠️ 睇唔到刪乜。想睇清楚：手機頁撳「睇指令」。唔肯定就唔准。';
 
+// reason: everything the request does (see reasonsOf in explain.mjs), or one reason.
 export function askMessage(room, ap, reason, key) {
+  const reasons = [reason].flat().filter(Boolean);
   const items = ap.items || [];
   const lines = [`【${room.name}】${ap.who}`];
   if (ap.kind === 'rule') lines.push(`新規矩：${ap.title}`);
-  else if (items.length) lines.push(`${shortWhat(reason)}（${items.length} 樣，會先留副本）：`, ...items.slice(0, MAX_ITEMS).map((x) => `• ${nameOf(x)}`));
-  else lines.push(shortAsk(reason));
-  if (ap.says) lines.push(String(ap.says).slice(0, 120));
+  else if (items.length) lines.push(`${shortWhatAll(reasons)}（${items.length} 樣，會先留副本）：`, ...items.slice(0, MAX_ITEMS).map((x) => `• ${nameOf(x)}`));
+  else lines.push(shortAsk(reasons.length ? reasons : wordsOf(ap)));
+  if (ap.askedBy === 'chat' && ap.kind !== 'rule' && reasons.length) lines.push(`個 chat 話：${wordsOf(ap)}`);
+  if (ap.says) lines.push(clean(ap.says).slice(0, 120));
   // A delete whose targets cannot be listed must not be approved on the title alone.
-  if (/^deleting data/.test(reason) && !items.length) lines.push(BLIND);
+  if (unseenDelete(ap, reasons)) lines.push(BLIND);
   const yes = { text: items.length > 1 ? '✅ 全部准' : '✅ 准', callback_data: `y:${key}` };
   const no = { text: '❌ 唔准', callback_data: `n:${key}` };
   const pick = [{ text: '☑️ 逐樣揀', callback_data: `pick:${key}:0` }];
-  if (AT_THE_COMPUTER.test(reason)) { lines.push('🔒 呢類唔可以喺 Telegram 批，返電腦批。'); return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[no]] } }; }
+  if (atTheComputer(reasons)) { lines.push('🔒 呢類唔可以喺 Telegram 批，返電腦批。'); return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[no]] } }; }
   // Too many to show at once: only what was shown and ticked can be allowed.
   if (items.length > MAX_ITEMS) { lines.push(`…仲有 ${items.length - MAX_ITEMS} 樣。撳「逐樣揀」睇晒同揀。`); return { text: lines.join('\n'), reply_markup: { inline_keyboard: [pick, [no]] } }; }
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: items.length > 1 ? [[yes, no], pick] : [[yes, no]] } };
@@ -75,9 +84,6 @@ export function askMessage(room, ap, reason, key) {
 const KEYS = { list: '📋 等我批', status: '👀 做緊乜', today: '☀️ 今日', mode: '🔔 提醒' };
 const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」';
 const KEYBOARD = { keyboard: [[{ text: KEYS.list }, { text: KEYS.status }], [{ text: KEYS.today }, { text: KEYS.mode }]], resize_keyboard: true, is_persistent: true };
-
-// The reason the guard gave, from the stored request ("reason: command").
-const reasonOf = (dir, id) => String(read(path.join(dir, '.warroom', 'approvals.json'), []).find((a) => a.id === id)?.action || '').split(': ')[0];
 
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
 // addRule(dirs, text) saves a rule the founder confirmed with a button
@@ -99,7 +105,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
         const key = crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
         if (state.sent[key]) continue;
         if (hold && clock() - (ap.askedMs || clock()) < hold) continue;
-        await send(cfg, ...(({ text, reply_markup }) => [text, { reply_markup, disable_notification: isNight(clock()) }])(askMessage(room, ap, reasonOf(dir, ap.id), key)));
+        await send(cfg, ...(({ text, reply_markup }) => [text, { reply_markup, disable_notification: isNight(clock()) }])(askMessage(room, ap, ap.reasons, key)));
         state.sent[key] = { dir, id: ap.id };
         changed = true;
       }
@@ -266,13 +272,14 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
   const PAGE = 8;
   const keyOf = (dir, ap) => crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
   const allAsks = () => overview().flatMap((r) => r.approvals.map((ap) => ({ ...ap, dir: ap.dir || r.dir, room: r.name })))
-    .map((ap) => ({ ...ap, key: keyOf(ap.dir, ap), reason: reasonOf(ap.dir, ap.id) }))
+    .map((ap) => ({ ...ap, reasons: ap.reasons || [], key: keyOf(ap.dir, ap) }))
     .sort((a, b) => (a.kind === 'rule') - (b.kind === 'rule') || (a.askedMs || 0) - (b.askedMs || 0));
   const findAsk = (key) => {
     const old = load().sent[key];
     return allAsks().find((a) => a.key === key || (old && a.dir === old.dir && a.id === old.id));
   };
-  const locked = (ap) => AT_THE_COMPUTER.test(ap.reason);
+  const locked = (ap) => atTheComputer(ap.reasons);
+  const what = (ap) => (ap.kind === 'rule' ? '新規矩' : ap.reasons.length ? shortWhatAll(ap.reasons) : wordsOf(ap));
   const ticks = (id) => load().ticks?.[id] || [];
   const setTicks = (id, list) => {
     const all = { ...load().ticks };
@@ -291,9 +298,9 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     const on = ticks(messageId).filter((k) => shown.some((a) => a.key === k));
     const lines = shown.map((a, i) => {
       const items = a.items || [];
-      const what = a.kind === 'rule' ? `新規矩：${String(a.title).slice(0, 200)}` : `${shortWhat(a.reason)}${items.length ? `：${items.slice(0, LIST_ITEMS).map(nameOf).join('、')}${items.length > LIST_ITEMS ? ` …共 ${items.length} 樣（撳「逐樣揀」先准得）` : ''}` : ''}`;
-      return [`${on.includes(a.key) ? '☑️' : '▫️'} ${i + 1}. 【${a.room}】${what}`, `     ${String(a.who || '').slice(0, 40)}${a.askedMs ? ` · 等咗 ${since(a.askedMs)}` : ''}`, a.says ? `     ${String(a.says).slice(0, 100)}` : null,
-        /^deleting data/.test(a.reason) && !items.length ? `     ${BLIND}` : null, locked(a) ? '     🔒 要返電腦批（呢度只可以唔准）' : null].filter(Boolean).join('\n');
+      const line = a.kind === 'rule' ? `新規矩：${String(a.title).slice(0, 200)}` : `${what(a)}${items.length ? `：${items.slice(0, LIST_ITEMS).map(nameOf).join('、')}${items.length > LIST_ITEMS ? ` …共 ${items.length} 樣（撳「逐樣揀」先准得）` : ''}` : ''}`;
+      return [`${on.includes(a.key) ? '☑️' : '▫️'} ${i + 1}. 【${a.room}】${line}`, `     ${String(a.who || '').slice(0, 40)}${a.askedMs ? ` · 等咗 ${since(a.askedMs)}` : ''}`, a.askedBy === 'chat' && a.kind !== 'rule' && a.reasons.length ? `     個 chat 話：${wordsOf(a)}` : null, a.says ? `     ${clean(a.says).slice(0, 100)}` : null,
+        unseenDelete(a, a.reasons) ? `     ${BLIND}` : null, locked(a) ? '     🔒 要返電腦批（呢度只可以唔准）' : null].filter(Boolean).join('\n');
     });
     const tick = shown.map((a, i) => ({ text: `${on.includes(a.key) ? '☑️' : '▫️'} ${i + 1}`, callback_data: `t:${a.key}` }));
     const picks = shown.map((a, i) => ({ a, i })).filter(({ a }) => (a.items?.length || 0) > 1 && !locked(a)).map(({ a, i }) => ({ text: `🔍 ${i + 1} 逐樣揀`, callback_data: `open:${a.key}` }));
@@ -316,7 +323,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     const here = items.slice(p * PAGE, p * PAGE + PAGE).map((x, n) => ({ x, i: p * PAGE + n }));
     const nav = pages > 1 ? [[p > 0 ? { text: '◀️ 上頁', callback_data: `pick:${ap.key}:${p - 1}` } : null, p < pages - 1 ? { text: '下頁 ▶️', callback_data: `pick:${ap.key}:${p + 1}` } : null].filter(Boolean)] : [];
     return {
-      text: [note, `【${ap.room}】${ap.who || ''}\n${shortWhat(ap.reason)}：揀邊樣可以刪（會先留副本）${pages > 1 ? `　第 ${p + 1}/${pages} 頁` : ''}`,
+      text: [note, `【${ap.room}】${ap.who || ''}\n${what(ap)}：揀邊樣可以刪（會先留副本）${pages > 1 ? `　第 ${p + 1}/${pages} 頁` : ''}`,
         here.map(({ x, i }) => `${on.includes(x.path) ? '☑️' : '▫️'} ${i + 1}. ${nameOf(x)}`).join('\n'),
         on.length ? `揀咗 ${on.length} 樣：${on.map((o) => items.findIndex((x) => x.path === o) + 1).sort((a, b) => a - b).join('、')}。其他唔會刪。` : null].filter(Boolean).join('\n\n'),
       reply_markup: { inline_keyboard: [
@@ -359,7 +366,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       for (const k of ticks(id)) {
         const ap = allAsks().find((x) => x.key === k);
         if (!ap) { notes.push('有一樣已經處理咗或者過期。'); continue; }
-        const name = `【${ap.room}】${ap.kind === 'rule' ? '新規矩' : shortWhat(ap.reason)}`;
+        const name = `【${ap.room}】${what(ap)}`;
         if (yes && locked(ap)) { notes.push(`🔒 ${name} 要返電腦批。`); continue; }
         if (yes && (ap.items?.length || 0) > LIST_ITEMS) { notes.push(`${name} 太多樣，要「逐樣揀」。`); continue; }
         try { decide({ dir: ap.dir, id: ap.id, yes }); done += 1; } catch (e) { notes.push(`${name}：${e.message}`); }
@@ -370,8 +377,8 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     if (!['pick', 'it', 'ok', 'back'].includes(act)) return null;
     const ap = findAsk(key);
     if (!ap) { setTicks(id, []); return { text: '呢個請求已經處理咗或者過期。' }; }
-    if (act === 'back') { setTicks(id, []); return askMessage({ name: ap.room }, ap, ap.reason, ap.key); }
-    if (locked(ap) || !ap.items?.length) return askMessage({ name: ap.room }, ap, ap.reason, ap.key);
+    if (act === 'back') { setTicks(id, []); return askMessage({ name: ap.room }, ap, ap.reasons, ap.key); }
+    if (locked(ap) || !ap.items?.length) return askMessage({ name: ap.room }, ap, ap.reasons, ap.key);
     if (act === 'pick') return pickView(id, ap, a);
     if (a !== markOf(ap)) { setTicks(id, []); return pickView(id, ap, 0, '清單啱啱變咗，請再揀。'); }
     if (act === 'it') {
@@ -431,7 +438,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
           if (!ap) throw new Error('已經處理咗或者過期');
           const yes = yn === 'y';
           // Checked again here: a button is only data, and the same limits hold however it arrives.
-          if (yes && (AT_THE_COMPUTER.test(reasonOf(ap.dir, ap.id)) || (ap.items?.length || 0) > MAX_ITEMS)) throw new Error('呢個唔可以喺 Telegram 批');
+          if (yes && (!ap.reasons || atTheComputer(ap.reasons) || (ap.items?.length || 0) > MAX_ITEMS)) throw new Error('呢個唔可以喺 Telegram 批');
           decide({ dir: ap.dir, id: ap.id, yes });
           result = yes ? '✅ 已批。個 chat 會自己繼續（部 Mac 同 Claude 要開住）。' : '❌ 已拒絕。';
         } catch (e) { result = e.message; }

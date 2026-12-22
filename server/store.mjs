@@ -83,7 +83,9 @@ export class Store {
       if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify(empty, null, 2));
     }
     const cfg = path.join(this.root, 'config.json');
-    if (!fs.existsSync(cfg)) fs.writeFileSync(cfg, JSON.stringify({ project, commander, staleHours: 2, dailyEventBudget: 300, remoteApprovals: true, created: now() }, null, 2));
+    // With the phone page or Telegram on, what a new project asks goes there too, as in the projects that were there then.
+    const onPhone = userConfig().phoneHub === true ? { approveIn: 'page' } : {};
+    if (!fs.existsSync(cfg)) fs.writeFileSync(cfg, JSON.stringify({ project, commander, staleHours: 2, dailyEventBudget: 300, remoteApprovals: true, ...onPhone, created: now() }, null, 2));
     const gi = path.join(this.root, '.gitignore');
     if (!fs.existsSync(gi)) fs.writeFileSync(gi, '# Project memory can hold private notes; commit it only on purpose.\n*\n');
     return this.config();

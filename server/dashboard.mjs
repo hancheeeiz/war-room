@@ -556,7 +556,7 @@ document.getElementById('sayBtn').onclick=async e=>{const text=say.value.trim();
   e.target.disabled=true;const body={text,...target};
   const fallback=target.answer?'war-room answer --question '+target.answer+' --text '+shq(text):'war-room call post_message '+shq(JSON.stringify({agent:'founder',to:target.to||'commander',kind:'info',text}));
   const sent=await post('/api/say',body,sayOut,fallback);
-  if(sent){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+'. It starts on it in the background.':target.answer?sent:CMD_CHAT?'Sent to '+CMD_CHAT+'. It starts by itself if that chat is open in the Claude app; otherwise when you open it.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
+  if(sent){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+(String(sent).startsWith('started')?'. It starts on it in the background.':'. It reads it in its own chat, or the next time it runs.'):target.answer?sent:CMD_CHAT?'Sent to '+CMD_CHAT+'. It starts by itself if that chat is open in the Claude app; otherwise when you open it.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
   e.target.disabled=false};
 // No browser pop-ups: the app's built-in browser and some phone browsers block confirm() silently, so the tap did
 // nothing. Approve asks on the page instead: the first tap arms the button, a second tap within 5 seconds sends.

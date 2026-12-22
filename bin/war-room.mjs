@@ -86,11 +86,12 @@ async function serve(opts = {}) {
       const commander = store.config().commander;
       let out;
       if (b.answer) return told(() => answerQuestion(store, String(b.answer), text));
+      if (!text.trim() || text.length > 8000) return { error: text.trim() ? 'Too long (max 8000 characters).' : 'Type something first.' };
       if (b.to && b.to !== commander && b.to !== 'commander') {
         if (!store.read('team').some((m) => m.name === b.to)) return { error: `No team member ${b.to}.` };
-        out = callTool(store, 'post_message', { agent: 'founder', to: String(b.to), kind: 'request', text: `From the founder: ${text}` });
+        // Its own chat is woken for this when it is open; no copy is started beside it.
+        out = founderSays(store, `From the founder: ${text}`, { to: String(b.to) });
       } else {
-        if (!text.trim() || text.length > 8000) return { error: text.trim() ? 'Too long (max 8000 characters).' : 'Type something first.' };
         out = founderSays(store, `Founder: ${text}`);
         if (!out.error) autoRemember(store, { kind: 'idea', text, source: 'founder' });
       }
@@ -890,8 +891,9 @@ If macOS asks to let it use your project folder, choose Allow.`);
     break;
   }
   case 'hook-wake': {
-    // Beside a chat that has stopped: wait for the founder's yes or answer to what it asked (and, for the commander, for
-    // anything they write from the phone), then wake it (exit code 2).
+    // Beside a chat that has stopped: wait for the founder's yes or answer to what it asked (for the commander, also for
+    // anything they write from the phone and for its team; for a team member's chat, for its next task), then wake it
+    // (exit code 2).
     // Members the war room started itself are restarted by the approval instead.
     if (process.env.WAR_ROOM_AGENT) break;
     try {

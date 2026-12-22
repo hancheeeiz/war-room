@@ -4,12 +4,12 @@ import path from 'node:path';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
 import { createDebate, launchDebate, runStatus, startWorker, stoppedWorkers } from './agents.mjs';
 import { inboxCounts, oldOpenWork, outsideTeam, tidyInbox } from './engine.mjs';
-import { beat, blockedOnly, blocker, isReady, mayStartCli, resultsText, sameFiles } from './relay.mjs';
+import { CALL, beat, blockedOnly, blocker, dutyOf, isReady, mayStartCli, resultsText, sameFiles } from './relay.mjs';
 import { installedSkills, matchSkills, searchCatalogue, skillsText, suggest } from './skills.mjs';
 import { firstHeading, readShelfItem, resolveShelfPath } from './shelf.mjs';
 import { starterRules } from './starter-rules.mjs';
 import { STANDING_KINDS, standingSign } from './standing.mjs';
-import { address, chatList, findChat, pastDue, setCommanderChat } from './chats.mjs';
+import { address, chatList, findChat, liveChat, pastDue, setCommanderChat } from './chats.mjs';
 import { upkeep, upkeepText } from './upkeep.mjs';
 import { MEMORY_KINDS, likeness, nextId, now, overlap, sameTopic, sign, verify, words } from './store.mjs';
 import { coveredBy } from './deletes.mjs';
@@ -968,6 +968,8 @@ function autoStart(store, t) {
   if (holding) return `Not started yet: ${t.agent} waits for ${holding.id} (${holding.agent}), which is working on the same files. It starts when that is reported.`;
   const member = store.read('team').find((m) => m.name === t.agent);
   if (!member) return `Not started: ${t.agent} is not on the team. hire it, then start_worker, so the work does not sit open.`;
+  const live = !dutyOf(store, t.agent) && liveChat(store, t.agent);
+  if (live) return `${t.agent}'s own chat ("${live.title || live.name}") is open: it is woken for this, or takes it when it stops.`;
   if (!mayStartCli(store, t.agent)) return member.use === 'app' ? `${t.agent} works in an app the founder opens; it takes this from wait_for_work.` : `${t.agent} is on duty; it takes this from wait_for_work.`;
   const last = store.read('runs').filter((r) => r.name === t.agent).pop();
   if (last && runStatus(last) === 'running') return `${t.agent} is already running and will take it.`;
@@ -1008,7 +1010,7 @@ export function claimNext(store, agent, { onDuty = false } = {}) {
       return { task: null, text: waits ? `Your task ${waits.id} waits for ${waits.after} ${waits.review ? 'to report' : 'to be verified'} first. Stop now (or, on duty, call wait_for_work); it comes to you when it is your turn.` : 'No task for you. Wait for the commander or post_message to it.' };
     }
     const fresh = t.status !== 'claimed';
-    if (fresh) { t.status = 'claimed'; t.claimed = now(); store.log({ agent, event: 'claim', id: t.id }); }
+    if (fresh) { t.status = 'claimed'; t.claimed = now(); delete t.wokeFor; store.log({ agent, event: 'claim', id: t.id }); }
     t.heldBy = onDuty ? 'duty' : 'chat';
     return { task: t, fresh, text: packetText(t, goals, memory, tasks) };
   });
@@ -1164,6 +1166,12 @@ TOOLS.push(
     run: (store, a) => {
       needCommander(store, a.agent);
       const member = store.read('team').find((m) => m.name === a.name);
+      const live = !dutyOf(store, a.name) && liveChat(store, a.name);
+      if (live) {
+        const called = store.update('tasks', (tasks) => tasks.filter((t) => t.agent === a.name && ['open', 'rejected'].includes(t.status)).map((t) => { t.wokeFor = CALL; return t.id; }));
+        if (!called.length) throw new Refused(`${a.name} has no open task beside what it may be working on. Its own chat ("${live.title || live.name}") is open and is woken for a new one (create_task).`);
+        return { called, next: `${a.name}'s own chat ("${live.title || live.name}") is open, so no copy was started: it is woken for this, or takes it when it stops. Its report arrives in your inbox.` };
+      }
       if (!mayStartCli(store, a.name)) throw new Refused(member?.use === 'app' ? `${a.name} works in an app the founder opens; ask the founder to open it and say "stand by as ${a.name}".` : `${a.name} is on duty in ${store.read('duty')[a.name]?.via || 'an app'}; it takes its work from wait_for_work. Starting a copy would do the work twice.`);
       const run = startWorker(store, { name: a.name, agent: a.use || member?.use || 'claude', model: a.model || member?.model });
       return { run, next: `Worker ${a.name} is running (${run.id}). Its report arrives in your inbox; you do not need to check on it.` };

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { commanderBrain, recipes, runStatus, startWorker, wakeCommander, which } from './agents.mjs';
+import { teamCalls } from './chats.mjs';
 import { now, userDir } from './store.mjs';
 import { blockedOnly, isReady, mayStartCli } from './relay.mjs';
 import { searchCatalogue, suggest } from './skills.mjs';
@@ -63,7 +64,13 @@ export function lastTouched(t) {
   return [t.created, t.reassigned, h].filter(Boolean).sort().pop() || '';
 }
 
-function sweepCutoff(store) {
+// The same for one task among the others: also when it was checked, and when the step it waits for was done.
+export function lastChange(t, tasks) {
+  const before = t.after && tasks.find((x) => x.id === t.after);
+  return [lastTouched(t), t.verification?.date, before?.verification?.date, t.review && before?.report?.date].filter(Boolean).sort().pop() || '';
+}
+
+export function sweepCutoff(store) {
   const d = new Date(Date.now() - num(store.config().sweepDays, 3) * 86400e3);
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -170,14 +177,20 @@ export async function autoFindSkills(store) {
 }
 
 // ── The morning commander run ────────────────────────
+const MORNING = [
+  'Reports waiting: re-run each done check yourself, then verify_task (accept or reject with what you re-ran).',
+  'Messages: act on each, then close it with read_messages close=[ids] and a one-line plain reply.',
+  'Plans without dates: call set_plan again with the same milestones and a realistic due date for each (inside the goal\'s deadline if it has one).',
+  'Tasks still assigned to you: reassign_task each to the right team member (hire one if no role fits).',
+  'Old open work: for each, reassign_task to restart it if it still matters; if it no longer fits the plan, remember kind "todo" naming the task and why, so the founder sees it.',
+  'Open work with nobody on it: start_worker for each.',
+];
+export const morningSteps = (from = 1) => MORNING.slice(from - 1).map((s, i) => `${i + 1}. ${s}`).join('\n');
+export const morningAt = (cfg) => (/^\d{2}:\d{2}$/.test(cfg.morningAt || '') ? cfg.morningAt : '08:00');
+
 export function morningPrompt(name) {
   return `You are "${name}", the war-room commander, started by the war room's morning run. The founder is not here; do not wait for them. Call war_room_brief with agent "${name}", then read_messages. Work the brief top to bottom, routing, never building:
-1. Reports waiting: re-run each done check yourself, then verify_task (accept or reject with what you re-ran).
-2. Messages: act on each, then close it with read_messages close=[ids] and a one-line plain reply.
-3. Plans without dates: call set_plan again with the same milestones and a realistic due date for each (inside the goal's deadline if it has one).
-4. Tasks still assigned to you: reassign_task each to the right team member (hire one if no role fits).
-5. Old open work: for each, reassign_task to restart it if it still matters; if it no longer fits the plan, remember kind "todo" naming the task and why, so the founder sees it.
-6. Open work with nobody on it: start_worker for each.
+${morningSteps()}
 Ask the founder at most one question (ask_founder, plain words, with your suggested answer), only if memory does not answer it. Finish with remember kind "fact": "Morning run <date>: <what you did, one line>". Never push, deploy, publish, delete data or spend money.`;
 }
 
@@ -206,8 +219,7 @@ export function morningRun(store, { force = false } = {}) {
   const cfg = store.config();
   if (cfg.morningRun === false && !force) return null;
   if (!store.read('goals').some((g) => g.status === 'active') && !force) return null;
-  const at = /^\d{2}:\d{2}$/.test(cfg.morningAt || '') ? cfg.morningAt : '08:00';
-  if (!force && now().slice(11, 16) < at) return null;
+  if (!force && now().slice(11, 16) < morningAt(cfg)) return null;
   if (!force && store.readLog(100000).some((e) => e.event === 'morning_run' && e.at?.startsWith(today()))) return null;
   const need = commanderNeeds(store);
   if (!need.length && !force) return null;
@@ -229,7 +241,7 @@ export function morningRun(store, { force = false } = {}) {
 export function commanderCall(store) {
   const cfg = store.config();
   if (cfg.autoCommander === false || cfg.commanderWake === false) return null;
-  const waiting = store.read('messages').filter((m) => m.open && m.to === cfg.commander && m.from !== 'founder' && ['handoff', 'conflict', 'problem', 'question', 'request'].includes(m.kind));
+  const waiting = teamCalls(store);
   if (!waiting.length) return null;
   const log = store.readLog(100000);
   const wakes = log.filter((e) => e.event === 'commander_wake' && e.at?.startsWith(today()));

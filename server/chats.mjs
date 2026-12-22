@@ -276,8 +276,8 @@ export const busy = (rec) => rec?.state === 'working' && Date.now() - (rec.lastM
 
 // 'working': it reads them when it stops · 'listening': it is idle and is woken · 'unsure': it began a turn, but nothing
 // was seen of it for a while (one long step, or the turn broke off) · 'asleep': somebody has to write in it first.
-export function chatReach(store, id) {
-  const rec = store.read('chats')[chatId(id)];
+export const chatReach = (store, id) => reachOf(store.read('chats')[chatId(id)]);
+function reachOf(rec) {
   if (!rec || rec.state === 'ended') return 'asleep';
   if (busy(rec)) return 'working';
   if (waits(rec)) return 'listening';
@@ -414,6 +414,24 @@ export function namesOf(store, chat) {
   const { commander, commanderChat: boss } = store.config();
   if (chat.id === boss) return [...new Set([commander, 'commander', chat.name].filter(Boolean))];
   return [...new Set([chat.name, chat.as].filter((n) => n && ![commander, 'commander', 'founder', 'all'].includes(n)))];
+}
+
+// The name a chat takes tasks under, if any: the one it was given, or the one it calls itself when that is on the team.
+export function workName(store, chat) {
+  const [name] = chat.name ? [chat.name] : namesOf(store, chat).filter((n) => store.read('team').some((m) => m.name === n));
+  return (chat.id !== store.config().commanderChat && name) || null;
+}
+
+// The founder's own open chat that takes this member's tasks: it is woken for them, so no copy may run beside it.
+export function liveChat(store, name) {
+  if (name === store.config().commander) return null;
+  return Object.values(store.read('chats')).find((c) => !c.background && [c.name, c.as].includes(name) && workName(store, c) === name && reachOf(c) !== 'asleep') || null;
+}
+
+// What the team wrote to the commander that needs a decision (not info, not the daily summary).
+export function teamCalls(store) {
+  const { commander } = store.config();
+  return store.read('messages').filter((m) => m.open && m.to === commander && m.from !== 'founder' && ['handoff', 'conflict', 'problem', 'question', 'request'].includes(m.kind));
 }
 
 // Messages that should reach this chat at its next turn: to its war-room name or its id, and for the commander's chat

@@ -3,7 +3,7 @@
 // next task or message the moment one is ready, with the results of the steps before it. A review step can send work
 // back to the step before; a pass moves the chain on. Nothing here starts a process: it only decides who is ready.
 import { now } from './store.mjs';
-import { commanderChat } from './chats.mjs';
+import { commanderChat, liveChat } from './chats.mjs';
 
 // A step is ready when the step it waits for is checked, or, for a review step, as soon as that step reports.
 export function isReady(t, tasks) {
@@ -37,14 +37,15 @@ export function dutyOf(store, name) {
   return working && age < 180 * MIN ? { ...d, age, working: true } : null;
 }
 
-// Whether the war room may start a background (command-line) copy of this role: not while its app chat is on duty,
-// and never for a role the commander marked as app-only (use: "app").
+// Whether the war room may start a background (command-line) copy of this role: not while its app chat is on duty or
+// its own chat is open (that one is woken instead, see wake.mjs), and never for a role the commander marked as app-only
+// (use: "app").
 export function mayStartCli(store, name) {
   // The founder's own commander chat is around: never start a second, background commander next to it.
   if (name === store.config().commander && commanderChat(store)) return false;
   const m = store.read('team').find((x) => x.name === name);
   if (m?.use === 'app') return false;
-  return !dutyOf(store, name);
+  return !dutyOf(store, name) && !liveChat(store, name);
 }
 
 export function dutyList(store) {
@@ -115,6 +116,15 @@ export function blocker(t, tasks) {
   if (t.review) return null;
   return tasks.find((x) => x.status === 'claimed' && !x.review && x.agent !== t.agent && sameFiles(t, x)) || null;
 }
+
+// What this member could take now, in the order it would get it: sent-back work first, nothing that waits for another
+// step or shares files with work in progress.
+export function takeable(name, tasks) {
+  const mine = tasks.filter((t) => t.agent === name);
+  return [...mine.filter((t) => t.status === 'rejected'), ...mine.filter((t) => t.status === 'open' && isReady(t, tasks))].filter((t) => !blocker(t, tasks));
+}
+// task.wokeFor: the state its chat was last woken for, or this: call the chat (again), whatever the state.
+export const CALL = 'call';
 
 // For a member with nothing in hand: when every task it could take now is held back, the one holding back the first.
 export function blockedOnly(name, tasks) {

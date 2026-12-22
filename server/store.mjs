@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { keepCopy, load, tellDamaged } from './shared.mjs';
 
 const FILES = { memory: [], 'memory-archive': [], goals: [], tasks: [], messages: [], approvals: [], runs: [], debates: [], team: [], shelf: [], addons: [], duty: {}, progress: {}, skills: [], chats: {} };
 
@@ -104,18 +105,33 @@ export class Store {
     return readJson(path.join(this.root, 'config.json'), {});
   }
 
+  // A file that was cut off (a crash, a full disk) is read from its daily copy, and put aside at the next change.
+  look(name) {
+    const was = load(path.join(this.root, `${name}.json`), FILES[name] ?? []);
+    // What was decided after the copy is not known any more: no yes comes back to life out of it.
+    if (was.damaged && name === 'approvals') for (const a of was.data) if (a?.status === 'approved' && a.type !== 'rule') Object.assign(a, { status: 'expired', expired: now(), note: 'the file was damaged' });
+    return was;
+  }
+
   read(name) {
-    return readJson(path.join(this.root, `${name}.json`), FILES[name]);
+    try { return this.look(name).data; } catch { return structuredClone(FILES[name]); }
   }
 
   // Read-modify-write under a lock so two agents never overwrite each other.
   update(name, fn) {
-    return this.locked(() => {
-      const data = this.read(name);
-      const result = fn(data);
-      writeJson(path.join(this.root, `${name}.json`), data);
+    let damaged;
+    let copyMs;
+    const out = this.locked(() => {
+      const file = path.join(this.root, `${name}.json`);
+      const was = this.look(name);
+      const result = fn(was.data);
+      copyMs = keepCopy(file, was);
+      writeJson(file, was.data);
+      damaged = was.damaged;
       return result;
     });
+    if (damaged) tellDamaged(name, copyMs, { name: this.config().project || path.basename(path.dirname(this.root)), root: this.root });
+    return out;
   }
 
   log(event) {

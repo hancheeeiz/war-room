@@ -88,6 +88,32 @@ test('a file with no copy, of the wrong shape or not readable is never just over
   assert.equal(updateShared('a.json', [], (list) => list.length), 1, 'and the lock is free again');
 });
 
+test('a cut-off file of one project goes on from its copy too, is kept, and is told once', () => {
+  fresh();
+  const { store } = project('Shop');
+  const file = (name) => path.join(store.root, name);
+  const texts = () => store.read('memory').map((m) => m.text);
+  const add = (text) => store.update('memory', (all) => { all.push({ id: `m${all.length + 1}`, kind: 'rule', text, status: 'active' }); });
+  for (const text of ['One', 'Two']) add(text);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file('memory.json.bak'), 'utf8')), [], 'the first copy of the day');
+  fs.copyFileSync(file('memory.json'), file('memory.json.bak'));
+  const cut = '[{"id":"m1","kind":"ru';
+  fs.writeFileSync(file('memory.json'), cut);
+  assert.deepEqual(texts(), ['One', 'Two']);
+  assert.equal(fs.readFileSync(file('memory.json'), 'utf8'), cut, 'reading changes nothing');
+  for (const text of ['Three', 'Four']) add(text);
+  assert.deepEqual(texts(), ['One', 'Two', 'Three', 'Four']);
+  const kept = fs.readdirSync(store.root).filter((f) => f.startsWith('memory.json.damaged-'));
+  assert.deepEqual(kept.map((f) => fs.readFileSync(file(f), 'utf8')), [cut]);
+  const told = () => goalNews().filter((x) => x.kind === 'line').map((x) => x.text);
+  assert.equal(told().length, 1);
+  assert.match(told()[0], /^🩹 【Shop】「記憶」個檔案壞咗，已經用返 .*\d\d:\d\d 嘅副本/);
+  // A yes in the copy may have been used, or taken back, after the copy was made.
+  fs.writeFileSync(file('approvals.json.bak'), JSON.stringify([{ id: 'a1', type: 'command', status: 'approved' }, { id: 'a2', type: 'command', status: 'pending' }]));
+  fs.writeFileSync(file('approvals.json'), '[{');
+  assert.deepEqual(store.read('approvals').map((a) => a.status), ['expired', 'pending']);
+});
+
 test('the good copy is made once a day', () => {
   fresh();
   const add = (x) => updateShared('a.json', [], (list) => { list.push(x); });

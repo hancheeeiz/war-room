@@ -390,7 +390,7 @@ switch (cmd) {
       if (!rule) { console.log(`No rule ${id} for all projects that is ${on ? 'off' : 'on'}.`); process.exitCode = 1; break; }
       console.log(`${rule.id} [${rule.kind}] ${rule.text}`);
       if (!rest.includes('--yes')) { console.log(`Add --yes to switch it ${on ? 'on' : 'off'} for every project.`); break; }
-      switchBrainRule(id, on);
+      if (!switchBrainRule(id, on)) { console.log(`${id} was not switched: you never confirmed these words on this computer. Write it as a new rule.`); process.exitCode = 1; break; }
       console.log(`It is now ${on ? 'on' : 'off'} for every project. Chats that start from now on ${on ? 'follow it' : 'no longer get it'}.`);
       break;
     }
@@ -549,8 +549,8 @@ If macOS asks to let it use your project folder, choose Allow.`);
     // The phone page: every war room on this computer, on one page. The engine runs it when `phone --on` was done.
     // Telegram runs beside the page and does nothing until the founder has set it up.
     const tg = await import('../server/telegram.mjs');
-    const { overview, decide, answer, goal, sayTo: say, thread: news, advise, addRule, describe } = await import('../server/hub.mjs');
-    tg.telegramBot({ overview, decide, answer, goal, say, news, advise, addRule, describe, main: () => registered().map((p) => p.dir) }).run();
+    const { overview, decide, answer, goal, sayTo: say, thread: news, advise, addRule, describe, remembered, changeMemory } = await import('../server/hub.mjs');
+    tg.telegramBot({ overview, decide, answer, goal, say, news, advise, addRule, describe, remembered, changeMemory, main: () => registered().map((p) => p.dir) }).run();
     try { await startHub({ port: Number(flag('port', HUB_PORT)) }); } catch (e) { console.error(e.code === 'EADDRINUSE' ? `Port ${HUB_PORT} is busy: the phone page is probably already running.` : e.message); process.exit(1); }
     console.log(`${now()} phone page on port ${flag('port', HUB_PORT)}`);
     break;

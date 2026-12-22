@@ -237,6 +237,81 @@ test('what a project is stands under its name, and the founder can write it ther
   assert.match(p.main(), /未有介紹/);
 });
 
+test('記住咗啲乜: closed until opened, searched without losing the keyboard, and each item can go and come back', async () => {
+  let view = { items: [], more: 0, removed: [] };
+  let refuse = false;
+  const p = page({ reply: (url) => (url.startsWith('/api/memory?t=k') && !refuse ? view : refuse ? { error: '搵唔到呢樣嘢。' } : { ok: true }) });
+  const until = async (f) => { while (!f()) await new Promise((r) => { setImmediate(r); }); };
+  const list = p.node('memlist');
+  const read = () => p.sent.filter(([u, b]) => u.startsWith('/api/memory') && !b).map(([u]) => decodeURIComponent(u));
+  const tap = (dataset) => { const b = { dataset }; p.on.click({ target: { closest: (s) => (s === 'button[data-mem]' ? b : null) } }); return b; };
+  p.take([project('Shop')]);
+  p.run("tab='projects';open='Shop';draw()");
+  assert.match(p.main(), /▸ 記住咗啲乜/);
+  assert.doesNotMatch(p.main(), /memlist|關於我/);
+  assert.equal(read().length, 0, 'nothing is read before it is opened');
+  const item = (id, more) => ({ dir: '/Shop', id, project: 'Shop', kind: '待辦', text: `<b>${id}`, who: '你講', date: '2026-12-01', times: 1, ...more });
+  view = { items: [item('m1', { ticks: true }), item('m2', { kind: '問題', who: 'w', times: 5, old: true })], more: 3, removed: [item('m3', { removed: '唔要咗', back: true }), item('m4', { removed: '已經唔用', back: false })] };
+  tap({ mem: 'toggle' });
+  await until(() => /仲有 3 樣/.test(list.innerHTML));
+  assert.deepEqual(read(), ['/api/memory?t=k&project=Shop']);
+  assert.ok(!list.innerHTML.includes('<b>m1'));
+  assert.deepEqual([...list.innerHTML.matchAll(/data-mem="(\w+)" data-dir="\/Shop" data-id="(\w+)"/g)].map((m) => m.slice(1).join()), ['done,m1', 'forgotten,m1', 'forgotten,m2', 'active,m3']);
+  assert.match(list.innerHTML, /問題 · w · 2026-12-01 · 出現咗 5 次 · 舊嘢/);
+
+  tap({ mem: 'forgotten', dir: '/Shop', id: 'm1' });
+  view = { ...view, more: 0, items: [] };
+  await until(() => /未記住任何嘢/.test(list.innerHTML));
+  assert.deepEqual(p.sent.find(([, b]) => b)[1], { dir: '/Shop', id: 'm1', status: 'forgotten' });
+  refuse = true;
+  const b = tap({ mem: 'active', dir: '/Shop', id: 'm3' });
+  await until(() => /搵唔到呢樣嘢/.test(list.innerHTML));
+  assert.equal(b.disabled, false);
+  refuse = false;
+
+  // Typing in the search box: an update does not take it away, and only the last words are looked up.
+  const box = { dataset: { find: '1' }, value: '付' };
+  const type = () => p.on.input({ target: { closest: (s) => (s === 'input[data-find]' ? box : null) } });
+  p.document.activeElement = box;
+  type();
+  box.value = '付款';
+  type();
+  p.take([project('Shop'), project('New')]);
+  p.document.activeElement = null;
+  for (const { fn } of p.later.slice(-2)) fn();
+  assert.deepEqual(read().slice(-1), ['/api/memory?t=k&project=Shop&q=付款']);
+  assert.ok(!read().some((u) => u.endsWith('q=付')));
+  p.run('draw()');
+  assert.match(p.main(), /data-find="1"[^>]*value="付款"/);
+  p.run("tab='today';draw();tab='projects';draw()");
+  assert.doesNotMatch(p.main(), /memlist/, 'left and came back: closed');
+});
+
+test('關於我 stands above the projects, is written there, and a refusal keeps the words', async () => {
+  let out = { error: '太長' };
+  const p = page({ reply: (url) => (url.startsWith('/api/memory') ? { items: [], more: 0, removed: [], about: '我<b>' } : out) });
+  const until = async (f) => { while (!f()) await new Promise((r) => { setImmediate(r); }); };
+  const tap = (how, card) => p.on.click({ target: { closest: (s) => (s === 'button[data-mem]' ? { dataset: { mem: how }, closest: () => card } : null) } });
+  p.take([project('Shop')]);
+  p.run("tab='projects';draw()");
+  assert.doesNotMatch(p.main(), /data-mem="write"/, 'not before the text is here, or it would be overwritten unseen');
+  await until(() => p.node('about').innerHTML);
+  assert.match(p.node('about').innerHTML, /我&lt;b&gt;[\s\S]*data-mem="write"/);
+  tap('write');
+  assert.match(p.main(), /關於我[\s\S]*<textarea rows="8" data-w="about">我&lt;b&gt;<\/textarea>[\s\S]*每個做到邊/);
+  const err = {};
+  const card = { querySelector: (s) => (s === 'textarea' ? { value: ' 我係阿明 ' } : err) };
+  tap('save', card);
+  await until(() => err.textContent);
+  assert.equal(err.textContent, '太長');
+  assert.match(p.main(), /textarea/);
+  out = { ok: true };
+  tap('save', card);
+  await until(() => !p.main().includes('textarea'));
+  assert.deepEqual(p.sent.filter(([u]) => u.startsWith('/api/profile')).at(-1)[1], { text: '我係阿明' });
+  assert.match(p.main(), /我係阿明/);
+});
+
 test('a project has its own box: its name goes with the words, and half a line is not carried to another', async () => {
   let ok = false;
   const p = page({ reply: () => (ok ? { ok: true } : { error: '唔得' }) });

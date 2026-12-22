@@ -269,4 +269,13 @@ test('the hub itself: a rule confirmed in Telegram holds, for the project last s
   assert.match(await rule('用中文答', '所有項目'), /✅ 記低咗（所有項目）/);
   assert.deepEqual([texts(blog), texts(shop)], [['用中文答', '掣用藍色'], ['用中文答']]);
   assert.equal(blog.read('approvals').length + shop.read('approvals').length, 0);
+
+  // And what is remembered can be read and taken out there, the rule for one project too.
+  updates.push({ update_id: id += 1, message: { from: { id: 7 }, chat: { id: 7 }, text: '記憶 Blog' } });
+  const list = () => messages.find((m) => m.text.startsWith('🧠'));
+  await until(list);
+  assert.match(list().text, /1\. 【Blog】規矩：掣用藍色/);
+  updates.push({ update_id: id += 1, callback_query: { id: 'q', from: { id: 7 }, data: list().markup.inline_keyboard[0][0].callback_data, message: { message_id: list().id, chat: { id: 7 }, text: list().text } } });
+  await until(() => list().text.includes('停咗'));
+  assert.deepEqual(texts(blog), ['用中文答']);
 });

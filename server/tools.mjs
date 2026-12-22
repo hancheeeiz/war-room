@@ -1,6 +1,6 @@
 // War room tools. The MCP server and the CLI both call these, so every agent sees the same rules.
-import { CARD_MOST, FROM_FOUNDER, RULE_MOST, addBrainRule, brainBrief, brainRules, logUsage, projectName, rememberEverywhere, sharedMemory, writeCard } from './brain.mjs';
-import { allMemory, covers, isRule, newestFirst, projectNames, ruleInForce, rulePayload, rulesInForce, search } from './memory.mjs';
+import { CARD_MOST, FROM_FOUNDER, RULE_MOST, addBrainRule, brainBrief, brainRules, logUsage, projectName, rememberEverywhere, saidByFounder, sharedMemory, writeCard } from './brain.mjs';
+import { TICKED, allMemory, bringBack, covers, isRule, locate, newestFirst, projectNames, ruleInForce, rulePayload, rulesInForce, search, setMemory, tidy, twins } from './memory.mjs';
 import path from 'node:path';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
 import { createDebate, launchDebate, runStatus, startWorker, stoppedWorkers } from './agents.mjs';
@@ -62,9 +62,17 @@ export function founderSays(store, text, { to, answer, asked, goal, words } = {}
 export function autoRemember(store, { kind, text, source, tags = [] }) {
   if ((source === FROM_FOUNDER ? SECRET.test(text) : agentSecret(text))) text = '[not stored: looked like a password, key or card number]';
   return store.update('memory', (memory) => {
-    const item = { id: nextId(memory, 'm'), kind, text, date: now(), source, tags, status: 'active' };
-    memory.push(item);
-    store.log({ agent: source, event: { idea: 'new_idea', todo: 'new_todo' }[kind] || 'problem', id: item.id, text });
+    // The same again is the same item, counted.
+    let item = memory.find((m) => m.kind === kind && m.status === 'active' && sameText(m.text, text));
+    if (item) {
+      Object.assign(item, { times: (item.times || 1) + 1, last: now(), tags: [...new Set([...(item.tags || []), ...tags])] });
+      // Told by a chat first and now by the founder: it is the founder's from here on.
+      if (saidByFounder({ source }) && !saidByFounder(item)) item.source = source;
+    } else {
+      item = { id: nextId(memory, 'm'), kind, text, date: now(), source, tags, status: 'active' };
+      memory.push(item);
+    }
+    store.log({ agent: source, event: { idea: 'new_idea', todo: 'new_todo' }[kind] || 'problem', id: item.id, text, ...(item.times && { times: item.times }) });
     return item;
   });
 }
@@ -94,6 +102,18 @@ function toReplace(memory, id, forRule = false) {
   if (forRule && old.status !== 'active') throw new Refused(`${id} is not in force ("${old.status}"), so there is nothing to replace. Leave replaces out.`);
   if (!forRule && isRule(old) && ['active', 'proposed'].includes(old.status)) throw new Refused(`${id} is a rule. Only a new rule can take its place, once the founder confirms it: kind rule or never, with replaces ${id}.`);
   return old;
+}
+
+// A chat says that a to-do or an idea is finished. What the founder decided or prefers is not a chat's to take away.
+function tickOff(store, a) {
+  if (!TICKED.includes(a.kind)) throw new Refused('done goes with kind todo or idea.');
+  const place = locate(store, a.done);
+  const m = place?.where.read('memory').find((x) => x.id === place.id);
+  if (!m) throw new Refused(`No memory item ${a.done} in this project.`);
+  if (!TICKED.includes(m.kind)) throw new Refused(`${a.done} is a ${m.kind}. A chat can only mark a to-do or an idea as done; anything else only the founder takes out of memory.`);
+  if (m.status !== 'active') throw new Refused(`${a.done} is already "${m.status}".`);
+  const also = [store, ...twins(store).map((p) => p.store)].filter((s) => s.root !== place.where.root);
+  return { done: true, item: setMemory(place.where, m.id, 'done', { by: a.agent, how: a.text.slice(0, 300), also }) };
 }
 
 // Older items in force that seem to be about the same thing, and what to do about them.
@@ -312,6 +332,8 @@ export function ensureToday(store) {
 export function dailyCheck(store, { force = false } = {}) {
   ensureToday(store);
   tidyInbox(store);
+  // Before the checks below: a project with nothing planned grows old memory too. Its failure stops nothing here.
+  try { tidy(store); } catch (e) { console.error(`tidy: ${e.message}`); }
   const d = today();
   if (!force && store.readLog(100000).some((e) => e.event === 'daily_check' && e.at?.startsWith(d))) return null;
   const tasks = store.read('tasks');
@@ -542,7 +564,7 @@ function packetText(t, goals, memory, tasks = [], longest = Infinity) {
     skillsText(t.skills),
     resultsText(t, tasks),
     t.review ? `This is a review step: check the work of ${t.after} against its done check and the goal. In report_done set verdict "pass" or "fail"; on fail, say exactly what to change in summary (it goes back to that step).` : null,
-    ...[...rules, ...extra].map((m) => clip(`- relevant ${m.kind} [${m.id}]${m.status === 'replaced' ? ' (replaced since)' : ''}: ${m.text}`, longest / 2)),
+    ...[...rules, ...extra].map((m) => clip(`- relevant ${m.kind} [${m.id}]${{ replaced: ' (replaced since)', done: ' (done)' }[m.status] || ''}: ${m.text}`, longest / 2)),
     'Say where you are as you go: progress with one short line at each step (the founder watches the step board). When finished: report_done with the evidence (command output, file, screenshot path) and files (what you made or changed, so the next step can open them). The commander verifies before it counts.',
   ].filter(Boolean).join('\n');
   return longest === Infinity ? text : text.split('\n').map((l) => clip(l, longest)).join('\n');
@@ -583,6 +605,7 @@ export const TOOLS = [
         keepBoth: { type: 'boolean', description: 'Store even though similar items exist.' },
         everywhere: { type: 'boolean', description: 'True when this is about the founder or all their projects, so chats in other projects know it too (kind fact, pref, decision, rule or never). A rule for all projects is only proposed: it holds once the founder confirms it.' },
         about: { type: 'string', enum: ['project'], description: `With kind fact, when the text says what this project is and for whom: it becomes the project's card, which the founder reads and other chats see. One line in Traditional Chinese, at most ${CARD_MOST} characters. What the founder wrote there stays.` },
+        done: str('Id of a to-do or idea that is finished. With kind todo or idea; text then says in one line how it was finished. It leaves the list; the founder can bring it back.'),
       },
       required: ['agent', 'kind', 'text'],
     },
@@ -596,6 +619,8 @@ export const TOOLS = [
         const card = writeCard(projectName(store), a.text, 'chat');
         return card.by === 'founder' ? { stored: false, next: 'The founder wrote this card themselves, so it stays as it is.', card } : { stored: true, card };
       }
+      if (a.done) return tickOff(store, a);
+      if (a.replaces) bringBack(a.everywhere ? 'brain' : store, a.replaces);
       const isNewRule = ['rule', 'never'].includes(a.kind);
       if (a.everywhere && !isNewRule) {
         if (!['fact', 'pref', 'decision'].includes(a.kind)) throw new Refused('Only a fact, pref, decision or rule can be shared with every project.');
@@ -639,7 +664,7 @@ export const TOOLS = [
   },
   {
     name: 'recall',
-    description: 'Search the long-term memory before asking the founder anything: this project (all its folders) and what all projects share. Returns the active items that fit best first, with replaced history on request. "from" marks an item kept somewhere else. project "*" also searches the decisions, preferences and facts of every other project.',
+    description: 'Search the long-term memory before asking the founder anything: this project (all its folders) and what all projects share. Returns the active items that fit best first, with history (replaced, done) on request. "archived" marks an old one nobody touched for months. "from" marks an item kept somewhere else. project "*" also searches the decisions, preferences and facts of every other project.',
     inputSchema: { type: 'object', properties: { query: str('What you want to know.'), kinds: strList('Limit to these kinds.'), project: str('Also search this other project, by name, or "*" for all of them.'), includeReplaced: { type: 'boolean' } }, required: ['query'] },
     run: (store, a) => {
       const names = projectNames();

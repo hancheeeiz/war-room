@@ -124,7 +124,7 @@ const unseen = (m) => (m.voice || m.audio || m.video_note || m.video ? '聽唔�
 
 // The buttons that stay under the typing box, so nothing has to be typed or remembered.
 const KEYS = { list: '📋 等我批', status: '👀 做緊乜', today: '☀️ 今日', mode: '🔔 提醒' };
-const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」\n有 chat 問你嘢會送嚟呢度：撳掣，或者回覆嗰條訊息，就係答佢。';
+const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」\n睇記住咗啲乜：「記憶」\n有 chat 問你嘢會送嚟呢度：撳掣，或者回覆嗰條訊息，就係答佢。';
 const KEYBOARD = { keyboard: [[{ text: KEYS.list }, { text: KEYS.status }], [{ text: KEYS.today }, { text: KEYS.mode }]], resize_keyboard: true, is_persistent: true };
 
 // Half of an emoji at a cut makes Telegram refuse the whole message.
@@ -143,10 +143,11 @@ function pieces(text) {
 
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
 // addRule({text,scope,project}) saves a rule the founder confirmed with a button; describe({project,text}) saves what a
-// project is; answer({dir,kind,id,text}) and goal({dir,id,choice}) settle something in "waiting". These four return the
-// line the founder reads
+// project is; answer({dir,kind,id,text}) and goal({dir,id,choice}) settle something in "waiting"; changeMemory({dir,id,
+// status}) takes something out of memory or back. These five return the line the founder reads. remembered({project,q,
+// most,refs}) gives what is remembered
 const none = () => { throw new Error('唔支援。'); };
-export function telegramBot({ overview, decide, say, answer = none, goal = none, idle = idleSeconds, main = () => [], addRule = none, describe = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
+export function telegramBot({ overview, decide, say, answer = none, goal = none, idle = idleSeconds, main = () => [], addRule = none, describe = none, remembered = none, changeMemory = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: whole(text.slice(0, 4000)), ...extra });
 
@@ -322,7 +323,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   // is not such a reply.
   async function answerReply(cfg, msg, text) {
     const to = load().replyTo?.[msg.reply_to_message?.message_id];
-    if (!to || Object.values(KEYS).includes(text) || /^\/[a-z]+$/.test(text)) return false;
+    if (!to || to.mem || Object.values(KEYS).includes(text) || /^\/[a-z]+$/.test(text)) return false;
     if (to.card) {
       let line;
       try { line = describe({ project: to.card, text }); } catch (e) { line = why(e); }
@@ -356,6 +357,35 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       }
     } catch (e) { await reply(cfg, why(e)); }
     return true;
+  }
+
+  // ── What it remembers ──
+  // "記憶", "記憶 Shop", "記憶 付款", "記憶 Shop 付款". Each message keeps which items it shows (replyTo: { mem }), so its
+  // buttons always mean what stands next to them.
+  const MEMORY = /^(?:記憶|\/memory)(?:\s*[:：]\s*|\s+|$)([\s\S]*)$/;
+  const memoryLines = (items) => ({
+    lines: items.map((m, i) => (m ? `${i + 1}. ${m.removed ? `〔${m.removed}〕` : ''}【${m.project}】${m.kind}：${short(m.text, 200)}${m.date ? `（${m.date}）` : ''}` : `${i + 1}. （搵唔返）`)),
+    reply_markup: { inline_keyboard: rowsOf(items.map((m, i) => m && (m.removed ? m.back && { text: `↩️ ${i + 1} 復原`, callback_data: `m:${i}:active` } : { text: `🗑 ${i + 1}`, callback_data: `m:${i}:forgotten` })).filter(Boolean), 4) },
+  });
+  async function showMemory(cfg, asked) {
+    const named = projects().find(({ name }) => asked.toLowerCase() === name.toLowerCase() || asked.toLowerCase().startsWith(`${name.toLowerCase()} `));
+    const q = named ? asked.slice(named.name.length).trim() : asked;
+    const { items, more } = remembered({ project: named ? named.name : '*', q, most: PAGE });
+    if (!items.length) return reply(cfg, q ? `記憶入面搵唔到「${short(q, 60)}」。` : '未記住任何嘢。');
+    const { lines, reply_markup } = memoryLines(items);
+    return reply(cfg, [`🧠 記住咗${named ? `（${named.name}）` : ''}${q ? `，同「${short(q, 60)}」有關` : ''}：`, ...lines, more ? `…仲有 ${more} 樣。打「記憶 」加個字搵。` : '', '撳 🗑 就唔再記住，之後可以復原。'].filter(Boolean).join('\n'), { reply_markup }, { mem: items.map((m) => [m.dir, m.id]) });
+  }
+  async function pressMemory(cfg, q, msg) {
+    const [, i, status] = String(q.data).split(':');
+    const refs = load().replyTo?.[msg.message_id]?.mem;
+    const toast = (text) => api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id, ...(text && { text: short(text, 150) }) }).catch(() => {});
+    if (!refs?.[i]) { await toast(); return reply(cfg, '呢張清單太舊。打「記憶」睇新嘅。'); }
+    let line;
+    try { line = changeMemory({ dir: refs[i][0], id: refs[i][1], status }); } catch (e) { await toast(); return reply(cfg, why(e)); }
+    await toast(line);
+    const { lines, reply_markup } = memoryLines(remembered({ project: '*', refs }));
+    const text = [`🧠 記憶：`, ...lines, line].join('\n');
+    return api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, text: whole(text.slice(0, 4000)), reply_markup }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
   }
 
   // Tell the founder what changed without being asked: a chat that worked a while has stopped, a chat is asking
@@ -628,6 +658,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       const show = (view) => api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, ...view, text: view.text.slice(0, 4000) }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
       const [yn, key] = String(q.data || '').split(':');
       if (yn === 'w') return void await pressWaiting(cfg, q, msg);
+      if (yn === 'm') return void await pressMemory(cfg, q, msg);
       if (yn === 'c') {
         await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
         return void await askCard(cfg, key);
@@ -711,6 +742,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       const view = statusView();
       await reply(cfg, view.text, { reply_markup: view.reply_markup });
     } else if (text === '/rule' || text === '規矩') await reply(cfg, '咁打：規矩：你想 chat 跟嘅嘢。跟住揀淨係一個項目，定係所有項目。');
+    else if (MEMORY.test(text)) await showMemory(cfg, text.match(MEMORY)[1].trim());
     else if (text === '/today' || text === '今日' || text === KEYS.today) { const view = todayView(); await reply(cfg, view.text, { reply_markup: view.reply_markup }); }
     else if (text === '/start') await reply(cfg, WELCOME, { reply_markup: KEYBOARD });
     else if (CLEAR.test(text) || text === '/clear') {
@@ -753,7 +785,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   async function menu() {
     const cfg = telegramConfig();
     if (!cfg) return;
-    await api(cfg.token, 'setMyCommands', { commands: [{ command: 'list', description: '等我批：揀邊樣准' }, { command: 'today', description: '今日重點' }, { command: 'status', description: '邊個 chat 做緊乜' }, { command: 'clear', description: '清走舊請求' }, { command: 'rule', description: '加一條規矩' }, { command: 'away', description: '出門：即時提我' }, { command: 'laptop', description: '喺電腦前：擺咗 15 分鐘先提' }, { command: 'auto', description: '自動判斷' }] }).catch((e) => console.error(e.message));
+    await api(cfg.token, 'setMyCommands', { commands: [{ command: 'list', description: '等我批：揀邊樣准' }, { command: 'today', description: '今日重點' }, { command: 'status', description: '邊個 chat 做緊乜' }, { command: 'memory', description: '記住咗啲乜，同埋唔要邊樣' }, { command: 'clear', description: '清走舊請求' }, { command: 'rule', description: '加一條規矩' }, { command: 'away', description: '出門：即時提我' }, { command: 'laptop', description: '喺電腦前：擺咗 15 分鐘先提' }, { command: 'auto', description: '自動判斷' }] }).catch((e) => console.error(e.message));
     // The buttons only appear with a message, so that message is sent once.
     if (load().keyboard === 1) return;
     try { await send(cfg, WELCOME, { reply_markup: KEYBOARD, disable_notification: isNight(clock()) }); write(stateFile(), { ...load(), keyboard: 1 }); } catch (e) { console.error(e.message); }

@@ -13,6 +13,7 @@ details{margin-top:8px}summary{color:var(--dim);font-size:13px}code{display:bloc
 .items{margin:10px 0 0;border-top:1px solid var(--line)}.item{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}.item input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--bad)}.item .s{color:var(--dim);font-size:12px}.path{overflow-wrap:anywhere}.all{color:var(--acc);font-size:13px;background:none;border:0;padding:8px 0;flex:none}
 .btns{display:flex;gap:8px;margin-top:12px}button.b{flex:1;border:0;border-radius:12px;padding:13px 8px;font-size:15px;font-weight:600;color:#14110f;background:var(--ok)}button.b.del{background:var(--bad)}button.b.no,button.b.later{background:transparent;color:var(--ink);border:1px solid var(--line)}button.b.armed{background:var(--acc)}button.b:disabled{opacity:.5}
 .ask{white-space:pre-wrap;overflow-wrap:anywhere}.ask.long{font-size:15px;font-weight:400;line-height:1.5}.own{display:flex;gap:8px;margin-top:12px}.own textarea{flex:1;min-width:0;font:inherit;background:#0e0c0b;color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px;resize:vertical}.own button.b{flex:none;padding:0 18px}.two{flex-wrap:wrap}.two button.b{flex:1 1 40%}.skip{display:block;margin:8px auto 0;background:none;border:0;color:var(--dim);font-size:14px;padding:8px}
+button.b.mini{flex:none;padding:8px 12px;font-size:13px}.find{width:100%;font:inherit;background:#0e0c0b;color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px}.mem{overflow-wrap:anywhere;white-space:pre-wrap}
 .err{color:var(--bad);font-size:13px;margin-top:6px}.row{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.row:first-child{border-top:0}.row .g{flex:1;min-width:0}.n{font-size:12px;color:var(--dim);white-space:nowrap}
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:5px}.bar b{display:block;height:100%;background:var(--acc)}.pct{font-size:20px;font-weight:600}.late{color:var(--bad);font-size:12px}
 .doing{display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-size:13px;color:var(--dim)}.doing i{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;margin-top:6px}.doing b{color:var(--ink);font-weight:500}
@@ -26,7 +27,7 @@ let data=null,later=[],armed=null,busy=false,ticks={},tab='today',open=null,live
 let drafts={},shown={},note=null,stale=false,box='',editing=null;
 const ago=ms=>{if(!ms)return '之前';const m=Math.round((Date.now()-ms)/60000);return m<1?'啱啱':m<60?m+' 分鐘前':m<1440?Math.round(m/60)+' 個鐘前':Math.round(m/1440)+' 日前'};
 const left=ms=>{const m=Math.round((ms-Date.now())/60000);return m<=0?'就嚟過期':m<60?m+' 分鐘後過期':Math.round(m/60)+' 個鐘後過期'};
-const typing=()=>[...document.querySelectorAll('#main textarea')].some(e=>e===document.activeElement||e.value.trim());
+const typing=()=>[...document.querySelectorAll('#main textarea')].some(e=>e===document.activeElement||e.value.trim())||!!document.activeElement?.dataset?.find;
 function redraw(){if(busy||armed||typing()){stale=true;return}draw()}
 function take(j){data=j;redraw()}
 async function post(path,body){let r;try{r=await fetch(path+'?t='+encodeURIComponent(T),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})}catch{throw new Error('傳唔到。睇下部電話有冇網絡，同埋部 Mac 有冇開住。')}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'唔得');return j}
@@ -53,7 +54,7 @@ const html=rule?'<span>邊度要跟？</span>'+(room?'<button class="b no" data-
 if(ruleHtml!==html)bar.innerHTML=ruleHtml=html}
 async function saveRule(b){const i=document.getElementById('words'),m=RULE.exec(i.value),to=box;if(!m||busy)return;busy=true;const off=x=>document.querySelectorAll('button[data-rule]').forEach(e=>{e.disabled=x});off(true);
 try{await post('/api/rule',{text:m[1],scope:b.dataset.rule,project:b.dataset.room});busy=false;if(box===to)i.value='';drafts['say:'+to]='';tab='talk';open=null;draw();load()}catch(x){busy=false;off(false);alert(x.message)}}
-function draw(){stale=false;shown={};if(editing!==open)editing=null;const q=queue();document.getElementById('date').textContent=new Date(data.at).toLocaleDateString('zh-HK',{month:'long',day:'numeric',weekday:'short'})+' · 今日';setLive();
+function draw(){stale=false;shown={};if(editing!==open)editing=null;memPlace();const q=queue();document.getElementById('date').textContent=new Date(data.at).toLocaleDateString('zh-HK',{month:'long',day:'numeric',weekday:'short'})+' · 今日';setLive();
 document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
 sayBox();
 document.getElementById('main').innerHTML=tab==='today'?today(q):tab==='talk'?talk(q):projects();
@@ -77,7 +78,35 @@ if(missed)h+='<details><summary>今個星期有 '+missed+' 個請求冇人睇就
 return h}
 function projects(){const rooms=data.rooms,at=open!==null&&rooms.find(r=>r.name===open);if(at)return detail(at);open=null;
 document.getElementById('head').textContent=rooms.length?rooms.length+' 個項目':'未有項目';
-return '<div class="q">每個做到邊</div>'+(rooms.length?rooms.map(r=>{const g=r.project.goal,a=r.project.activity,n=r.approvals.length+(r.waiting||[]).length;return '<div class="card link" data-open="'+esc(r.name)+'" style="margin-bottom:10px"><div class="row" style="border:0;padding:0"><div class="g"><b>'+esc(r.name)+'</b>'+aboutLine(r)+(g?'<div class="bar"><b style="width:'+Math.max(0,Math.min(100,g.pct))+'%"></b></div><div class="proj">'+g.total+' 項檢查完成 '+g.done+' 項</div>':'<div class="proj">未有目標</div>')+'<div class="proj">'+a.working+' 個做緊 · 今日 '+a.today+' 個郁過'+(n?' · '+n+' 件等你':'')+'</div></div>'+(g?'<span class="pct">'+g.pct+'%</span>':'')+'</div></div>'}).join(''):'<div class="card">呢部機未有 War Room。</div>')}
+return '<div class="q">關於我</div><div id="about">'+aboutMe()+'</div><div class="q">每個做到邊</div>'+(rooms.length?rooms.map(r=>{const g=r.project.goal,a=r.project.activity,n=r.approvals.length+(r.waiting||[]).length;return '<div class="card link" data-open="'+esc(r.name)+'" style="margin-bottom:10px"><div class="row" style="border:0;padding:0"><div class="g"><b>'+esc(r.name)+'</b>'+aboutLine(r)+(g?'<div class="bar"><b style="width:'+Math.max(0,Math.min(100,g.pct))+'%"></b></div><div class="proj">'+g.total+' 項檢查完成 '+g.done+' 項</div>':'<div class="proj">未有目標</div>')+'<div class="proj">'+a.working+' 個做緊 · 今日 '+a.today+' 個郁過'+(n?' · '+n+' 件等你':'')+'</div></div>'+(g?'<span class="pct">'+g.pct+'%</span>':'')+'</div></div>'}).join(''):'<div class="card">呢部機未有 War Room。</div>')+memBox()}
+// What is remembered: in the project on screen, or (name '') what all projects share, with what the founder wrote about
+// themselves. The live stream does not carry it: it is read when it is opened, searched or changed, and drawn by itself,
+// so the search box keeps the keyboard. name null: this screen shows no memory.
+let mem={name:null};
+function memPlace(){const here=tab!=='projects'?null:data.rooms.some(r=>r.name===open)?open:'';if(mem.name===here)return;mem={name:here,open:false,q:'',view:null,err:'',writing:false};if(here==='')loadMem()}
+async function loadMem(){const m=mem,q=m.q,mine=()=>mem===m&&m.q===q;
+try{let r;try{r=await fetch('/api/memory?t='+encodeURIComponent(T)+(m.name?'&project='+encodeURIComponent(m.name):'')+(q?'&q='+encodeURIComponent(q):''))}catch{throw new Error('載入唔到。睇下部電話有冇網絡，同埋部 Mac 有冇開住。')}
+const j=await r.json();if(!r.ok)throw new Error(j.error||'載入唔到。');if(!mine())return;m.view=j;m.err=''}catch(x){if(!mine())return;m.err=x.message}
+memDraw()}
+function memDraw(){const l=document.getElementById('memlist'),a=document.getElementById('about');if(l)l.innerHTML=memList();if(a&&!mem.writing)a.innerHTML=aboutMe()}
+function aboutMe(){const v=mem.view,t=v&&v.about||'';
+if(mem.writing)return '<div class="card"><div class="p">你係邊個、做緊乜、鍾意人點做嘢。每個 chat 一開始都會睇。</div><div class="own"><textarea rows="8" data-w="about">'+esc('about' in drafts?drafts.about:t)+'</textarea></div><div class="btns"><button class="b" data-mem="save">記低</button><button class="b no" data-mem="close">取消</button></div><div class="err"></div></div>';
+return '<div class="card"><div class="row" style="border:0;padding:0"><div class="g clip mem">'+(t?esc(t):'<span class="proj">'+esc(v?'未寫。寫低你係邊個，每個 chat 都會睇。':mem.err||'載入緊…')+'</span>')+'</div>'+(v?'<button class="b no" style="flex:none" data-mem="write" aria-label="改關於我">✏️</button>':'')+'</div></div>'}
+function memBox(){return '<button class="back" style="margin-top:14px" data-mem="toggle">'+(mem.open?'▾':'▸')+' 記住咗啲乜'+(mem.name?'':'（所有項目共用）')+'</button>'+(mem.open?'<div class="card"><input class="find" type="search" data-find="1" placeholder="搵…" autocomplete="off" enterkeyhint="search" value="'+esc(mem.q)+'"><div id="memlist">'+memList()+'</div></div>':'')}
+function memList(){const v=mem.view,err=mem.err?'<div class="err">'+esc(mem.err)+'</div>':'';if(!v||!v.items)return err||'<div class="p">載入緊…</div>';
+const b=(x,status,text)=>'<button class="b no mini" data-mem="'+status+'" data-dir="'+esc(x.dir)+'" data-id="'+esc(x.id)+'">'+text+'</button>';
+const row=(x,buttons)=>'<div class="row"><div class="g mem">'+(x.text.length>160?'<div class="clip">'+esc(x.text)+'</div><details><summary>睇晒</summary>'+esc(x.text)+'</details>':esc(x.text))+(x.how?'<div class="proj">點做完：'+esc(x.how)+'</div>':'')+'<div class="proj">'+[x.removed,x.kind,x.who,x.date,x.times>1?'出現咗 '+x.times+' 次':'',x.old?'舊嘢':''].filter(Boolean).map(esc).join(' · ')+'</div></div>'+buttons+'</div>';
+return err+(v.items.length?v.items.map(x=>row(x,(x.ticks?b(x,'done','做完'):'')+b(x,'forgotten','唔要'))).join(''):'<div class="p">'+(mem.q.trim()?'搵唔到。':'未記住任何嘢。')+'</div>')+(v.more?'<div class="p">仲有 '+v.more+' 樣，用上面個格搵。</div>':'')
++(v.removed.length?'<div class="q">最近移走咗嘅</div>'+v.removed.map(x=>row(x,x.back?b(x,'active','復原'):'')).join(''):'')}
+async function memButton(b){const how=b.dataset.mem,m=mem;
+if(how==='toggle'){mem.open=!mem.open;draw();if(mem.open)loadMem();return}
+if(how==='write'){mem.writing=true;draw();return}
+if(how==='close'){mem.writing=false;delete drafts.about;draw();return}
+b.disabled=true;
+if(how==='save'){const card=b.closest('.card'),text=card.querySelector('textarea').value.trim();busy=true;
+try{await post('/api/profile',{text});busy=false;delete drafts.about;m.writing=false;if(m.view)m.view.about=text;draw();load()}catch(x){busy=false;b.disabled=false;card.querySelector('.err').textContent=x.message}return}
+try{await post('/api/memory',{dir:b.dataset.dir,id:b.dataset.id,status:how});m.err=''}catch(x){b.disabled=false;if(mem===m){m.err=x.message;memDraw()}return}
+if(mem===m)loadMem()}
 // What the project is, in one line. On its own view the founder can write it (editing: the project whose line is open).
 const guessed=c=>c.guess?' <span class="n">（估嘅）</span>':'';
 function aboutLine(r){const c=r.project.card;return c?'<div class="proj">'+esc(c.what)+guessed(c)+'</div>':''}
@@ -94,7 +123,7 @@ document.getElementById('head').textContent=r.name;
 const ms=(title,list,cls)=>list.length?'<div class="q">'+title+' · '+list.length+'</div><div class="card">'+list.map(m=>'<div class="row" style="display:block"><div style="display:flex;gap:8px;align-items:baseline"><div class="g">'+esc(m.title)+'</div><span class="n">'+m.pct+'%</span></div><div class="bar"><b style="width:'+Math.max(0,Math.min(100,m.pct))+'%"></b></div><div class="proj">'+(m.due?esc(m.due)+' 到期':'冇日期')+(m.late?' · <span class="late">落後</span>':'')+'</div>'+doingRows(m.chats)+'</div>').join('')+'</div>':'';
 const rest=(P.late||[]).filter(m=>m.other);
 return '<button class="back" data-back="1">‹ 項目</button>'+aboutCard(r)+(g?'<div class="card"><div class="row" style="border:0;padding:0"><div class="g">'+esc(g.title)+'<div class="bar"><b style="width:'+Math.max(0,Math.min(100,g.pct))+'%"></b></div><div class="proj">'+g.total+' 項檢查完成 '+g.done+' 項 · '+a.working+' 個 chat 做緊</div></div><span class="pct">'+g.pct+'%</span></div></div>':'<div class="card"><div class="p">未有目標。'+a.working+' 個 chat 做緊。</div></div>')
-+ms('而家做緊',P.groups.working)+ms('落後',P.groups.late)+(rest.length?'<div class="q">其他目標落後 · '+rest.length+'</div><div class="card">'+rest.map(m=>'<div class="row" style="display:block">'+esc(m.title)+'<div class="proj">'+esc(m.due)+' 到期 · <span class="late">落後</span></div></div>').join('')+'</div>':'')+ms('之後',P.groups.next)+(P.other.length?'<div class="q">其他做緊嘅嘢 · '+P.other.length+'</div><div class="card">'+doingRows(P.other)+'</div>':'')+ms('已完成',P.groups.done)}
++ms('而家做緊',P.groups.working)+ms('落後',P.groups.late)+(rest.length?'<div class="q">其他目標落後 · '+rest.length+'</div><div class="card">'+rest.map(m=>'<div class="row" style="display:block">'+esc(m.title)+'<div class="proj">'+esc(m.due)+' 到期 · <span class="late">落後</span></div></div>').join('')+'</div>':'')+ms('之後',P.groups.next)+(P.other.length?'<div class="q">其他做緊嘅嘢 · '+P.other.length+'</div><div class="card">'+doingRows(P.other)+'</div>':'')+ms('已完成',P.groups.done)+memBox()}
 // A question or a new goal. What is agreed to is what was drawn here (shown), also when something newer came in.
 function waitCard(x){const w=x.w,k=esc(x.k),goal=w.kind==='goal';shown[x.k]=w;
 const b=(how,text,cls)=>'<button class="b'+(cls||'')+'" data-w="'+k+'" data-do="'+how+'">'+text+'</button>';
@@ -118,11 +147,13 @@ let items='';if(a.kind==='delete'){const t=ticks[k]||(ticks[k]={});items='<div c
 const yes=a.kind==='delete'?'<button class="b del" data-y="1" data-d="'+esc(a.dir)+'" data-i="'+esc(a.id)+'">刪剔咗嘅</button>':'<button class="b" data-y="1" data-d="'+esc(a.dir)+'" data-i="'+esc(a.id)+'">批准</button>';
 return '<div class="card next"><span class="tag t-'+a.kind+'">'+kindName(a.kind)+'</span><span class="proj">'+esc(r.name)+'</span>'+(String(a.title).length>90?'<h2 class="clip">'+esc(a.title)+'</h2><details><summary>睇晒</summary><div class="p">'+esc(a.title)+'</div></details>':'<h2>'+esc(a.title||'一個請求')+'</h2>')+(a.says&&a.kind!=='rule'?'<div class="p">'+esc(a.says)+'</div>':'')+risk+'<div class="p" style="font-size:12px;margin-top:6px">'+meta+'</div>'+items+(a.command?'<details><summary>睇指令</summary><code>'+esc(a.command)+'</code></details>':'')+'<div class="btns">'+yes+'<button class="b no" data-y="0" data-d="'+esc(a.dir)+'" data-i="'+esc(a.id)+'">拒絕</button><button class="b later" data-later="'+esc(a.id+a.dir)+'">遲啲</button></div><div class="err"></div></div>'}
 document.addEventListener('change',e=>{const c=e.target.closest('input[data-k]');if(!c)return;(ticks[c.dataset.k]||(ticks[c.dataset.k]={}))[c.dataset.n]=c.checked});
-document.addEventListener('input',e=>{const t=e.target.closest('textarea[data-w]');if(t)drafts[t.dataset.w]=t.value});
+document.addEventListener('input',e=>{const t=e.target.closest('textarea[data-w]');if(t){drafts[t.dataset.w]=t.value;return}
+const f=e.target.closest('input[data-find]');if(f){const m=mem,q=m.q=f.value;setTimeout(()=>{if(mem===m&&m.q===q)loadMem()},300)}});
 // The words are out of the way: draw what came in meanwhile. A moment later, or a tap on a button would lose its button.
 document.addEventListener('focusout',()=>setTimeout(()=>{if(stale)redraw()},400));
 document.addEventListener('click',async e=>{
 const rb=e.target.closest('button[data-rule]');if(rb){saveRule(rb);return}
+const mb=e.target.closest('button[data-mem]');if(mb){memButton(mb);return}
 const cb=e.target.closest('button[data-card]');if(cb){cardButton(cb);return}
 const wb=e.target.closest('button[data-do]');if(wb){settle(wb);return}
 if(e.target.closest('button[data-ok]')){note=null;draw();return}

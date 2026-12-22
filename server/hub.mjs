@@ -21,8 +21,8 @@ import { APPROVAL_WAIT_HOURS, SECRET, callTool, expireApprovals, founderRule, fo
 import { resumeAfterApproval } from './agents.mjs';
 import { summary } from './widget.mjs';
 import { PAGE } from './hubpage.mjs';
-import { CARD_MOST, RULE_MOST, addBrainRule, brainRules, keepLoose, knownProjects, looseThoughts, placeLoose, profile, projectName, rememberEverywhere, sharedMemory, writeCard } from './brain.mjs';
-import { allMemory } from './memory.mjs';
+import { CARD_MOST, PROFILE_CAP, RULE_MOST, addBrainRule, brainRules, keepLoose, knownProjects, looseThoughts, placeLoose, profile, projectName, rememberEverywhere, saidByFounder, sharedMemory, writeCard, writeProfile } from './brain.mjs';
+import { KIND_NAME, allMemory, bringBack, isRule, memoryAt, memoryList, setMemory } from './memory.mjs';
 import { FROM_FOUNDER, REPLACEABLE, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
 import { answerChat, answerQuestion, decideGoal, waitingFor } from './answers.mjs';
 import { commanderReach } from './wake.mjs';
@@ -221,6 +221,52 @@ export function describe({ project, text }) {
   return `✓ 記低咗，【${project}】：${what}`;
 }
 
+// ── What it remembers ────────────────────────────────
+// Where to look: '' is what all projects share, '*' that and every project, otherwise the project of that name.
+function memoryPlaces(project) {
+  const shared = { dir: 'brain', name: '所有項目', where: 'brain' };
+  if (project === '') return [shared];
+  const all = rooms().map((p) => { const where = storeOf(p.dir); return { dir: p.dir, name: projectName(where), where }; });
+  if (project === '*') return [shared, ...all];
+  const own = all.filter((p) => p.name === project);
+  if (!own.length) throw new Error('搵唔到呢個項目。');
+  return own;
+}
+// An item as the founder reads it. removed: what became of it, when it was taken out.
+const GONE_NAME = { forgotten: '唔要咗', done: '做完咗', off: '停咗' };
+const forFounder = (m) => m && {
+  dir: m.dir, id: m.id, project: m.project, kind: KIND_NAME[m.kind], ticks: m.kind === 'todo' && m.status === 'active', text: SECRET.test(m.text) ? '（入面有似密碼嘅嘢，冇顯示）' : m.text,
+  date: String(m.date || '').slice(0, 10), who: isRule(m) || saidByFounder(m) ? '你講' : String(m.source || '').slice(0, 40), times: m.times || 1, ...(m.archived && { old: true }),
+  ...(m.status !== 'active' && { removed: GONE_NAME[m.status] || '已經唔用', ...(m.how && !SECRET.test(m.how) && { how: m.how }), back: !!GONE_NAME[m.status] }),
+};
+// refs: [[dir, id], …] asks for these items, whatever became of them.
+export function remembered({ project = '', q = '', most = 20, refs } = {}) {
+  const places = memoryPlaces(project);
+  if (refs) return memoryAt(places, refs).map(forFounder);
+  const { items, more, removed } = memoryList(places, { q: String(q).slice(0, 200), most });
+  return { items: items.map(forFounder), more, removed: removed.map(forFounder) };
+}
+// The founder's own button: 'forgotten' (a rule: switched off), 'done', or 'active' to take that back. No tool calls it.
+export function changeMemory({ dir, id, status }) {
+  const p = dir === 'brain' ? null : rooms().find((x) => x.dir === dir);
+  if (dir !== 'brain' && !p) throw new Error('呢部機搵唔到呢個項目。');
+  const where = p ? storeOf(p.dir) : 'brain';
+  const also = p ? memoryPlaces(projectName(where)).filter((x) => x.dir !== dir).map((x) => x.where) : [];
+  const m = setMemory(where, String(id), status, { also });
+  const words = SECRET.test(m.text) ? '' : `：「${short(m.text)}」`;
+  if (status === 'active') return `↩️ 復原咗${words}`;
+  if (status === 'done') return `✅ 做完咗${words}`;
+  return isRule(m) ? `🗑 停咗呢條規矩${words}。之後開嘅 chat 唔會再收到。` : `🗑 唔要咗${words}`;
+}
+// Who the founder is, in their own words (profile.md). Every chat starts with it.
+export function aboutMe({ text }) {
+  const said = String(text || '').trim();
+  if (said.length > PROFILE_CAP) throw new Error(`太長（最多 ${PROFILE_CAP} 字），請寫短啲。`);
+  if (saysSecret(said)) throw new Error('入面好似有密碼、key 或者卡號，所以冇記低。');
+  writeProfile(said);
+  return said ? '✓ 記低咗。之後開嘅 chat 都會睇到。' : '✓ 清空咗。';
+}
+
 export { pushFounder, groupAsks };
 
 // ── The thread with War Room ─────────────────────────
@@ -282,6 +328,7 @@ function carryOut(parts, whole) {
   const instead = (old) => (old ? `（取代：「${short(old.text)}」）` : '');
   const keep = (p, kind) => {
     const store = storeOf(p.project.home || homeOf(p.project));
+    if (p.replaces) bringBack(store, p.replaces); // it may have been in the archive
     const old = kind === 'pref' && older(p, store.read('memory'));
     const out = callTool(store, 'remember', { agent: 'founder', kind, text: p.words, source: FROM_FOUNDER, ...(old ? { replaces: old.id } : { keepBoth: true }) });
     if (out.error) throw new Error(out.error);
@@ -493,7 +540,12 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
     }
     if (req.method === 'GET' && url.pathname === '/api/events') return live.add(res);
     if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, { at: new Date().toISOString(), rooms: overview(), talk: thread() }); } catch (e) { return json(res, 500, { error: e.message }); } }
-    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/rule', '/api/card'].includes(url.pathname)) {
+    // Without a project: what all of them share, and what the founder wrote about themselves.
+    if (req.method === 'GET' && url.pathname === '/api/memory') {
+      const project = url.searchParams.get('project') || '';
+      try { return json(res, 200, { ...remembered({ project, q: url.searchParams.get('q') || '' }), ...(!project && { about: profile({ whole: true }) }) }); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/rule', '/api/card', '/api/memory', '/api/profile'].includes(url.pathname)) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'JSON only.' });
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'Cross-site request refused.' });
       let body = '';
@@ -512,6 +564,8 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
           if (url.pathname === '/api/goal') return json(res, 200, { ok: true, line: goal(b) });
           if (url.pathname === '/api/rule') return json(res, 200, { ok: true, line: addRule(b) });
           if (url.pathname === '/api/card') return json(res, 200, { ok: true, line: describe(b) });
+          if (url.pathname === '/api/memory') return json(res, 200, { ok: true, line: changeMemory(b) });
+          if (url.pathname === '/api/profile') return json(res, 200, { ok: true, line: aboutMe(b) });
           const ap = decide(b); return json(res, 200, { ok: true, status: ap.status });
         } catch (e) { return json(res, 400, { error: e.message }); }
       });

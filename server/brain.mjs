@@ -33,8 +33,22 @@ const putAway = (name, items) => items.length && updateShared(name, [], (kept) =
   kept.push(...items.filter((x) => !have.has(x.id)));
 });
 
-export function profile() {
-  try { return fs.readFileSync(file('profile.md'), 'utf8').trim().slice(0, PROFILE_CAP); } catch { return ''; }
+// whole: also what is over the cap, for the box the founder edits it in.
+export function profile({ whole = false } = {}) {
+  try { return fs.readFileSync(file('profile.md'), 'utf8').trim().slice(0, whole ? undefined : PROFILE_CAP); } catch { return ''; }
+}
+// Only from the founder's own box (aboutMe in hub.mjs). What stood there before is kept beside it.
+export function writeProfile(text) {
+  const old = profile({ whole: true });
+  if (old === text) return;
+  if (old) fs.copyFileSync(file('profile.md'), file('profile.md.bak'));
+  const tmp = file(`profile.md.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, `${text}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, file('profile.md'));
+}
+// What changed in the brain itself. A project has a log of its own.
+export function logBrain(entry) {
+  try { fs.appendFileSync(file('log.jsonl'), `${JSON.stringify({ at: now(), ...entry })}\n`, { mode: 0o600 }); } catch {}
 }
 
 // ── Projects ─────────────────────────────────────────
@@ -83,6 +97,7 @@ export const sharedMemory = ({ all = false } = {}) => readShared(MEMORY, []).fil
 
 // Above this many in force, the oldest facts written by chats go to the archive. A preference, a decision and anything
 // the founder said ("founder in chat" too) always stay.
+// A chat still finds what is in the archive (see allMemory).
 const MEMORY_CAP = 500;
 export const saidByFounder = (m) => /\bfounder\b/i.test(String(m.source));
 function archiveOldFacts(list, added) {
@@ -137,13 +152,16 @@ export function addBrainRule(text, kind = 'rule', { replaces } = {}) {
     return rule;
   });
 }
-// Off takes the signature away, so turning it back on needs the founder too. Returns the rule, or null.
+// Off takes the signature away, so turning it back on needs the founder too. offSig shows that they once confirmed
+// these very words: a rule somebody else wrote in the file as "off" cannot be turned on. Returns the rule, or null.
 export function switchBrainRule(id, on) {
   return updateShared(RULES, [], (list) => {
-    const r = list.find((x) => x?.id === id && (on ? x.status === 'off' : confirmed(x)));
+    const r = list.find((x) => x?.id === id && (on ? x.status === 'off' && verify(`off|${brainRulePayload(x)}`, x.offSig) : confirmed(x)));
     if (!r) return null;
     r.status = on ? 'active' : 'off';
-    if (on) r.sig = sign(brainRulePayload(r)); else delete r.sig;
+    r.changed = now();
+    if (on) { r.sig = sign(brainRulePayload(r)); delete r.offSig; } else { r.offSig = sign(`off|${brainRulePayload(r)}`); r.changedMs = Date.now(); delete r.sig; }
+    logBrain({ agent: 'founder', event: on ? 'rule_on' : 'rule_off', id, text: r.text });
     return r;
   });
 }

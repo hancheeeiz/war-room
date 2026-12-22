@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -87,6 +88,44 @@ test('only files of this project, its worktrees and the temp folder go out, and 
   assert.equal(send(Array(5).fill(good)).error, undefined);
   assert.match(send(good).error, /last 24 hours/, 'a day has its most');
   assert.deepEqual(store.read('approvals'), [], 'it asks nothing');
+});
+
+// A zip as any tool makes it: a header before each file, and the list of them at the end.
+function zip(entries, { flags = 0 } = {}) {
+  const parts = [];
+  const list = [];
+  let at = 0;
+  for (const [name, text] of Object.entries(entries)) {
+    const [n, full] = [Buffer.from(name), Buffer.from(text)];
+    const data = zlib.deflateRawSync(full);
+    const same = Buffer.alloc(26);
+    [[0, 20], [2, flags], [4, 8]].forEach(([i, v]) => same.writeUInt16LE(v, i));
+    [[14, data.length], [18, full.length]].forEach(([i, v]) => same.writeUInt32LE(v, i));
+    same.writeUInt16LE(n.length, 22);
+    const tail = Buffer.alloc(16);
+    tail.writeUInt32LE(at, 12);
+    parts.push(Buffer.from('PK\x03\x04'), same, n, data);
+    list.push(Buffer.from('PK\x01\x02\x14\x00'), same, tail.subarray(2), n);
+    at += 30 + n.length + data.length;
+  }
+  const size = list.reduce((s, b) => s + b.length, 0);
+  const end = Buffer.alloc(18);
+  end.writeUInt16LE(list.length / 4, 6);
+  end.writeUInt32LE(size, 8);
+  end.writeUInt32LE(at, 12);
+  return Buffer.concat([...parts, ...list, Buffer.from('PK\x05\x06'), end]);
+}
+test('a key inside a zip, an Office file, a database or something packed keeps it here', () => {
+  const { dir, send } = room('Packed');
+  const zero = Buffer.alloc(64);
+  const no = {
+    'shop.zip': zip({ 'readme.txt': 'hello', 'src/config.js': `const key = '${KEY}'` }), 'names.zip': zip({ 'app/.env': 'A=1' }), 'notes.docx': zip({ 'word/document.xml': `<w:t>password: hunter2222</w:t>` }),
+    'data.sqlite': Buffer.concat([Buffer.from('SQLite format 3\0'), zero, Buffer.from(KEY), zero]), 'all.tar.gz': zlib.gzipSync(Buffer.concat([zero, Buffer.from(KEY)])),
+    'locked.zip': zip({ 'a.txt': 'x' }, { flags: 1 }), 'cut.zip': zip({ 'a.txt': 'x'.repeat(500) }).subarray(0, 60), 'x.7z': Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 0]),
+  };
+  for (const [name, data] of Object.entries(no)) assert.match(send(put(path.join(dir, name), data)).error || 'sent', /looks like a key|cannot be looked into/, name);
+  const yes = { 'ok.zip': zip({ 'a.txt': 'hello', 'b/c.png': 'x' }), 'sheet.xlsx': zip({ 'xl/sheet1.xml': '<v>0.1234567890123456</v>' }), 'ok.sqlite': Buffer.concat([Buffer.from('SQLite format 3\0'), zero]), 'ok.gz': zlib.gzipSync('hello') };
+  for (const [name, data] of Object.entries(yes)) assert.equal(send(put(path.join(dir, name), data)).error, undefined, name);
 });
 
 test('it stands in Talk with its picture, and only what the thread names can be opened, only with the token', async (t) => {

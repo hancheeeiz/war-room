@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { projectName } from './brain.mjs';
 import { addGoalNews, goalNews } from './news.mjs';
 import { userDir } from './store.mjs';
@@ -95,6 +96,40 @@ function textOf(data) {
   return data.subarray(0, 8000).includes(0) ? '' : data.toString('utf8');
 }
 
+// The files inside a zip (a Word or Excel file is one): [{ name, data }]. most: how much may come out of it.
+const UNPACKED = 200 * 1024 * 1024;
+function unzip(zip, most) {
+  const out = [];
+  const end = zip.lastIndexOf('PK\x05\x06');
+  if (end < 0) throw new Error('cut off');
+  let at = zip.readUInt32LE(end + 16);
+  for (let n = zip.readUInt16LE(end + 10); n > 0; n -= 1) {
+    if (zip.readUInt32LE(at) !== 0x02014b50 || zip.readUInt16LE(at + 8) & 1) throw new Error('damaged or locked');
+    const [name, extra, note] = [28, 30, 32].map((i) => zip.readUInt16LE(at + i));
+    const local = zip.readUInt32LE(at + 42);
+    const from = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+    const packed = zip.subarray(from, from + zip.readUInt32LE(at + 20));
+    const data = zip.readUInt16LE(at + 10) ? zlib.inflateRawSync(packed, { maxOutputLength: most }) : packed;
+    most -= data.length;
+    out.push({ name: zip.toString('utf8', at + 46, at + 46 + name), data });
+    at += 46 + name + extra + note;
+  }
+  return out;
+}
+// Is there a key in it, as far as it can be read? A picture and the inside of a PDF are not. Throws for what is packed in
+// a way that cannot be looked into.
+const PACKED = ['7z\xbc\xaf', 'Rar!', 'BZh', '\xfd7zXZ', '\x28\xb5\x2f\xfd'];
+function holdsKey(data, name, deep = 0) {
+  if (isPicture(name)) return false;
+  const starts = (mark) => data.subarray(0, mark.length).equals(Buffer.from(mark, 'latin1'));
+  if (deep > 3 || PACKED.some(starts)) throw new Error('packed');
+  if (starts('PK\x03\x04')) return unzip(data, UNPACKED).some((x) => KEY_FILE.test(`/${x.name}`) || holdsKey(x.data, x.name, deep + 1));
+  if (starts('\x1f\x8b')) return holdsKey(zlib.gunzipSync(data, { maxOutputLength: UNPACKED }), '', deep + 1);
+  const text = textOf(data);
+  // A cell of a sheet can hold 0.1234567890123456, which is no card number.
+  return SECRET.test(deep || !text ? (text || data.toString('utf8')).replace(/\.\d+/g, '.') : text) || (deep > 0 && SECRET.test(name));
+}
+
 // { name, data } or { error }.
 function mayGo(store, file) {
   const want = path.resolve(path.dirname(store.root), String(file));
@@ -107,7 +142,9 @@ function mayGo(store, file) {
   let data;
   try { data = readPlain(at); } catch (e) { return { error: e.message === 'too big' ? `${file} is over 20 MB. Send a smaller one, or tell the founder where it is.` : `${file} cannot be read as a plain file.` }; }
   if (!data.length) return { error: `${file} is empty.` };
-  if (SECRET.test(textOf(data)) || SECRET.test(path.basename(at))) return { error: `${file} holds something that looks like a key, password or card number. Take that out first.` };
+  let key;
+  try { key = holdsKey(data, at); } catch { return { error: `${file} is packed in a way that cannot be looked into, and there may be a key in it. Send the files in it by themselves.` }; }
+  if (key || SECRET.test(path.basename(at))) return { error: `${file} holds something that looks like a key, password or card number. Take that out first.` };
   return { name: path.basename(at), data };
 }
 

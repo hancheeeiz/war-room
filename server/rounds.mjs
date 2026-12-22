@@ -5,6 +5,7 @@ import { projectName } from './brain.mjs';
 import { whenText } from './broke.mjs';
 import { tellsBreak } from './carryon.mjs';
 import { chatReach, namesOf } from './chats.mjs';
+import { tidyFiles } from './files.mjs';
 import { failing, overview, reminders, rooms, storeOf } from './hub.mjs';
 import { jobStates } from './jobs.mjs';
 import { briefText } from './morning.mjs';
@@ -150,9 +151,17 @@ export function morning(nowMs = Date.now()) {
   });
 }
 
+// Pictures and files that were sent are kept for 30 days. Looked at once an hour.
+let tidied = 0;
+function tidy(nowMs) {
+  if (nowMs - tidied < 60 * MIN) return;
+  tidied = nowMs;
+  tidyFiles(rooms().map(({ dir }) => storeOf(dir).root), nowMs);
+}
+
 // One that fails never holds up the others.
 export function round(nowMs = Date.now()) {
-  for (const job of [remind, broken, jobs, chase, morning]) try { job(nowMs); } catch (e) { console.error(e.message); }
+  for (const job of [remind, broken, jobs, chase, morning, tidy]) try { job(nowMs); } catch (e) { console.error(e.message); }
 }
 
 export function startRounds({ every = MIN, clock = () => Date.now() } = {}) {

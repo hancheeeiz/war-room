@@ -13,6 +13,7 @@ import { registered } from './engine.mjs';
 import { explainApproval, reasonsOf, shortWhat, shortWhatAll } from './explain.mjs';
 import { Store, likeness, userDir } from './store.mjs';
 import { chatList, commanderChat, groupAsks } from './chats.mjs';
+import { attached, fileMark, isPicture, keptFile, stillKept } from './files.mjs';
 import { goalNews, newsText } from './night.mjs';
 import { readShared, updateShared } from './shared.mjs';
 import { plainSize } from './deletes.mjs';
@@ -160,19 +161,21 @@ export function decide({ dir, id, yes, items }) {
 }
 
 // The founder's words for one item of "waiting" (see overview): to the chat that asked. Returns the line they read.
-export function answer({ dir, kind, id, text }) {
+// files: what they attached to it.
+export function answer({ dir, kind, id, text }, files = []) {
   const p = rooms().find((x) => x.dir === dir);
   if (!p) throw new Error('呢部機搵唔到呢個項目。');
-  if (kind === 'chat') return answerChat(storeOf(p.dir), String(id), text);
+  const note = attached(storeOf(p.dir), files);
+  if (kind === 'chat') return answerChat(storeOf(p.dir), String(id), text, { note });
   if (kind === 'task') {
     const same = inCopies(p.dir, 'tasks', id);
-    const line = answerStuck(storeOf(p.dir), String(id), text);
+    const line = answerStuck(storeOf(p.dir), String(id), text, { note });
     for (const s of same) answerStuck(s, String(id), text, { tell: false });
     return line;
   }
   if (kind !== 'question') throw new Error('Unknown kind of question.');
   const q = inCopies(p.dir, 'memory', id);
-  const said = answerQuestion(storeOf(p.dir), String(id), text);
+  const said = answerQuestion(storeOf(p.dir), String(id), text, { note });
   for (const s of q) callTool(s, 'founder_answer', { agent: s.config().commander, questionId: String(id), founderWords: String(text).trim() });
   return said;
 }
@@ -343,15 +346,16 @@ function homeOf(room) {
 }
 
 // words: the founder's own; whole: their whole message, when this is only a piece of it; unsure: their words for this
-// project could not be told apart, so the whole message goes; said: the day they said it, when it is only placed now.
-function handOver(room, words, { whole = words, unsure = false, said = '' } = {}) {
+// project could not be told apart, so the whole message goes; said: the day they said it, when it is only placed now;
+// files: what they attached.
+function handOver(room, words, { whole = words, unsure = false, said = '', files = [] } = {}) {
   const store = storeOf(homeOf(room));
   const context = said
     ? `\n(They said this on ${said}, when it was not clear which project it was for. Now they say it belongs here. What they said now:\n${whole})`
     : unsure
       ? `\n(Their whole message${words.trim() === whole.trim() ? ' is above' : `:\n${whole}\n`}. It holds several things, and which words are for this project could not be told apart. Do only what is about ${room.name}; the rest is for the other projects it names, and something they only wondered about is an idea, not an order.)`
       : whole.trim() === words.trim() ? '' : `\n(Their whole message, for context. If your piece reads differently inside it, the whole message is right. Work in it for another project is not yours, and something they only wondered about is an idea, not an order. But a question or a job in it that only ${room.name} can take, and that is missing from your piece, is yours too:\n${whole})`;
-  const m = founderSays(store, `Founder: ${words}${context}\n(Look in memory with recall before you decide anything they may have settled already, and carry it through to the end. Close this with read_messages close=[its id] and a reply. The founder reads that reply: write it in Traditional Chinese.)`,
+  const m = founderSays(store, `Founder: ${words}${context}${attached(store, files)}\n(Look in memory with recall before you decide anything they may have settled already, and carry it through to the end. Close this with read_messages close=[its id] and a reply. The founder reads that reply: write it in Traditional Chinese.)`,
     { goal: true, words: unsure ? `${words}\n（只做關於 ${room.name} 嘅部分）` : words });
   const link = { dir: path.dirname(store.root), project: room.name, msgId: m.id };
   const reach = commanderReach(store);
@@ -367,7 +371,7 @@ const short = (t, n = 60) => { const one = String(t).replace(/\s+/g, ' ').trim()
 const HIDDEN = '（回覆入面有似密碼嘅嘢，冇顯示）';
 
 // Does what the pieces ask, and says so line by line. Returns { lines, links, names }.
-function carryOut(parts, whole) {
+function carryOut(parts, whole, files = []) {
   const lines = [];
   const links = [];
   const names = new Set();
@@ -387,7 +391,7 @@ function carryOut(parts, whole) {
     if (out.error) throw new Error(out.error);
     return instead(old);
   };
-  const send = (room, words, how) => { const { note, link } = handOver(room, words.join('\n'), how); links.push(link); lines.push(`📤 【${room.name}】${words.map((w) => `「${short(w)}」`).join('、')}\n${note}`); };
+  const send = (room, words, how) => { const { note, link } = handOver(room, words.join('\n'), { ...how, files }); links.push(link); lines.push(`📤 【${room.name}】${words.map((w) => `「${short(w)}」`).join('、')}\n${note}`); };
   for (const p of parts) safely(p.words, () => {
     if (p.project) names.add(p.project.name);
     if (p.loose) {
@@ -454,22 +458,23 @@ const quietly = (fn) => { try { fn(); } catch (e) { console.error(e.message); } 
 
 // Returns what to show straight away: nothing when the secretary is about to answer in the thread.
 // room is where the words go when nothing says otherwise; named means the founder said which project, sure that they put
-// its name in front of the whole message.
-export function sayTo(room, words, { sure = false, named = sure } = {}) {
+// its name in front of the whole message. files: what they attached ([{ id, name }], see files.mjs).
+export function sayTo(room, said, { sure = false, named = sure, files = [] } = {}) {
+  const words = `${fileMark(files)}${said}`;
   if (saysSecret(words)) {
     const text = '入面好似有密碼、key 或者卡號，所以我冇記低，亦冇傳俾任何人。呢啲嘢請唔好喺度講。';
     addToThread({ from: 'it', kind: 'ack', project: room.name, text });
     return text;
   }
-  if (endsGoal(words)) {
+  if (endsGoal(said)) {
     const text = stopAll(room);
     quietly(() => addToThread({ from: 'me', kind: 'say', project: room.name, text: words }, { from: 'it', kind: 'ack', project: room.name, text }));
     return text;
   }
-  const [mine] = addToThread({ from: 'me', kind: 'say', project: room.name, text: words, dir: room.dir });
+  const [mine] = addToThread({ from: 'me', kind: 'say', project: room.name, text: words, dir: room.dir, ...(files.length && { files }) });
   let list = [];
   let here = room;
-  const whole = () => { const { note, link } = handOver(here, words); quietly(() => linkMessage(mine.id, link)); return note; };
+  const whole = () => { const { note, link } = handOver(here, words, { files }); quietly(() => linkMessage(mine.id, link)); return note; };
   if (!secretaryReady()) {
     const ack = `收到，${room.name}：${whole()}`;
     quietly(() => addToThread({ from: 'it', kind: 'ack', project: room.name, text: ack }));
@@ -493,11 +498,15 @@ export function sayTo(room, words, { sure = false, named = sure } = {}) {
     const only = sure ? here : null;
     const parts = readParts(answer.parts, words, list, { only, usual: here });
     const earlier = placeEarlier(answer.move, list, words, only);
-    done = carryOut([...earlier, ...parts], words);
+    done = carryOut([...earlier, ...parts], words, files);
     const refused = refusedParts(answer.parts, words);
-    // It pointed at work, but nothing of it can be used: the commander gets the message as it is.
-    if (answer.parts.length && !parts.length && !earlier.length) done.lines.push(`📤 【${here.name}】${whole()}`);
-    else for (const r of refused) done.lines.push(`⚠️ 呢樣未交出去，請再講一次：「${short(r.words)}」`);
+    // It pointed at work, but nothing of it can be used: the commander gets the message as it is. So it does when there
+    // is something attached, which the secretary cannot see.
+    if ((answer.parts.length || files.length) && !parts.length && !earlier.length) done.lines.push(`📤 【${here.name}】${whole()}`);
+    else {
+      for (const r of refused) done.lines.push(`⚠️ 呢樣未交出去，請再講一次：「${short(r.words)}」`);
+      if (files.length && !done.links.length) done.lines.push('（附件未交俾任何 chat。要大佬睇，就再傳一次，講埋想佢做乜。）');
+    }
     // Nothing is left out without a word.
     const rest = parts.length ? leftOver(words, [...parts, ...refused]) : [];
     if (rest.length) done.lines.push(`（冇交出去，當係背景或者已經答咗：${rest.map((t) => `「${short(t)}」`).join('、')}。有漏就再講一次嗰樣。）`);
@@ -505,8 +514,8 @@ export function sayTo(room, words, { sure = false, named = sure } = {}) {
     // What the next message without a name is about.
     const now = only?.name || (done.names.length === 1 ? done.names[0] : projectNamed(list, answer.about)?.name || done.names.at(-1));
     if (now) quietly(() => aboutProject(mine.id, now));
-    const said = SECRET.test(answer.reply) ? HIDDEN : answer.reply;
-    answered = { project: done.names.length > 1 ? 'War Room' : done.names[0] || now || here.name, text: [said, ...done.lines].filter(Boolean).join('\n\n') };
+    const replied = SECRET.test(answer.reply) ? HIDDEN : answer.reply;
+    answered = { project: done.names.length > 1 ? 'War Room' : done.names[0] || now || here.name, text: [replied, ...done.lines].filter(Boolean).join('\n\n') };
     addToThread({ from: 'it', kind: 'reply', ...answered });
   }).catch((e) => {
     console.error(e.message);
@@ -555,7 +564,7 @@ function takeNews() {
   if (seen === top || (seen && !all.length)) return;
   updateShared(SEEN, {}, (s) => {
     const fresh = s.id === undefined ? [] : all.filter((x) => x.id > s.id && x.kind !== 'silent');
-    if (fresh.length) addToThread(...fresh.map((x) => { const text = newsText(x); return { from: 'it', kind: 'news', project: x.project, at: x.at, text: SECRET.test(text) ? HIDDEN : text }; }));
+    if (fresh.length) addToThread(...fresh.map((x) => { const text = newsText(x); return { from: 'it', kind: 'news', project: x.project, at: x.at, text: SECRET.test(text) ? HIDDEN : text, ...(x.files && { files: x.files }) }; }));
     s.id = top;
   });
 }
@@ -563,7 +572,16 @@ function takeNews() {
 export function thread() {
   quietly(takeNews);
   const list = collectReplies((dir, id) => storeOf(dir).read('messages').find((m) => m.id === id), (t) => (SECRET.test(t) ? HIDDEN : t));
-  return latest(list, 60, 20).map(({ id, at, from, kind, project, text }) => ({ id, at, from, kind, project, text }));
+  // Files that are gone by now (30 days) are left out.
+  return latest(list, 60, 20).map(({ id, at, from, kind, project, text, files }) => ({ id, at, from, kind, project, text, ...(files && { files: files.filter((f) => stillKept(f.id)).map((f) => ({ ...f, picture: isPicture(f.name) })) }) }));
+}
+// A picture or file for the page: only one that the thread names.
+function sendFile(res, id) {
+  const file = readThread().some((e) => e.files?.some((f) => f.id === id)) && keptFile(id);
+  if (!file) { res.writeHead(404); return res.end('Not found'); }
+  const show = isPicture(file.name) || file.type === 'application/pdf';
+  res.writeHead(200, { 'content-type': file.type, 'content-length': file.data.length, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'private, max-age=86400, immutable', 'content-disposition': `${show ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}` });
+  res.end(file.data);
 }
 
 const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -606,11 +624,12 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
     if (!same(url.searchParams.get('t') || req.headers['x-war-room-token'], token)) { res.writeHead(403); return res.end('Forbidden'); }
     if (req.method === 'GET' && url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" });
+        'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" });
       return res.end(PAGE);
     }
     if (req.method === 'GET' && url.pathname === '/api/events') return live.add(res);
     if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, everything()); } catch (e) { return json(res, 500, { error: e.message }); } }
+    if (req.method === 'GET' && url.pathname === '/api/file') { try { return sendFile(res, url.searchParams.get('id') || ''); } catch (e) { console.error(e.message); res.writeHead(404); return res.end('Not found'); } }
     // Without a project: what all of them share, and what the founder wrote about themselves.
     if (req.method === 'GET' && url.pathname === '/api/memory') {
       const project = url.searchParams.get('project') || '';

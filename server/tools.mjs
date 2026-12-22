@@ -8,6 +8,7 @@ import { createDebate, launchDebate, runStatus, startWorker, stoppedWorkers } fr
 import { inboxCounts, oldOpenWork, outsideTeam, tidyInbox } from './engine.mjs';
 import { CALL, STUCK_WAITS, beat, blockedOnly, blocker, dutyOf, isReady, mayStartCli, resultsText, sameFiles, toCheck } from './relay.mjs';
 import { tell } from './night.mjs';
+import { sendToFounder } from './files.mjs';
 import { installedSkills, matchSkills, searchCatalogue, skillsText, suggest } from './skills.mjs';
 import { firstHeading, readShelfItem, resolveShelfPath } from './shelf.mjs';
 import { starterRules } from './starter-rules.mjs';
@@ -741,6 +742,16 @@ export const TOOLS = [
       if (!roomForWay(store)) return 'Not now.';
       const ap = requestApproval(store, { agent: a.agent, type: 'rule', scope: 'all', quiet: true, way, action: wayAsk(way) });
       return { proposed: ap.id, next: 'It waits in the founder\'s list. Do not ask them about it; carry on.' };
+    },
+  },
+  {
+    name: 'send_to_founder',
+    description: 'Send the founder pictures or files to look at (a screenshot of the result, a report): they stand in the founder\'s Talk thread and go to their Telegram when that is on. Only for a result worth seeing or when they ask, not for every step; one picture is usually enough. Files inside this project, its worktrees or the temp folder, at most 5 at once and 20 MB each. Nothing with keys, passwords or other people\'s private data: it may pass through Telegram\'s servers. It asks nothing and is not a yes.',
+    inputSchema: { type: 'object', properties: { agent: AGENT, files: strList('Full paths, 1 to 5.'), caption: str('What they are looking at, one short line in Traditional Chinese.') }, required: ['agent', 'files', 'caption'] },
+    run: (store, a) => {
+      const out = sendToFounder(store, a);
+      if (out.error) throw new Refused(out.error);
+      return { ...out, next: 'Handed over. You will not hear whether they have seen it; carry on.' };
     },
   },
   {

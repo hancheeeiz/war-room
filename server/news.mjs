@@ -1,7 +1,8 @@
 // The list of what War Room says by itself, read by Telegram and by the Talk thread. night.mjs has tell() and the words
 // for each entry; this part stands apart so that shared.mjs can use it too.
-// kind: done | waiting | paused (how a 做到完 ended), line (words that are sent as they are), or silent (it stopped, but
-// there is nothing to tell: the founder has the answer already, or it waits for another chat).
+// kind: done | waiting | paused (how a 做到完 ended), line (words that are sent as they are), file (pictures or files from
+// a chat: files is [{ id, name }], see files.mjs), or silent (it stopped, but there is nothing to tell: the founder has
+// the answer already, or it waits for another chat).
 import { readShared, updateShared } from './shared.mjs';
 
 export const NEWS = 'goal-news.json';

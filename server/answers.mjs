@@ -45,7 +45,8 @@ function toCommander(store, text, { start = true, words } = {}) {
 // ── A chat that stopped to ask ───────────────────────
 const STOP = /^\s*(唔使做|唔做|停|停低|stop)\s*[。.!！]?\s*$/i; // as an answer to "再做定停？"
 
-export function answerChat(store, id, text) {
+// note: what goes along to the chat and is not the founder's words (a file they attached, see files.mjs).
+export function answerChat(store, id, text, { note = '' } = {}) {
   const words = clean(text);
   // Handed over as words, a stop would give the chat fresh turns.
   const { goal } = store.read('chats')[id] || {};
@@ -60,7 +61,7 @@ export function answerChat(store, id, text) {
     chats[id] ||= { id, since: now(), title: chat.title, cwd: chat.cwd, folder: chat.folder, appId: chat.appId };
     for (const x of new Set([id, ...same])) if (chats[x]) chats[x].answeredMs = Date.now();
   });
-  founderSays(store, words, { to: id, answer: true, asked: chat.needs });
+  founderSays(store, `${words}${note}`, { to: id, answer: true, asked: chat.needs, ...(note && { words }) });
   return toChat(store, id, chat);
 }
 
@@ -89,14 +90,14 @@ function asker(chats, name) {
     .sort((a, b) => (a.state === 'ended') - (b.state === 'ended') || (b.lastMs || 0) - (a.lastMs || 0))[0];
 }
 
-export function answerQuestion(store, id, text, { start = true } = {}) {
+export function answerQuestion(store, id, text, { start = true, note = '' } = {}) {
   const words = clean(text);
   const { commander } = store.config();
   const q = store.read('memory').find((m) => m.id === id && m.kind === 'question');
   if (!q) throw new Error('搵唔到呢條問題。');
   const out = callTool(store, 'founder_answer', { agent: commander, questionId: id, founderWords: words });
   if (out.error) throw new Error(out.error);
-  const said = `Founder answered ${id}: ${words}`;
+  const said = `Founder answered ${id}: ${words}${note}`;
   const asked = parts(q).text;
   if ([commander, 'commander', 'founder'].includes(q.source)) return toCommander(store, `${said}\n(You asked: ${asked})`, { start, words });
   const chat = asker(store.read('chats'), q.source);
@@ -104,7 +105,7 @@ export function answerQuestion(store, id, text, { start = true } = {}) {
   const hired = store.read('team').some((m) => m.name === q.source);
   const run = store.read('runs').filter((r) => r.name === q.source).pop();
   if (chat && !(hired && ((run?.startedMs || 0) > (chat.lastMs || 0) || chat.state === 'ended'))) {
-    founderSays(store, words, { to: chat.id, answer: true, asked });
+    founderSays(store, `${words}${note}`, { to: chat.id, answer: true, asked, ...(note && { words }) });
     return toChat(store, chat.id, chat);
   }
   if (hired) {
@@ -118,7 +119,7 @@ export function answerQuestion(store, id, text, { start = true } = {}) {
 
 // ── A task that failed too often (failTask in tools.mjs) ──
 // Kept on the task until it is handed out again: the commander may act on it from then on.
-export function answerStuck(store, id, text, { start = true, tell = true } = {}) {
+export function answerStuck(store, id, text, { start = true, tell = true, note = '' } = {}) {
   const words = clean(text);
   const t = store.update('tasks', (tasks) => {
     const x = tasks.find((y) => y.id === id && y.status === 'stuck' && !y.answered);
@@ -127,7 +128,7 @@ export function answerStuck(store, id, text, { start = true, tell = true } = {})
   });
   if (!t) throw new Error('呢樣已經處理咗，或者搵唔到。');
   if (!tell) return '';
-  return toCommander(store, `The founder answered about the stuck task ${t.id} (${t.title}): ${words}\n(It failed ${t.fails} times and nothing restarts it by itself. Carry out what they say: reassign_task to start it again, verify_task accepted: true to take it as it is, or leave it when they want it dropped.)`, { start, words });
+  return toCommander(store, `The founder answered about the stuck task ${t.id} (${t.title}): ${words}${note}\n(It failed ${t.fails} times and nothing restarts it by itself. Carry out what they say: reassign_task to start it again, verify_task accepted: true to take it as it is, or leave it when they want it dropped.)`, { start, words });
 }
 
 // ── A new goal ───────────────────────────────────────

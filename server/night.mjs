@@ -43,6 +43,7 @@ export function tell(text, { project = '', needs = false, key, chat, dir, onTime
 
 export function newsText(x) {
   if (x.kind === 'line') return x.text;
+  if (x.kind === 'file') return `📎 【${x.project}】${x.text}`;
   const [head, what] = { done: ['🎉', '做完咗'], waiting: ['🙋', '要你決定'], paused: ['⏸', '做咗好多轉都未完，停低咗。想佢再做，覆「繼續」（手機頁：去「今日」）'] }[x.kind] || ['•', ''];
   return `${head} 【${x.project}】${x.title} ${what}${x.goal ? `\n目標：${x.goal}` : ''}${x.words ? `\n${x.words}` : ''}`;
 }

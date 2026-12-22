@@ -11,6 +11,7 @@ import { userDir } from './store.mjs';
 import { shortAsk, shortWhatAll } from './explain.mjs';
 import { addToThread, lastProject, pickProject } from './talk.mjs';
 import { RULE_MOST } from './brain.mjs';
+import { FILE_MOST, isPicture, keepIncoming, keptFile, takenName } from './files.mjs';
 import { SECRET, saysSecret } from './tools.mjs';
 import { briefText, card, mainOf, short, thisWeek, toApprove, todayText, whole } from './morning.mjs';
 
@@ -47,16 +48,42 @@ const write = (f, v) => { fs.writeFileSync(`${f}.tmp`, JSON.stringify(v), { mode
 
 export const telegramConfig = () => { const c = read(telegramFile(), null); return c?.token && c?.chatId ? c : null; };
 
-export async function api(token, method, body = {}) {
-  const base = process.env.WAR_ROOM_TG_API || 'https://api.telegram.org';
+const BASE = () => process.env.WAR_ROOM_TG_API || 'https://api.telegram.org';
+// Never the address in an error: it holds the token.
+const unreached = (method, e) => Object.assign(new Error(`Telegram ${method}: ${e.name === 'TimeoutError' ? 'timed out' : 'could not connect'}`), { slow: e.name === 'TimeoutError' });
+async function call(token, method, init, seconds) {
   let res;
   try {
-    res = await fetch(`${base}/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout((POLL_SECONDS + 10) * 1000) });
-  } catch (e) { throw new Error(`Telegram ${method}: ${e.name === 'TimeoutError' ? 'timed out' : 'could not connect'}`); } // never the address: it holds the token
+    res = await fetch(`${BASE()}/bot${token}/${method}`, { method: 'POST', ...init, signal: AbortSignal.timeout(seconds * 1000) });
+  } catch (e) { throw unreached(method, e); }
   const out = await res.json().catch(() => ({}));
   // refused: Telegram will not take this message, however often it is sent (unlike a limit, or a bot that is blocked).
-  if (!out.ok) throw Object.assign(new Error(`Telegram ${method}: ${out.description || res.status}`), { refused: (out.error_code || res.status) === 400 });
+  if (!out.ok) throw Object.assign(new Error(`Telegram ${method}: ${out.description || res.status}`), { refused: [400, 413].includes(out.error_code || res.status) });
   return out.result;
+}
+export const api = (token, method, body = {}) => call(token, method, { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, POLL_SECONDS + 10);
+
+const FILE_SECONDS = 120;
+// The same with a file in it. file: { field, name, type, data }.
+export function apiForm(token, method, fields, file) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.append(k, String(v));
+  form.append(file.field, new Blob([file.data], { type: file.type }), file.name);
+  return call(token, method, { body: form }, FILE_SECONDS);
+}
+// What the founder attached. Read piece by piece, so nothing bigger than it may be is ever taken in.
+async function download(token, id) {
+  const tooBig = () => Object.assign(new Error('too big'), { big: true });
+  const { file_path: at, file_size: size } = await api(token, 'getFile', { file_id: id }).catch((e) => { throw /too big/i.test(e.message) ? tooBig() : e; });
+  if (size > FILE_MOST) throw tooBig();
+  const parts = [];
+  let n = 0;
+  try {
+    const res = await fetch(`${BASE()}/file/bot${token}/${encodeURI(at)}`, { signal: AbortSignal.timeout(FILE_SECONDS * 1000) });
+    if (!res.ok) throw new Error(String(res.status));
+    for await (const part of res.body) { n += part.length; if (n > FILE_MOST) throw tooBig(); parts.push(part); }
+  } catch (e) { throw e.big ? e : unreached('file', e); }
+  return Buffer.concat(parts);
 }
 
 // Never answered from Telegram: whoever holds the phone or the chat must not be able to do these.
@@ -116,9 +143,17 @@ export function waitMessage(name, w, waited = '') {
   };
 }
 
+// The picture or file in a message, when it is a kind a chat can look at: { id, name, size }. Of a photo the largest size.
+function attachment(m) {
+  const photo = Array.isArray(m.photo) ? m.photo.filter((p) => p.file_id).sort((a, b) => (a.width || 0) * (a.height || 0) - (b.width || 0) * (b.height || 0)).at(-1) : null;
+  if (photo) return { id: photo.file_id, size: photo.file_size || 0, name: 'photo.jpg' };
+  const name = m.document?.file_id && takenName(m.document.file_name, m.document.mime_type);
+  return name ? { id: m.document.file_id, size: m.document.file_size || 0, name } : null;
+}
 // What a message holds that cannot be looked at here.
 const unseen = (m) => (m.voice || m.audio || m.video_note || m.video ? '聽唔到錄音。用鍵盤個咪講就得。'
-  : m.photo || m.document || m.sticker || m.animation || m.location || m.contact || m.poll ? '呢樣嘢我睇唔到。打字講就得。' : '');
+  : m.document ? '呢種檔案我收唔到（收得相、PDF、txt、md、csv）。打字講就得。'
+  : m.photo || m.sticker || m.animation || m.location || m.contact || m.poll ? '呢樣嘢我睇唔到。打字講就得。' : '');
 
 // The buttons that stay under the typing box, so nothing has to be typed or remembered.
 const KEYS = { list: '📋 等我批', status: '👀 做緊乜', today: '☀️ 今日', mode: '🔔 提醒' };
@@ -141,8 +176,9 @@ function pieces(text) {
 // addRule({text,scope,project}) saves a rule the founder confirmed with a button; describe({project,text}) saves what a
 // project is; answer({dir,kind,id,text}) and goal({dir,id,choice}) settle something in "waiting"; stop({dir,id}) ends a
 // chat's 做到完; changeMemory({dir,id,status}) takes something out of memory or back; dropReminder({id}) takes a reminder
-// away. These seven return the line the founder reads. remembered({project,q,most,refs}) gives what is remembered,
-// reminders() those still to come, failing() the names of scheduled jobs that keep failing
+// away. These seven return the line the founder reads. say (in its third argument) and answer (as a second one) also take
+// files, what they attached: [{ id, name }]. remembered({project,q,most,refs}) gives what is remembered, reminders() those
+// still to come, failing() the names of scheduled jobs that keep failing
 const none = () => { throw new Error('唔支援。'); };
 export function telegramBot({ overview, decide, say, answer = none, goal = none, stop = none, idle = idleSeconds, main = () => [], addRule = none, describe = none, remembered = none, changeMemory = none, reminders = () => [], dropReminder = none, failing = () => [], news = () => [], advise = async () => '', clock = () => Date.now() }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
@@ -155,12 +191,20 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   // Which question each message is about, so a reply to it reaches whoever asked. Numbers go up, so the newest stay.
   const about = (state, sent, to) => { if (to && sent?.message_id) state.replyTo = Object.fromEntries([...Object.entries(state.replyTo || {}), [sent.message_id, to]].sort((a, b) => a[0] - b[0]).slice(-200)); };
   const queued = (state, items) => {
-    const outbox = [...(state.outbox || []), ...items.flatMap(({ text, ...rest }) => pieces(text).map((t, i, all) => ({ ...rest, text: t, extra: i === all.length - 1 ? rest.extra : undefined, tries: 0 })))];
+    const outbox = [...(state.outbox || []), ...items.flatMap(({ text, ...rest }) => rest.file ? [{ ...rest, text, tries: 0 }] : pieces(text).map((t, i, all) => ({ ...rest, text: t, extra: i === all.length - 1 ? rest.extra : undefined, tries: 0 })))];
     while (outbox.length > OUTBOX) outbox.splice(Math.max(0, outbox.findIndex((x) => x.later)), 1);
     return { ...state, outbox };
   };
+  // A picture or file from a chat (files.mjs). A picture Telegram will not show as one (too big, too narrow) goes as a file.
+  async function sendFile(cfg, { text, file }, extra) {
+    const got = keptFile(file.id);
+    if (!got) return send(cfg, `${text}\n（${file.name} 已經唔喺度，傳唔到。）`.trim(), extra);
+    const fields = { chat_id: cfg.chatId, ...(text && { caption: whole(text.slice(0, 1000)) }), ...extra };
+    if (isPicture(got.name) && got.data.length < 10 * 1024 * 1024) try { return await apiForm(cfg.token, 'sendPhoto', fields, { field: 'photo', ...got }); } catch (e) { if (!e.refused) throw e; }
+    return apiForm(cfg.token, 'sendDocument', fields, { field: 'document', ...got });
+  }
   // In order; stops at the first one that fails, and the next round goes on from there. One that Telegram refuses five
-  // times is dropped, or it would hold back all the others.
+  // times is dropped, or it would hold back all the others. So is a file that takes too long each time, and that is told.
   async function flush(cfg) {
     for (;;) {
       const night = isNight(clock());
@@ -169,9 +213,12 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       const item = load().outbox[at];
       const put = (change) => { const state = load(); change(state); write(stateFile(), state); };
       let sent;
-      try { sent = await send(cfg, item.text, { disable_notification: night, ...item.extra }); } catch (e) {
-        if (!e.refused || item.tries < 4) { if (e.refused) put((state) => { state.outbox[at].tries += 1; }); throw e; }
-        console.error(`not sent, refused 5 times: ${e.message}`);
+      const extra = { disable_notification: night, ...item.extra };
+      try { sent = await (item.file ? sendFile(cfg, item, extra) : send(cfg, item.text, extra)); } catch (e) {
+        const counts = e.refused || (item.file && e.slow);
+        if (!counts || item.tries < 4) { if (counts) put((state) => { state.outbox[at].tries += 1; }); throw e; }
+        console.error(`not sent, failed 5 times: ${e.message}`);
+        if (item.file) { put((state) => { const { file, ...rest } = item; state.outbox[at] = { ...rest, tries: 0, text: `${item.text}\n（${file.name} 傳唔到上 Telegram，喺手機頁「對話」睇。）`.trim() }; }); continue; }
       }
       put((state) => { state.outbox.splice(at, 1); about(state, sent, item.to); });
     }
@@ -264,12 +311,12 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const spoke = lastProject();
     return pickProject(list, text, list.some((p) => p.name === spoke) ? spoke : load().last);
   }
-  function route(text) {
+  function route(text, files = []) {
     const list = projects();
     if (!list.length) return '未有項目。';
     const { project, words, sure, named } = spokenOf(list, text);
     write(stateFile(), { ...load(), last: project.name });
-    return say(project.rooms[0], words, { sure, named });
+    return say(project.rooms[0], words, { sure, named, ...(files.length && { files }) });
   }
 
   // ── Answering what waits ──
@@ -324,19 +371,22 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
 
   // What the founder writes as a reply to a question goes to whoever asked it, and to nobody else. Returns false when it
   // is not such a reply.
-  async function answerReply(cfg, msg, text) {
+  async function answerReply(cfg, msg, text, came) {
     const to = load().replyTo?.[msg.reply_to_message?.message_id];
     if (!to || to.mem || Object.values(KEYS).includes(text) || /^\/[a-z]+$/.test(text)) return false;
+    const files = to.files ? [...held(), ...came] : came; // they were asked what those are
+    if (to.files && !files.length && !saysSecret(text)) { await reply(cfg, '張相已經唔喺度（過咗 10 分鐘，或者已經交咗），所以呢句未交出去。請再傳一次張相，連埋句嘢。'); return true; }
     if (to.card) {
       let line;
       try { line = describe({ project: to.card, text }); } catch (e) { line = why(e); }
-      await reply(cfg, line);
+      await reply(cfg, `${line}${files.length ? `\n${NOT_PASSED}` : ''}`);
       return true;
     }
     if (to.project) {
       const room = projects().find((p) => p.name === to.project)?.rooms[0];
       if (!room) return false;
-      const line = say(room, `關於「${short(to.about, 200)}」：${text}`, { sure: true, named: true });
+      const line = say(room, `關於「${short(to.about, 200)}」：${text}`, { sure: true, named: true, ...(files.length && { files }) });
+      if (to.files) letGo(text);
       if (line) await reply(cfg, line);
       return true;
     }
@@ -346,20 +396,55 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const shown = (!to.at && msg.reply_to_message.text) || textOf(w);
     try {
       if (w.kind !== 'goal') {
-        const line = answer({ dir: w.dir, kind: w.kind, id: w.id, text });
+        const line = answer({ dir: w.dir, kind: w.kind, id: w.id, text }, files);
+        if (to.files) letGo(text);
         await settled(cfg, w, at, shown, `✓ 你答：${short(text, 400)}`);
         await reply(cfg, line);
         return true;
       }
-      const choice = Object.keys(CHOICE).find((c) => CHOICE[c] === text);
+      const choice = !files.length && Object.keys(CHOICE).find((c) => CHOICE[c] === text);
       if (choice) await settled(cfg, w, at, shown, `✓ 你揀咗：${CHOICE[choice]}\n${goal({ dir: w.dir, id: w.id, choice })}`);
       else {
         // Not one of the choices: the project hears what they think of it, and the goal goes on waiting.
-        const line = say(w.room, `關於新目標「${w.text}」：${text}`, { sure: true, named: true });
+        const line = say(w.room, `關於新目標「${w.text}」：${text}`, { sure: true, named: true, ...(files.length && { files }) });
+        if (to.files) letGo(text);
         if (line) await reply(cfg, line);
       }
     } catch (e) { await reply(cfg, why(e)); }
     return true;
+  }
+
+  // ── What they attached ──
+  const JOINS = 10 * 60e3;
+  const NOT_PASSED = '（附件未交俾任何人。）';
+  // Pictures and files without a word: kept back for the message that says what they are.
+  const held = () => { const p = load().pending; return p && clock() - p.at < JOINS ? p.files : []; };
+  const letGo = (text) => { if (load().pending && !saysSecret(text)) write(stateFile(), { ...load(), pending: undefined }); };
+  // Takes in what is attached. One that cannot be taken holds back the whole message: words about a picture nobody can
+  // see help nobody. That is told, and null comes back.
+  async function takeIn(cfg, msgs) {
+    const files = [];
+    for (const a of msgs.map(attachment).filter(Boolean)) {
+      try {
+        if (a.size > FILE_MOST) throw Object.assign(new Error('too big'), { big: true });
+        files.push(keepIncoming(await download(cfg.token, a.id), a.name));
+      } catch (e) {
+        if (!e.big) console.error(e.message);
+        await reply(cfg, e.big ? '個檔案太大（最多 20 MB），所以成句都未交出去。縮細啲再傳，或者淨係打字講。' : /[一-鿿]/.test(e.message) ? e.message : '⚠️ 附件攞唔到，所以成句都未交出去。請再傳一次。');
+        return null;
+      }
+    }
+    return files;
+  }
+  // Asked once: more that comes while it waits joins the same.
+  async function askWhat(cfg, msg, files) {
+    const before = held();
+    const replied = msg.reply_to_message?.message_id;
+    const to = load().replyTo?.[replied];
+    write(stateFile(), { ...load(), pending: { at: clock(), files: [...before, ...files] } });
+    // It answers a question: so does what they say about it.
+    if (to?.key || to?.project) return reply(cfg, '呢張係咩，想點？10 分鐘內覆呢條訊息講。', { reply_markup: { force_reply: true } }, { ...to, at: to.at || replied, files: true });
+    if (!before.length) return reply(cfg, `${files.some((f) => isPicture(f.name)) ? '呢張係咩' : '呢個檔案係咩'}，想點？10 分鐘內打字講，我一齊交出去。`);
   }
 
   // ── What it remembers ──
@@ -442,11 +527,13 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const goalSeen = state.goalSeen ?? top;
     const goals = [...(state.goals || []), ...ended.filter((x) => x.id > goalSeen)].filter((g) => g.kind === 'line' || !live.has(g.chat));
     const goalsLater = [];
+    const files = [];
     for (const g of goals) {
       delete stopped[g.chat];
       delete watch[g.chat];
       if (g.kind === 'silent') continue;
       if (wait && t - g.at < wait && !night && !g.onTime) { goalsLater.push(g); continue; }
+      if (g.kind === 'file') { files.push(...g.files.map((file, i) => ({ text: i ? '' : newsText(g), file, to: { project: g.project, about: g.text }, later: true }))); continue; }
       // About a chat whose turn broke off: not when it works again by now.
       if (g.kind === 'line' && g.dir && !broke[g.chat]) continue;
       // A task that failed too often stands in "waiting" too: one message for both, or none once it is answered.
@@ -507,7 +594,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const out = lines.filter((l) => l.needs || (left -= 1) >= 0);
     const over = [...(state.over || []), ...lines.filter((l) => !out.includes(l)).map((l) => ({ day: new Date(t).toDateString(), text: l.text }))].slice(-40);
     write(stateFile(), queued({ ...load(), watch, stopped, askedGroups: undefined, askedKeys: asked, direct: Object.fromEntries(Object.entries(direct).slice(-50)), waitAsk: Object.fromEntries([...waiting].map(([key, { since }]) => [key, { since }])), hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: [...new Set(kept)].slice(-40), over },
-      out.map((l) => ({ text: l.text, extra: l.extra, to: l.to, later: !l.needs }))));
+      [...out.map((l) => ({ text: l.text, extra: l.extra, to: l.to, later: !l.needs })), ...files]));
   }
 
   // Once a day, after the brief hour: where each project is, and what to do first.
@@ -753,9 +840,15 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const album = msg.media_group_id;
     const again = album && load().album === album;
     if (album && !again) write(stateFile(), { ...load(), album });
+    const msgs = msg.album || [msg];
+    // Words with a password in them go nowhere, so what came with them is not fetched.
+    const files = saysSecret(text) ? [] : await takeIn(cfg, msgs);
+    if (!files) return;
+    if (!text && files.length) return void await askWhat(cfg, msg, files);
     if (!text) { if (unseen(msg) && !again) await reply(cfg, unseen(msg)); return; }
-    const wordsOnly = async () => { if (unseen(msg)) await reply(cfg, '（淨係收到你打嘅字，附件我睇唔到。）'); };
-    if (await answerReply(cfg, msg, text)) return void await wordsOnly();
+    const wordsOnly = async () => { if (msgs.some((m) => unseen(m) && !attachment(m))) await reply(cfg, '（淨係收到你打嘅字，附件我睇唔到。）'); };
+    if (await answerReply(cfg, msg, text, files)) return void await wordsOnly();
+    let passed = false;
     const rule = text.match(/^(?:規矩|\/rule|rule)\s*[:：]?\s+([\s\S]+)$|^規矩\s*[:：]\s*([\s\S]+)$/);
     if (rule) {
       const list = projects();
@@ -791,10 +884,40 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       if (!n) await reply(cfg, '冇嘢等緊。');
       else await reply(cfg, `有 ${n} 樣等緊你${rules ? `（包括 ${rules} 條新規矩提議）` : ''}。全部當「唔准」清走？`, { reply_markup: { inline_keyboard: [[{ text: `🧹 清走 ${n} 個`, callback_data: 'clear:all' }]] } });
     } else {
-      const now_ = route(text);
+      const now_ = route(text, [...held(), ...files]);
+      passed = true;
+      letGo(text);
       if (now_) await reply(cfg, now_); else await api(cfg.token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
       await wordsOnly();
     }
+    if (files.length && !passed) await reply(cfg, NOT_PASSED);
+  }
+
+  // Several pictures sent together come as a message each, and only one of them has the words: they are made one again
+  // (msg.album). When the last thing that came is one of those, the others may still be on their way.
+  const UPDATES = ['message', 'callback_query'];
+  async function withAlbums(cfg, updates) {
+    const all = [...updates];
+    const open = (m) => m?.media_group_id && String(m.from?.id) === String(cfg.chatId);
+    for (let i = 0; i < 10 && open(all.at(-1)?.message); i += 1) {
+      const after = all.at(-1).update_id;
+      const more = (await api(cfg.token, 'getUpdates', { offset: after + 1, timeout: 1, allowed_updates: UPDATES }).catch(() => [])).filter((u) => u.update_id > after);
+      if (!more.length) break;
+      all.push(...more);
+    }
+    const first = new Map();
+    return all.filter((u) => {
+      const m = u.message;
+      if (!m?.media_group_id) return true;
+      const key = [m.from?.id, m.chat?.id, m.media_group_id].join('|');
+      const f = first.get(key);
+      if (!f) { first.set(key, u); m.album = [m]; return true; }
+      f.message.album.push(m);
+      f.message.caption = [f.message.caption, m.caption].filter(Boolean).join('\n');
+      f.message.reply_to_message ||= m.reply_to_message;
+      f.last = u.update_id;
+      return false;
+    });
   }
 
   // One round: hand over what Telegram holds for us, then tell the founder what is newly waiting.
@@ -807,10 +930,12 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     up = up && await tryFlush(cfg);
     try { await maybeBrief(cfg); } catch (e) { console.error(e.message); }
     if (up) await tryFlush(cfg);
-    const updates = await api(cfg.token, 'getUpdates', { offset: load().offset, timeout: wait, allowed_updates: ['message', 'callback_query'] });
-    for (const u of updates) {
+    const updates = await api(cfg.token, 'getUpdates', { offset: load().offset, timeout: wait, allowed_updates: UPDATES });
+    let read = 0;
+    for (const u of await withAlbums(cfg, updates)) {
       // Marked as read first, so one bad message cannot be handled over and over.
-      write(stateFile(), { ...load(), offset: u.update_id + 1 });
+      read = Math.max(read, u.last || u.update_id);
+      write(stateFile(), { ...load(), offset: read + 1 });
       try { await handle(cfg, u); } catch (e) {
         console.error(e.message);
         if (u.message) await reply(cfg, '⚠️ 呢句未處理到，請再講一次。');

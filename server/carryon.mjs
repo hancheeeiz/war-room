@@ -102,6 +102,7 @@ const HOW = [
   'If one part is blocked, finish every other part first.',
   'Done means tested. After your last change run the project\'s own checks (tests, type check, build, whatever it has) and use the thing itself the way the founder would. If anything fails, including something your own fix broke, find the cause, fix it and run everything again, round after round, until it all passes. Never delete, skip or loosen a test to make it pass. A failure that was there before you started and has nothing to do with the goal: say so, with proof.',
   'Then end your reply with a line "目標完成：" and the evidence: which checks ran after the last change, and their result.',
+  'When the result is something to look at, send one picture of it with send_to_founder.',
   'Only when nothing else is left to do without the founder (a login, a password, money, an approval the war room or Claude requires, or something that cannot be undone), end with a line "等你決定：" and that one thing.',
   'Only when all that is left is in the hands of another chat or a team member, end with a line "等其他 chat：" and who does what; you are called when they stop.',
   'Write those lines in Traditional Chinese, in words the founder understands: they read them on their phone.',

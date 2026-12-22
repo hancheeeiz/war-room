@@ -68,7 +68,9 @@ export function registerProject(store) {
   const name = projectName(store);
   if (have && have.name === name && Date.now() - Date.parse(have.seen || 0) < 3600e3) return;
   updateShared(PROJECTS, [], (list) => {
-    list.splice(0, list.length, ...list.filter((p) => p?.path !== key), { path: key, name, seen: new Date().toISOString() });
+    // It keeps its place: the founder reads their projects in the same order every day.
+    const at = list.findIndex((p) => p?.path === key);
+    list.splice(at < 0 ? list.length : at, 1, { path: key, name, seen: new Date().toISOString() });
   });
 }
 

@@ -357,8 +357,14 @@ export async function advise() {
   return SECRET.test(a.reply) ? '' : a.reply;
 }
 
-export function say(words) {
+// project: they wrote it on that project's own page, so that is where it goes.
+export function say(words, { project } = {}) {
   const list = overview();
+  if (project !== undefined) {
+    const room = list.find((r) => r.name === project);
+    if (!room) throw new Error('搵唔到呢個項目，未交出去。');
+    return sayTo(room, words, { sure: true, named: true });
+  }
   if (!list.length) return '未有項目。';
   const picked = pickProject(list, words, lastProject());
   return sayTo(picked.project, picked.words, { sure: picked.sure, named: picked.named });
@@ -420,6 +426,8 @@ function liveStream() {
   };
 }
 
+const MOST = 4000; // the page checks this too (hubpage.mjs)
+
 export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.0' } = {}) {
   const live = liveStream();
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
@@ -443,9 +451,10 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
         try { b = JSON.parse(body); } catch { return json(res, 400, { error: 'Bad request.' }); }
         try {
           if (url.pathname === '/api/say') {
-            const words = String(b.text || '').trim().slice(0, 4000);
+            const words = String(b.text || '').trim();
             if (!words) return json(res, 400, { error: '未打字。' });
-            return json(res, 200, { ok: true, ack: say(words) });
+            if (words.length > MOST) return json(res, 400, { error: `太長（最多 ${MOST} 字），請分開講。` });
+            return json(res, 200, { ok: true, ack: say(words, { project: b.project }) });
           }
           if (url.pathname === '/api/answer') return json(res, 200, { ok: true, line: answer(b) });
           if (url.pathname === '/api/goal') return json(res, 200, { ok: true, line: goal(b) });

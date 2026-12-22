@@ -231,6 +231,31 @@ test('over HTTP: the same checks as the rest of the page', async () => {
   });
 });
 
+test('two chats of the same name keep their own record, goal and place; a new session of one takes all of it along', () => {
+  const transcript = path.join(base, 'same.jsonl');
+  fs.writeFileSync(transcript, `${JSON.stringify({ type: 'custom-title', customTitle: 'Boss' })}\n`);
+  const NEW = '55555555-2222-3333-4444-555555555555';
+  const goal = { text: 'the shop', n: 2, since: '2026-12-22 10:00' };
+  const comes = (store, extra) => { seeChat(store, { session_id: NEW, transcript_path: transcript, ...extra }, extra?.source ? 'start' : 'prompt'); const c = store.read('chats'); return [c[CMD]?.goal?.text, c[NEW].goal?.text, store.config().commanderChat]; };
+  const withGoal = (extra) => { const { store } = room(); store.update('chats', (c) => { Object.assign(c[CMD], { goal, ...extra }); }); return store; };
+  const file = (id) => path.join(process.env.WAR_ROOM_APP_DIR, 'claude-code-sessions', 'a', 'b', `local_${id}.json`);
+  const apart = ['the shop', undefined, CMD];
+  const same = [undefined, 'the shop', NEW];
+  assert.deepEqual(comes(withGoal({ waiterPid: process.pid, waiterMs: Date.now() })), apart, 'one that listens is there');
+  assert.deepEqual(comes(withGoal({ waiterPid: process.pid, waiterMs: Date.now(), state: 'ended' })), same, 'its session ended');
+  assert.deepEqual(comes(withGoal({ waiterPid: process.pid, waiterMs: Date.now() }), { source: 'clear' }), same);
+  assert.deepEqual(comes(withGoal()), same, 'nothing seen of it');
+  try {
+    appChat(CMD, { title: 'Boss', needs: 'x' });
+    assert.deepEqual(comes(withGoal({ state: 'working' })), apart, 'the app has it, and it is at work');
+    appChat(NEW, { title: 'Boss', needs: 'x' });
+    assert.deepEqual(comes(withGoal()), apart, 'the app has both');
+    // The app gave the same chat a new session.
+    fs.renameSync(file(CMD), `${file(CMD)}.old`);
+    assert.deepEqual(comes(withGoal({ state: 'working' })), same);
+  } finally { for (const f of [file(CMD), `${file(CMD)}.old`, file(NEW)]) fs.rmSync(f, { force: true }); }
+});
+
 test('a chat that comes back as a new session still gets its answer', () => {
   const { store } = room();
   const q = asks(store, B, 'website');

@@ -194,6 +194,16 @@ const callsItself = (input, event) => (event === 'tool' && /^mcp__.*war-room/.te
 // What Claude Code or the war room put in, not the founder.
 export const notTyped = (prompt) => /^\s*<|\bWar room: /.test(String(prompt || ''));
 
+// Is this chat still there, beside the new one of the same name? The app knows when it lists both; else it goes by what the
+// war room saw of it. One that /clear left behind has ended, or the app no longer lists it.
+function stillThere(old, id) {
+  if (old.state === 'ended') return false;
+  let app = [];
+  try { app = appChats({ fresh: true }); } catch {}
+  const [his, mine] = [old.id, id].map((x) => app.find((c) => c.cliId === x));
+  return his && mine ? his.appId !== mine.appId && !his.archived : waits(old) || (!!his && !his.archived && busy(old));
+}
+
 // Called from the hooks. event: start | prompt | tool | stop | broke | end. Returns the chat's record (or null).
 export function seeChat(store, input = {}, event) {
   const id = chatId(input.session_id);
@@ -213,14 +223,18 @@ export function seeChat(store, input = {}, event) {
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : before?.cwd || '';
   const model = event === 'tool' ? null : chatModel(input.transcript_path);
   let tookOver = null;
+  // The same app chat gets a new session id after /clear and the like: a new id with the title of a chat already
+  // listed takes that chat's place, with the name, group and app id the commander gave it, and its 做到完. Not from another
+  // chat of that name that is still there.
+  const namesakes = before || !title ? [] : Object.values(store.read('chats')).filter((x) => x.title === title && x.id !== id);
+  const gone = new Set(namesakes.filter((x) => (input.source === 'clear' && namesakes.length === 1) || !stillThere(x, id)).map((x) => x.id));
   const rec = store.update('chats', (chats) => {
-    // The same app chat gets a new session id after /clear and the like: a new id with the title of a chat already
-    // listed takes that chat's place, with the name, group and app id the commander gave it.
-    if (!chats[id] && title) {
-      const old = Object.values(chats).filter((x) => x.title === title && x.id !== id).sort((a, b) => (b.lastMs || 0) - (a.lastMs || 0))[0];
+    if (!chats[id] && gone.size) {
+      const olds = Object.values(chats).filter((x) => gone.has(x.id)).sort((a, b) => (b.lastMs || 0) - (a.lastMs || 0));
+      const old = olds[0];
       if (old) {
-        chats[id] = { id, since: old.since, name: old.name, group: old.group, appId: old.appId, turns: old.turns, as: old.as, teamWake: old.teamWake };
-        for (const x of Object.values(chats)) if (x.title === title && x.id !== id) delete chats[x.id];
+        chats[id] = { id, since: old.since, name: old.name, group: old.group, appId: old.appId, turns: old.turns, as: old.as, teamWake: old.teamWake, ...(old.goal && { goal: old.goal }) };
+        for (const x of olds) delete chats[x.id];
         tookOver = old.id;
       }
     }

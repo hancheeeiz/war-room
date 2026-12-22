@@ -64,17 +64,19 @@ const html=rule?'<span>邊度要跟？</span>'+(room?'<button class="b no" data-
 if(ruleHtml!==html)bar.innerHTML=ruleHtml=html}
 async function saveRule(b){const i=document.getElementById('words'),m=RULE.exec(i.value),to=box;if(!m||busy)return;busy=true;const off=x=>document.querySelectorAll('button[data-rule]').forEach(e=>{e.disabled=x});off(true);
 try{await post('/api/rule',{text:m[1],scope:b.dataset.rule,project:b.dataset.room});busy=false;if(box===to)i.value='';drafts['say:'+to]='';tab='talk';open=null;draw();load()}catch(x){busy=false;off(false);alert(x.message)}}
-function draw(){stale=false;shown={};if(editing!==open)editing=null;memPlace();const q=queue();top=q.length?q[0].k:'';document.getElementById('date').textContent=new Date(data.at).toLocaleDateString('zh-HK',{month:'long',day:'numeric',weekday:'short'})+' · 今日';setLive();
+function draw(){stale=false;shown={};if(editing!==open)editing=null;memPlace();const q=queue();top=((tab==='talk'?toAllow(q):q[0])||{}).k||'';document.getElementById('date').textContent=new Date(data.at).toLocaleDateString('zh-HK',{month:'long',day:'numeric',weekday:'short'})+' · 今日';setLive();
 document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
 sayBox();
 document.getElementById('main').innerHTML=tab==='today'?today(q):tab==='talk'?talk(q):projects();
 if(tab==='talk'){const last=(data.talk||[]).slice(-1)[0],mark=(last?last.id:0)+':'+q.length;if(mark!==seen){seen=mark;window.scrollTo(0,document.body.scrollHeight)}}}
 const pics=e=>(e.files||[]).map(f=>{const u=esc('/api/file?id='+encodeURIComponent(f.id)+'&t='+encodeURIComponent(T));return '<a class="pic" href="'+u+'" target="_blank" rel="noopener noreferrer">'+(f.picture?'<img loading="lazy" alt="'+esc(f.name)+'" src="'+u+'">':'📎 '+esc(f.name))+'</a>'}).join('');
+// The one card under the Talk thread.
+const toAllow=q=>q.find(y=>y.a&&y.kind!=='rule')||q.find(y=>y.a);
 function talk(q){document.getElementById('head').textContent='對話';const t=data.talk||[];
 const when=ms=>new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 let h=t.length?t.map(e=>'<div class="bub '+(e.from==='me'?'me':e.kind==='news'?'it news':'it')+'">'+esc(e.text)+pics(e)+'<div class="proj">'+when(e.at)+'</div></div>').join(''):'<div class="bub it">想我做乜就打低。我會話你知交咗俾邊個，做完覆你。</div>';
 const end=t.filter(e=>e.kind!=='news').pop();if(end&&end.from==='me'&&Date.now()-end.at<95000)h+='<div class="bub it">諗緊…</div>';
-const asks=q.filter(y=>y.a),x=asks.find(y=>y.kind!=='rule')||asks[0];if(x)h+='<div class="q">要你批</div>'+card(x.r,x.a);return h}
+const x=toAllow(q);if(x)h+='<div class="q">要你批</div>'+card(x.r,x.a);return h}
 async function send(){const i=document.getElementById('words'),text=i.value.trim();if(!text||RULE.test(text))return;if(text.length>MOST){alert(TOO_LONG);return}const b=document.getElementById('send'),to=box;b.disabled=true;
 try{await post('/api/say',to==='talk'?{text}:{text,project:to.slice(2)});if(box===to)i.value='';drafts['say:'+to]='';if(to!=='talk'){tab='talk';open=null;draw()}load()}catch(x){alert(x.message)}b.disabled=false}
 document.getElementById('send').addEventListener('click',send);document.getElementById('words').addEventListener('input',ruleBar);document.getElementById('words').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)send()});

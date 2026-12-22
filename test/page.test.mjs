@@ -143,6 +143,20 @@ test('a card that a newer one just replaced does not take the tap meant for it',
   p.run('turned-=1000');
   await no('new');
   assert.deepEqual(decided(), ['new']);
+
+  // The Talk tab shows only what asks for a yes: a question in front of it is not on that screen.
+  p.run("tab='talk';draw()");
+  const asked = question('q9', 9);
+  p.take([project('a', { approvals: [ask('t1', 3)], waiting: [asked] })]);
+  p.run('turned=0');
+  p.take([project('a', { approvals: [ask('t1', 3), ask('t2', 4)], waiting: [asked] })]);
+  assert.match(p.main(), /do t2/);
+  await no('t2');
+  assert.deepEqual(decided(), ['new']);
+  p.run('turned=0');
+  p.take([project('a', { approvals: [ask('t2', 4)], waiting: [asked, question('q10', 10)] })]);
+  await no('t2');
+  assert.deepEqual(decided(), ['new', 't2'], 'the same card is still there');
 });
 
 test('a card per kind, with everything from outside escaped', () => {

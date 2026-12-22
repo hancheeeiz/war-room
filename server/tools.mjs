@@ -44,12 +44,12 @@ function today() {
 
 // Problems and ideas are a running record, not decisions: stored straight away, no conflict check.
 const LOG_KINDS = ['problem', 'idea', 'todo'];
-export const SECRET = /(\bsk-[a-z0-9]{10,}|\bsk-[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[a-z]-[\w-]{10,}|\bAIza[\w-]{30,}|\b\d{8,10}:[\w-]{30,}|AKIA[0-9A-Z]{12,}|-----BEGIN|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|\b[sr]k_(?:live|test)_\w{10,}|\bwhsec_\w{16,}|(?:api[_-]?key|[_-]key|secret|token)[\w-]*\s*[:=：]\s*[\"']?(?=[\w+/=-]*\d)(?=[\w+/=-]*[a-z])[\w+/=-]{16,}|(?:password|密碼)\s*[:=：]\s*(?:(?=[!-~]*\d)[!-~]{4,}|(?!password|email)[!-~]{6,}(?=\s*(?:$|[\n，。；,;])))|(?:password|密碼)\s+(?=[!-~]*\d)(?=[!-~]*[a-z])[!-~]{8,}|(?:password|passcode|密碼)\s*(?:係|是|is)\s*(?=[!-~]*\d)[!-~]{6,})/i;
+export const SECRET = /(\bsk-[a-z0-9]{10,}|\bsk-[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[a-z]-[\w-]{10,}|\bAIza[\w-]{30,}|\b\d{8,10}:[\w-]{30,}|AKIA[0-9A-Z]{12,}|-----BEGIN|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|\b[sr]k_(?:live|test)_\w{10,}|\bwhsec_\w{16,}|(?:api[_-]?key|[_-]key|secret|token)[\w-]*\s*[:=：]\s*[\"']?(?=[\w+/=-]*\d)(?=[\w+/=-]*[a-z])[\w+/=-]{16,}|(?:password|密碼)\s*[:=：]\s*(?:(?=[!-~]*\d)[!-~]{4,}|(?!password|email)[!-~]{6,}(?=\s*(?:$|[\n，。；,;])))|(?:password|密碼)\s+(?=[!-~]*\d)(?=[!-~]*[a-z])[!-~]{8,}|(?:password|passcode|密碼)\s*(?:[:=：]\s*)?(?:係|是|is)\s*(?:[:=：]\s*)?(?=[!-~]*\d)[!-~]{6,})/i;
 // What an agent wants stored is held to more: "password:" with anything behind it. (It can say it in other words; the
 // founder, writing about a login page, should not have to.)
 export const agentSecret = (text) => SECRET.test(text) || /password\s*[:=]/i.test(text);
 // The same in something the founder says, where a key or token is often given in passing ("個 token 係 …").
-export const saysSecret = (text) => SECRET.test(text) || /(?:token|secret|\bkey)\s*(?:[:=：]|係|是|\bis\b)\s*(?=[!-~]*\d)(?=[!-~]*[a-z])[!-~]{8,}/i.test(text);
+export const saysSecret = (text) => SECRET.test(text) || /(?:token|secret|\bkey)\s*(?:[:=：]|(?:[:=：]\s*)?(?:係|是|\bis\b)\s*[:=：]?)\s*(?=[!-~]*\d)(?=[!-~]*[a-z])[!-~]{8,}/i.test(text);
 // The founder's own words, marked to wake the chat they are for (see wake.mjs): the commander, unless "to" names another
 // chat (its full id) or member. answer: it answers what that chat asked (asked: the question), so it is closed once it is
 // handed over. words: their own words in it. goal: those words start a 做到完 there (goalFromMessages in carryon.mjs).

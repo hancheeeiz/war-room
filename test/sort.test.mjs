@@ -329,8 +329,9 @@ test('an old copy of a project does not get the words when its commander chat en
 test('keys, tokens and passwords in the founder\'s words are noticed; talk about them is not', () => {
   const fake = (head, n = 30) => head + 'a1B2'.repeat(Math.ceil(n / 4));
   for (const t of [`Shop 個 key 係 ${fake('sk-ant-api03-')} 幫我換`, fake('sk-proj-'), fake('ghp_'), '密碼：hunter2', 'the password is hunter2', '個密碼係 abc12345', 'token: abcdef123456', fake('123456789:', 36),
-    `STRIPE_SECRET_KEY=${fake('sk_live_')}`, `換條 Stripe key 做 ${fake('sk_live_')}`, `API_KEY=${fake('')}`, `api_key: ${fake('')}`, `apikey: ${fake('')}`, 'WiFi 密碼 abc12345', 'password hunter22', 'password: correcthorse', '密碼：12345678']) assert.ok(saysSecret(t), t);
-  for (const t of ['token 係咩嚟', 'the password is required', '登入頁要有密碼：最少八個字', 'task-management-for-everyone', '個 key 係咪要換', '加個 secret level 俾玩家', '登入頁啲字：電郵：Email，密碼：Password', '密碼：Firebase 處理就得', '登入頁 password: 呢行字太細', 'Forgot password: move it lower', 'token: use design-tokens-v2.json']) assert.ok(!saysSecret(t), t);
+    `STRIPE_SECRET_KEY=${fake('sk_live_')}`, `換條 Stripe key 做 ${fake('sk_live_')}`, `API_KEY=${fake('')}`, `api_key: ${fake('')}`, `apikey: ${fake('')}`, 'WiFi 密碼 abc12345', 'password hunter22', 'password: correcthorse', '密碼：12345678',
+    '我個密碼係：hunter2abc99', '密碼：係 hunter2abc', 'the password is: hunter22', '個 token 係：abcdef123456', '個 key：係 abcdef123456']) assert.ok(saysSecret(t), t);
+  for (const t of ['token 係咩嚟', '密碼係：最少8個字', 'the password is: required','the password is required', '登入頁要有密碼：最少八個字', 'task-management-for-everyone', '個 key 係咪要換', '加個 secret level 俾玩家', '登入頁啲字：電郵：Email，密碼：Password', '密碼：Firebase 處理就得', '登入頁 password: 呢行字太細', 'Forgot password: move it lower', 'token: use design-tokens-v2.json']) assert.ok(!saysSecret(t), t);
   assert.ok(callTool(shop, 'remember', { agent: 'x', kind: 'fact', text: 'password: correcthorse and more words' }).error, 'an agent is held to more');
 });
 

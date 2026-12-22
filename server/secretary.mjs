@@ -20,6 +20,7 @@ const SYSTEM = `你係 War Room 嘅秘書，幫創辦人睇住佢啲項目。用
 - kind "do"：想有人做、改、整、查、停、諗方案。問題而你答唔到嘅，都要放入嚟，等嗰個項目嘅大佬答。
 - kind "idea"：啱啱諗到嘅新諗法，未叫人做。
 - kind "remember"：佢嘅喜好、決定、做嘢方式，以後都要記住。佢改咗主意先寫 "replaces"：記憶入面俾今次嗰句推翻咗嗰一樣嘅編號（同一個項目嘅 "m12"，所有項目嘅 "b3"）。冇推翻、或者唔肯定，就唔好寫。
+- kind "remind"：佢要人喺某日某時提返佢自己（「星期五提我交稅」）。加 "at":"YYYY-MM-DD HH:MM"，由上面「而家係」嗰日計；冇講幾點就 09:00，講今日而冇講幾點就一個鐘之後；睇唔出邊日就 ""。逢星期幾嗰種重複提醒未做到：淨係寫下一次，reply 講明淨係提一次。叫項目做嘢就唔係 remind，係 do。
 - words：由創辦人今次講嘅嘢原文照抄嗰一段，一個字都唔好改、唔好譯、唔好撮寫；連埋「唔好」「先唔使」呢啲字。
 - project：「而家情況」入面嗰個項目名。睇佢第一行（講嗰個項目係乜）、記憶同目標判斷。清楚講緊第二樣嘢（例如未開嘅遊戲）就寫嗰樣嘢嘅短名；唔知就 null（"do" 嘅話系統會交俾佢上次講緊嗰個項目，所以唔好話唔知交俾邊個）。唔好夾硬塞。講緊佢自己、所有項目都啱嘅 remember（例如點樣同佢講嘢）→ "*"。
 同一件事唔好分開幾份。淨係問嘢（你答得到）、打招呼、閒聊、口頭禪 → 唔使放入 parts。
@@ -77,6 +78,7 @@ export function snapshot(projects, memory = () => []) {
       ...(p.waiting || []).filter((w) => w.kind === 'goal').slice(0, 5).map((w) => `- 新目標等創辦人揀做唔做（${w.id}）：${String(w.text).slice(0, 100)}${w.recommendation ? `（建議：${w.recommendation}）` : ''}`),
       p.project.goal ? `- 目標：${p.project.goal.title}（${p.project.goal.total} 項檢查完成 ${p.project.goal.done} 項；呢個數要 chat 回報先會更新）` : '',
       late.length ? `- 落後：${late.slice(0, 6).map((m) => m.title).join('、')}` : '',
+      p.project.soon?.length ? `- 一星期內到期：${p.project.soon.slice(0, 6).map((m) => `${m.title}（${m.due}）`).join('、')}` : '',
       ...((lines) => (lines.length ? ['記憶：', ...lines] : []))(memory(p)),
     ].filter(Boolean).join('\n');
   }).join('\n\n') || '未有項目。';
@@ -115,19 +117,26 @@ function looseLines(loose) {
   return `\n\n未分類（共 ${loose.length} 樣${loose.length > shown.length ? `，下面係最新 ${shown.length} 樣` : ''}）：\n${lines.join('\n')}`;
 }
 
+// The day, weekday and time, so "Friday" can become a date.
+function rightNow() {
+  const d = new Date(Date.now());
+  const two = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}（星期${'日一二三四五六'[d.getDay()]}）${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
 // One question at a time, and a limit per day, so a stuck page cannot use up the founder's plan.
 let queue = Promise.resolve();
 let day = '';
 let used = 0;
 // memory(project, search) gives the lines of memory to show; about is what holds for every project; loose is what has no
-// project yet; last is the project they spoke of last. Given as a function, all of this is read only when the question's
+// project yet; reminders is what they are still to be reminded of; last is the project they spoke of last. Given as a function, all of this is read only when the question's
 // turn comes, so it knows what the messages before it led to.
 export function ask(question, run = runner || answerText) {
   const today = new Date().toDateString();
   if (today !== day) { day = today; used = 0; }
   if (used >= DAILY_LIMIT) return Promise.reject(new Error('Daily limit reached.'));
   used += 1;
-  const promptOf = ({ projects, history, words, memory, about = [], loose = [], last = '' }) => (search) => `而家情況：\n${snapshot(projects, memory && ((p) => memory(p, search)))}${about.length ? `\n\n所有項目都啱嘅記憶：\n${about.join('\n')}` : ''}${looseLines(loose)}${last ? `\n\n佢上次講緊嘅項目：${last}` : ''}\n\n之前嘅對話：\n${history.map((e) => `${e.from === 'me' ? '創辦人' : '你'}：${String(e.text).slice(0, 300)}`).join('\n') || '（未有）'}\n\n創辦人而家講：${words}`;
+  const promptOf = ({ projects, history, words, memory, about = [], loose = [], reminders = [], last = '' }) => (search) => `而家係 ${rightNow()}。\n\n而家情況：\n${snapshot(projects, memory && ((p) => memory(p, search)))}${about.length ? `\n\n所有項目都啱嘅記憶：\n${about.join('\n')}` : ''}${looseLines(loose)}${reminders.length ? `\n\n會提佢（唔使提就喺「今日」撳掣）：\n${reminders.join('\n')}` : ''}${last ? `\n\n佢上次講緊嘅項目：${last}` : ''}\n\n之前嘅對話：\n${history.map((e) => `${e.from === 'me' ? '創辦人' : '你'}：${String(e.text).slice(0, 300)}`).join('\n') || '（未有）'}\n\n創辦人而家講：${words}`;
   // One more look in memory when the model asks for it; if that fails, the first answer stands and says so.
   const answer = queue.then(async () => {
     const q = typeof question === 'function' ? question() : question;

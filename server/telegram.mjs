@@ -12,7 +12,9 @@ import { shortAsk, shortWhatAll } from './explain.mjs';
 import { addToThread, lastProject, pickProject } from './talk.mjs';
 import { RULE_MOST } from './brain.mjs';
 import { SECRET, saysSecret } from './tools.mjs';
+import { briefText, card, mainOf, short, thisWeek, todayText, whole } from './morning.mjs';
 
+export { card };
 const POLL_SECONDS = 25;
 const LAPTOP_WAIT = 15 * 60e3; // at the laptop: only a chat left this long is worth a message
 const AWAY_AFTER = 10 * 60; // no keyboard or mouse for this long counts as away, in "auto"
@@ -91,7 +93,6 @@ export function askMessage(room, ap, reason, key) {
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: items.length > 1 ? [[yes, no], pick] : [[yes, no]] } };
 }
 
-const short = (t, n = 80) => { const one = String(t ?? '').replace(/\s+/g, ' ').trim(); return one.length > n ? `${whole(one.slice(0, n))}…` : one; };
 const rowsOf = (list, n) => list.reduce((rows, b, i) => { if (i % n) rows.at(-1).push(b); else rows.push([b]); return rows; }, []);
 const hashOf = (text, n = 16) => crypto.createHash('sha256').update(text).digest('hex').slice(0, n);
 
@@ -115,30 +116,15 @@ export function waitMessage(name, w, waited = '') {
   };
 }
 
-// One project in a few lines: what it is, how far, what is late, what comes next, and how much waits for the founder.
-const waitsIn = (rooms) => rooms.reduce((n, r) => n + r.approvals.length + (r.waiting || []).length, 0);
-const mainOf = (rooms) => (rooms.find((r) => r.project.goal) || rooms[0]).project;
-export function card({ name, rooms }) {
-  const { goal, groups, next, late: lateAll = groups?.late || [], card: about } = mainOf(rooms);
-  const late = lateAll.map((m) => short(m.title, 40));
-  const n = waitsIn(rooms);
-  const head = goal
-    ? `${goal.pct}%（${goal.done}/${goal.total}）${late.length ? ` · 落後：${late.slice(0, 3).join('、')}${late.length > 3 ? `，仲有 ${late.length - 3} 個` : ''}` : ''}`
-    : `未有目標 · ${rooms.flatMap((r) => r.project.working).length} 個 chat 做緊`;
-  return `【${name}】${about ? `${short(about.what, 100)}${about.guess ? '（估嘅）' : ''}\n` : ''}${head}\n${[next && `下一步：${short(next, 100)}`, n ? `${n} 樣等你` : '冇嘢等你'].filter(Boolean).join(' · ')}`;
-}
-
 // What a message holds that cannot be looked at here.
 const unseen = (m) => (m.voice || m.audio || m.video_note || m.video ? '聽唔到錄音。用鍵盤個咪講就得。'
   : m.photo || m.document || m.sticker || m.animation || m.location || m.contact || m.poll ? '呢樣嘢我睇唔到。打字講就得。' : '');
 
 // The buttons that stay under the typing box, so nothing has to be typed or remembered.
 const KEYS = { list: '📋 等我批', status: '👀 做緊乜', today: '☀️ 今日', mode: '🔔 提醒' };
-const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」\n睇記住咗啲乜：「記憶」\n有 chat 問你嘢會送嚟呢度：撳掣，或者回覆嗰條訊息，就係答佢。';
+const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」\n想到時提你：「星期五提我交稅」\n睇記住咗啲乜：「記憶」\n有 chat 問你嘢會送嚟呢度：撳掣，或者回覆嗰條訊息，就係答佢。';
 const KEYBOARD = { keyboard: [[{ text: KEYS.list }, { text: KEYS.status }], [{ text: KEYS.today }, { text: KEYS.mode }]], resize_keyboard: true, is_persistent: true };
 
-// Half of an emoji at a cut makes Telegram refuse the whole message.
-const whole = (t) => t.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
 // A text too long for one message, cut at the ends of lines.
 function pieces(text) {
   const out = [];
@@ -154,10 +140,11 @@ function pieces(text) {
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
 // addRule({text,scope,project}) saves a rule the founder confirmed with a button; describe({project,text}) saves what a
 // project is; answer({dir,kind,id,text}) and goal({dir,id,choice}) settle something in "waiting"; stop({dir,id}) ends a
-// chat's 做到完; changeMemory({dir,id,status}) takes something out of memory or back. These six return the line the founder
-// reads. remembered({project,q,most,refs}) gives what is remembered
+// chat's 做到完; changeMemory({dir,id,status}) takes something out of memory or back; dropReminder({id}) takes a reminder
+// away. These seven return the line the founder reads. remembered({project,q,most,refs}) gives what is remembered,
+// reminders() those still to come, failing() the names of scheduled jobs that keep failing
 const none = () => { throw new Error('唔支援。'); };
-export function telegramBot({ overview, decide, say, answer = none, goal = none, stop = none, idle = idleSeconds, main = () => [], addRule = none, describe = none, remembered = none, changeMemory = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
+export function telegramBot({ overview, decide, say, answer = none, goal = none, stop = none, idle = idleSeconds, main = () => [], addRule = none, describe = none, remembered = none, changeMemory = none, reminders = () => [], dropReminder = none, failing = () => [], news = () => [], advise = async () => '', clock = () => Date.now() }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: whole(text.slice(0, 4000)), ...extra });
 
@@ -235,9 +222,14 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     }).join('\n\n') + `\n\n提醒模式：${modeText()}${nightHours().from === nightHours().to ? '' : `\n夜晚 ${nightHours().from}:00–${nightHours().to}:00 唔響，照做，朝早一次過講`}`;
   }
 
-  const today = () => projects().map(card).join('\n\n') || '未有項目。';
   const markOfProject = (name) => hashOf(name, 10);
-  const todayView = () => ({ text: today(), reply_markup: { inline_keyboard: rowsOf(projects().slice(0, 40).map(({ name }) => ({ text: `🔎 ${short(name, 30)}`, callback_data: `p:${markOfProject(name)}` })), 2) } });
+  function todayView(note = '') {
+    const [list, coming] = [projects(), reminders()];
+    const open = list.slice(0, 40).map(({ name }) => ({ text: `🔎 ${short(name, 30)}`, callback_data: `p:${markOfProject(name)}` }));
+    const drop = thisWeek(coming, clock()).map((r, i) => ({ text: `唔使提 ${i + 1}`, callback_data: `rem:${r.id}` }));
+    return { text: [note, todayText(list, coming, clock())].filter(Boolean).join('\n\n'), reply_markup: { inline_keyboard: [...rowsOf(open, 2), ...rowsOf(drop, 4)] } };
+  }
+  const pressReminder = (id) => { try { return dropReminder({ id }); } catch (e) { return why(e); } };
 
   // One project under Today: its milestones, its chats, and what waits, each with a button that brings it up again.
   const MILESTONES = { working: '做緊', late: '落後', next: '之後' };
@@ -454,7 +446,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       delete stopped[g.chat];
       delete watch[g.chat];
       if (g.kind === 'silent') continue;
-      if (wait && t - g.at < wait && !night) { goalsLater.push(g); continue; }
+      if (wait && t - g.at < wait && !night && !g.onTime) { goalsLater.push(g); continue; }
       // About a chat whose turn broke off: not when it works again by now.
       if (g.kind === 'line' && g.dir && !broke[g.chat]) continue;
       // A task that failed too often stands in "waiting" too: one message for both, or none once it is answered.
@@ -530,10 +522,11 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     if (at === false ? !night.length && !over.length : hourOf(t) < at) return;
     let brief = '';
     if (at !== false) {
-      const list = today(); // before the paid call: if this fails, the call is not made again every round
+      // Before the paid call: if this fails, the call is not made again every round.
+      const facts = { projects: projects(), reminders: reminders(), jobs: failing(), nowMs: t };
       let advice = '';
       try { advice = await advise(); } catch (e) { console.error(e.message); }
-      brief = ['🌅 早晨', list, advice].filter(Boolean).join('\n\n');
+      brief = briefText({ ...facts, advice });
     }
     const listed = (head, list) => (list.length ? `${head}\n\n${list.map((x) => x.slice(0, 420)).join('\n\n')}` : '');
     const texts = [listed('🌙 你瞓咗之後：', night), listed('📋 之前太多嘢，未講嘅：', over.map((x) => x.text)), brief].filter(Boolean);
@@ -641,6 +634,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     if (act === 'status') return statusView();
     if (act === 'stop') return statusView(pressStop(key));
     if (act === 'today') return todayView();
+    if (act === 'rem') return todayView(pressReminder(key));
     if (act === 'p') { const p = projects().find((x) => markOfProject(x.name) === key); return p ? projectText(p) : todayView(); }
     if (act === 'mode') { if (['auto', 'away', 'laptop'].includes(key)) write(stateFile(), { ...load(), mode: key }); return modeView(); }
     if (act === 'none') { setTicks(id, []); return listView(id); }

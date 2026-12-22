@@ -65,12 +65,13 @@ export function cardOf(name, store, goals = goalsOf(store)) {
 }
 
 // The dates of every goal under way: milestones that are late, and those due within a week, the first one first.
-// other: of a goal that is not the main one.
+// other: of a goal that is not the main one. days: until it is due.
 function datesOf(goals, tasks) {
   const today = Date.parse(now().slice(0, 10));
   const due = goals.flatMap((g, i) => progress(g, tasks).milestones.map((m) => ({ ...m, other: i > 0 }))).filter((m) => typeof m.due === 'string' && m.due && m.percent < 100).sort((a, b) => a.due.localeCompare(b.due));
   const row = ({ id, title, due: day, other }) => ({ id, title, due: day, ...(other && { other }) });
-  return { late: due.filter((m) => m.overdue).map(row), soon: due.filter((m) => !m.overdue && Date.parse(m.due) - today <= SOON * DAY).map(row) };
+  const days = (m) => Math.round((Date.parse(m.due) - today) / DAY);
+  return { late: due.filter((m) => m.overdue).map(row), soon: due.filter((m) => !m.overdue && days(m) <= SOON).map((m) => ({ ...row(m), days: days(m) })) };
 }
 
 export function projectView(store, { chats = chatList(store, { days: 14 }) } = {}) {

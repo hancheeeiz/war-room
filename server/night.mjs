@@ -35,9 +35,10 @@ export { addGoalNews, goalNews };
 // The way to tell the founder something. needs: it waits on them, so it is sent at night too (without a sound) and is
 // not held back by the hourly limit. key: the same thing is not told twice within 14 days. chat: the one that stopped
 // because of it, so Telegram does not say that once more by itself; with dir (its folder) an answer goes to that chat.
-export function tell(text, { project = '', needs = false, key, chat, dir, at = Date.now() } = {}) {
+// onTime: Telegram does not hold it back while the founder is at the laptop.
+export function tell(text, { project = '', needs = false, key, chat, dir, onTime, at = Date.now() } = {}) {
   const safe = SECRET.test(text) ? `${project ? `【${project}】` : ''}有樣嘢要話你知，但入面有似密碼嘅嘢，冇寫出嚟。喺電腦睇。` : String(text);
-  return addGoalNews({ kind: 'line', text: safe, project, needs, ...(key && { key }), ...(chat && { chat }), ...(dir && { dir }), at });
+  return addGoalNews({ kind: 'line', text: safe, project, needs, ...(key && { key }), ...(chat && { chat }), ...(dir && { dir }), ...(onTime && { onTime }), at });
 }
 
 export function newsText(x) {

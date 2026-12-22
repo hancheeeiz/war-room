@@ -33,7 +33,7 @@ function load(name, dflt) {
 // file stands below all the others, and these words hold no secret.
 const CALLED = {
   'brain/memory.json': '所有項目共用嘅記憶', 'brain/memory-archive.json': '所有項目嘅舊記憶', 'brain/rules.json': '所有項目嘅規矩', 'brain/cards.json': '項目介紹',
-  'brain/projects.json': '項目清單', 'brain/inbox.json': '未分項目嘅諗法', 'brain/inbox-archive.json': '未分項目嘅舊諗法', 'brain/thread.json': '你同 War Room 嘅對話', 'goal-news.json': '通知清單',
+  'brain/projects.json': '項目清單', 'brain/inbox.json': '未分項目嘅諗法', 'brain/inbox-archive.json': '未分項目嘅舊諗法', 'brain/thread.json': '你同 War Room 嘅對話', 'brain/reminders.json': '提醒', 'goal-news.json': '通知清單',
 };
 function tellDamaged(name, copyMs) {
   if (!CALLED[name]) return;

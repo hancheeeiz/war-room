@@ -43,6 +43,7 @@ const stopBtn=c=>c.stop?'<button class="all" data-stop="'+esc(c.stop)+'" data-c=
 function doingRows(list){return list.map(c=>'<div class="doing"><i></i><div><b>'+esc(c.title)+'</b>'+(c.doing?' · '+esc(c.doing):'')+'<div class="proj">'+ago(c.agoMs)+(c.model?' · '+esc(c.model):'')+'</div>'+stopBtn(c)+'</div></div>').join('')}
 // Ends a chat's 做到完. What came of it stands in the row until the next update.
 async function stop(b){b.disabled=true;try{const j=await post('/api/stop',{dir:b.dataset.stop,id:b.dataset.c});b.outerHTML='<div class="proj">'+esc(j.line)+'</div>'}catch(x){b.disabled=false;alert(x.message)}}
+async function dropReminder(b){b.disabled=true;try{await post('/api/reminder',{id:b.dataset.rem});data.reminders=(data.reminders||[]).filter(x=>x.id!==b.dataset.rem);redraw();load()}catch(x){b.disabled=false;alert(x.message);load()}}
 // The Talk box: for War Room on the Talk tab, for one project on its own view. Each keeps its own half-typed words.
 function sayBox(){const room=tab==='projects'&&open!==null&&data.rooms.find(r=>r.name===open),to=tab==='talk'?'talk':room?'p:'+room.name:'',i=document.getElementById('words');
 if(to!==box){drafts['say:'+box]=i.value;i.value=drafts['say:'+to]||'';box=to}
@@ -77,6 +78,8 @@ if(note)h+='<div class="q">你啱啱答咗</div><div class="card next"><div clas
 else if(q.length){h+='<div class="q">你下一件要做嘅 · 1 / '+q.length+'</div>'+(q[0].a?card(q[0].r,q[0].a):waitCard(q[0]));if(q.length>1)h+='<details><summary>之後仲有 '+(q.length-1)+' 件</summary><div class="card" style="margin-top:8px">'+q.slice(1,9).map(x=>'<div class="row"><div class="g"><span class="tag t-'+x.kind+'">'+kindName(x.kind)+'</span><span class="proj">'+esc(x.r.name)+'</span><span class="clip">'+esc(x.a?x.a.title:x.w.text)+'</span></div></div>').join('')+(q.length>9?'<div class="p">仲有 '+(q.length-9)+' 件未列出。</div>':'')+'</div></details>'}
 const wk=data.rooms.flatMap(r=>r.project.working.map(c=>({...c,room:r.name})));
 h+='<div class="q">佢哋而家做緊乜</div><div class="card">'+(wk.length?wk.slice(0,6).map(c=>'<div class="doing" style="margin-top:0"><i></i><div><b>'+esc(c.title)+'</b><div class="proj">'+(c.doing?esc(c.doing)+' · ':'')+ago(c.agoMs)+'</div>'+stopBtn(c)+'</div></div>').join('<div style="height:8px"></div>')+(wk.length>6?'<div class="p">仲有 '+(wk.length-6)+' 個</div>':''):'<div class="p">而家冇 chat 做緊嘢。</div>')+'</div>';
+const rem=data.reminders||[],remRow=x=>'<div class="row"><div class="g"><div class="clip mem">'+esc(x.words)+'</div><div class="proj">'+esc(x.when)+(x.project?' · '+esc(x.project):'')+'</div></div><button class="b no mini" data-rem="'+esc(x.id)+'">唔使</button></div>';
+if(rem.length)h+='<div class="q">之後會提你</div><div class="card">'+rem.slice(0,5).map(remRow).join('')+(rem.length>5?'<details><summary>仲有 '+(rem.length-5)+' 個</summary>'+rem.slice(5).map(remRow).join('')+'</details>':'')+'</div>';
 if(missed)h+='<details><summary>今個星期有 '+missed+' 個請求冇人睇就過期</summary><div class="card" style="margin-top:8px">'+data.rooms.flatMap(r=>r.missed.map(m=>'<div class="row"><div class="g">'+esc(m.title)+'<div class="proj">'+esc(m.who)+' · 仲要嘅話叫個 chat 再問</div></div></div>')).join('')+'</div></details>';
 return h}
 function projects(){const rooms=data.rooms,at=open!==null&&rooms.find(r=>r.name===open);if(at)return detail(at);open=null;
@@ -124,9 +127,11 @@ try{await post('/api/card',{project:name,text});busy=false;delete drafts[k];edit
 function detail(r){const g=r.project.goal,a=r.project.activity,P=r.project;
 document.getElementById('head').textContent=r.name;
 const ms=(title,list,cls)=>list.length?'<div class="q">'+title+' · '+list.length+'</div><div class="card">'+list.map(m=>'<div class="row" style="display:block"><div style="display:flex;gap:8px;align-items:baseline"><div class="g">'+esc(m.title)+'</div><span class="n">'+m.pct+'%</span></div><div class="bar"><b style="width:'+Math.max(0,Math.min(100,m.pct))+'%"></b></div><div class="proj">'+(m.due?esc(m.due)+' 到期':'冇日期')+(m.late?' · <span class="late">落後</span>':'')+'</div>'+doingRows(m.chats)+'</div>').join('')+'</div>':'';
-const rest=(P.late||[]).filter(m=>m.other);
+const rest=(P.late||[]).filter(m=>m.other),soon=P.soon||[],bad=P.failing||[],stuck=(r.waiting||[]).filter(w=>w.kind==='task');
+const inDays=n=>n<=0?'今日':n===1?'聽日':n+'日後';
+const alerts=soon.map(m=>'<div class="row">⏰ '+inDays(m.days)+'到期：'+esc(m.title)+'</div>').concat(stuck.map(w=>'<div class="row">🛑 卡住咗：'+esc(w.title||w.who)+'</div>'),bad.map(t=>'<div class="row">🔁 定時工作連續失敗：'+esc(t)+'</div>')).join('');
 return '<button class="back" data-back="1">‹ 項目</button>'+aboutCard(r)+(g?'<div class="card"><div class="row" style="border:0;padding:0"><div class="g">'+esc(g.title)+'<div class="bar"><b style="width:'+Math.max(0,Math.min(100,g.pct))+'%"></b></div><div class="proj">'+g.total+' 項檢查完成 '+g.done+' 項 · '+a.working+' 個 chat 做緊</div></div><span class="pct">'+g.pct+'%</span></div></div>':'<div class="card"><div class="p">未有目標。'+a.working+' 個 chat 做緊。</div></div>')
-+ms('而家做緊',P.groups.working)+ms('落後',P.groups.late)+(rest.length?'<div class="q">其他目標落後 · '+rest.length+'</div><div class="card">'+rest.map(m=>'<div class="row" style="display:block">'+esc(m.title)+'<div class="proj">'+esc(m.due)+' 到期 · <span class="late">落後</span></div></div>').join('')+'</div>':'')+ms('之後',P.groups.next)+(P.other.length?'<div class="q">其他做緊嘅嘢 · '+P.other.length+'</div><div class="card">'+doingRows(P.other)+'</div>':'')+ms('已完成',P.groups.done)+memBox()}
++(alerts?'<div class="q">要留意</div><div class="card">'+alerts+'</div>':'')+ms('而家做緊',P.groups.working)+ms('落後',P.groups.late)+(rest.length?'<div class="q">其他目標落後 · '+rest.length+'</div><div class="card">'+rest.map(m=>'<div class="row" style="display:block">'+esc(m.title)+'<div class="proj">'+esc(m.due)+' 到期 · <span class="late">落後</span></div></div>').join('')+'</div>':'')+ms('之後',P.groups.next)+(P.other.length?'<div class="q">其他做緊嘅嘢 · '+P.other.length+'</div><div class="card">'+doingRows(P.other)+'</div>':'')+ms('已完成',P.groups.done)+memBox()}
 // A question or a new goal. What is agreed to is what was drawn here (shown), also when something newer came in.
 function waitCard(x){const w=x.w,k=esc(x.k),goal=w.kind==='goal';shown[x.k]=w;
 const b=(how,text,cls)=>'<button class="b'+(cls||'')+'" data-w="'+k+'" data-do="'+how+'">'+text+'</button>';
@@ -161,6 +166,7 @@ const cb=e.target.closest('button[data-card]');if(cb){cardButton(cb);return}
 const wb=e.target.closest('button[data-do]');if(wb){settle(wb);return}
 if(e.target.closest('button[data-ok]')){note=null;draw();return}
 const sb=e.target.closest('button[data-stop]');if(sb){stop(sb);return}
+const db=e.target.closest('button[data-rem]');if(db){dropReminder(db);return}
 const nav=e.target.closest('button[data-tab]');if(nav){tab=nav.dataset.tab;open=null;if(data)draw();window.scrollTo(0,0);return}
 const op=e.target.closest('[data-open]');if(op){open=op.dataset.open;tab='projects';draw();window.scrollTo(0,0);return}
 if(e.target.closest('button[data-back]')){open=null;draw();return}

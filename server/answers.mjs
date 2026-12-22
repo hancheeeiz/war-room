@@ -169,7 +169,7 @@ export function waitingFor(store, { chats, project = '' }) {
       return { kind: 'question', key: keyOf('question', project, q.id, plain(text)), id: q.id, who: asker(recs, q.source)?.title || q.source, text, suggested, recommendation: '', atMs: time(q.date) };
     }),
     // told: the key it was told with (tell in night.mjs), so Telegram shows it once.
-    ...store.read('tasks').filter((t) => t.status === 'stuck' && !t.answered && !over.has(t.goalId)).map((t) => ({ kind: 'task', key: keyOf('task', project, t.id, t.lastFail?.date || ''), id: t.id, who: t.agent, text: `${stuckText(saysSecret(t.lastFail?.why) ? { ...t, lastFail: { why: '（入面有似密碼嘅嘢，冇顯示）' } } : t)}\n想點做？`, suggested: '', recommendation: '', atMs: time(t.lastFail?.date), told: stuckKey(store, t) })),
+    ...store.read('tasks').filter((t) => t.status === 'stuck' && !t.answered && !over.has(t.goalId)).map((t) => ({ kind: 'task', key: keyOf('task', project, t.id, t.lastFail?.date || ''), id: t.id, who: t.agent, title: saysSecret(t.title) ? '' : t.title, text: `${stuckText(saysSecret(t.lastFail?.why) ? { ...t, lastFail: { why: '（入面有似密碼嘅嘢，冇顯示）' } } : t)}\n想點做？`, suggested: '', recommendation: '', atMs: time(t.lastFail?.date), told: stuckKey(store, t) })),
     ...store.read('goals').filter((g) => g.status === 'judged').map((g) => {
       const v = g.verdict || {};
       return { kind: 'goal', key: keyOf('goal', project, g.id, plain(g.title)), id: g.id, who: '', text: g.title, suggested: v.strongerVersion && v.strongerVersion !== 'none' ? v.strongerVersion : '', recommendation: v.recommendation || '', reason: v.reason || '', atMs: time(v.date) };

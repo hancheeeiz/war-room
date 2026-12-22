@@ -29,6 +29,9 @@ import { whenText } from './broke.mjs';
 import { endsGoal, tellsBreak } from './carryon.mjs';
 import { commanderReach } from './wake.mjs';
 import { projectView } from './projectview.mjs';
+import { appChats } from './appchats.mjs';
+import { failingJobs } from './jobs.mjs';
+import { addReminder, comingReminders, endReminder, readAt, tellAt, whenOf } from './reminders.mjs';
 
 export const HUB_PORT = 4819;
 const tokenFile = () => path.join(userDir(), 'phone-token');
@@ -90,7 +93,7 @@ export function overview() {
     return {
       ...base, dir: same_[0].dir, dirs: same_.map((r) => r.dir), approvals: all((r) => r.approvals), missed: all((r) => r.missed),
       asks: all((r) => r.asks).sort((a, b) => b.lastMs - a.lastMs).slice(0, 8), waiting,
-      project: { ...base.project, card: base.project.card || all((r) => r.project.card || [])[0] || null, next: base.project.next || all((r) => r.project.next || [])[0] || null, said: Object.assign({}, ...all((r) => r.project.said || [])), broke: Object.assign({}, ...all((r) => r.project.broke || [])), working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
+      project: { ...base.project, card: base.project.card || all((r) => r.project.card || [])[0] || null, next: base.project.next || all((r) => r.project.next || [])[0] || null, said: Object.assign({}, ...all((r) => r.project.said || [])), broke: Object.assign({}, ...all((r) => r.project.broke || [])), failing: [...new Set(all((r) => r.project.failing))], working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
     };
   });
 }
@@ -103,7 +106,11 @@ function titleOf(a, e, reasons) {
   return `${shortWhatAll(reasons)}${blind ? '（睇唔到刪乜，撳「睇指令」）' : ''}`;
 }
 
+const inside = (dir, folder) => { const r = path.relative(dir, folder || '/'); return !r.startsWith('..') && !path.isAbsolute(r); };
+
 function perFolder() {
+  let bad = [];
+  try { bad = badJobs(); } catch {}
   return rooms().map((p) => {
     const store = storeOf(p.dir);
     try { expireApprovals(store); } catch {}
@@ -133,6 +140,7 @@ function perFolder() {
       waiting = w.waiting.map((x) => ({ ...x, dir: p.dir }));
       project = { ...projectView(store, { chats }), said: lastWords(chats), broke: brokenOff(store, chats) };
     } catch {}
+    project.failing = bad.filter((j) => inside(p.dir, j.cwd)).map((j) => j.title);
     return { dir: p.dir, name, pct: s.pct, done: s.done, total: s.total, steps: s.steps, review: s.review, approvals, asks, waiting, missed, project };
   });
 }
@@ -297,6 +305,18 @@ export function aboutMe({ text }) {
   return said ? '✓ 記低咗。之後開嘅 chat 都會睇到。' : '✓ 清空咗。';
 }
 
+// ── Reminders and jobs ───────────────────────────────
+// What the founder asked to be reminded of and was not told yet, the first one first.
+export const reminders = () => comingReminders().map(({ id, ms, words, project }) => ({ id, ms, when: whenOf(ms), words, project }));
+// Their own button: this one is not needed any more. Returns the line they read.
+export function dropReminder({ id }) {
+  const r = endReminder(String(id), 'dropped');
+  if (!r) throw new Error('呢個提醒已經講咗，或者搵唔到。');
+  return `✓ 唔提你喇：「${short(r.words)}」`;
+}
+const badJobs = () => failingJobs(appChats()).map((j) => ({ cwd: j.cwd, title: SECRET.test(j.title) ? '一個定時工作' : j.title }));
+export const failing = () => badJobs().map((j) => j.title);
+
 export { pushFounder, groupAsks };
 
 // ── The thread with War Room ─────────────────────────
@@ -379,6 +399,17 @@ function carryOut(parts, whole) {
       const w = work.get(p.project.name) || { room: p.project, words: [], unsure: false };
       if (p.exact || !mixed) w.words.push(p.words); else w.unsure = true;
       work.set(p.project.name, w);
+    } else if (p.kind === 'remind') {
+      // Its words only ever go back to the founder, so words that are not certain (then it is the whole message) do too.
+      const ms = readAt(p.when);
+      if (ms === null) {
+        if (p.project && p.exact) keep(p, 'idea'); else keepLoose({ kind: 'idea', text: p.words, about: p.about });
+        lines.push(`⏰ 時間睇唔明，所以未有提醒，收起咗：「${short(p.words)}」。講多次「幾月幾號」就得。`);
+        return;
+      }
+      addReminder({ ms, words: p.words, project: p.project?.name });
+      const at = tellAt(ms);
+      lines.push(`⏰ ${whenOf(ms)} 提你：「${short(p.words)}」${at === ms ? '' : `（夜晚唔嘈你，${whenOf(at)} 先講）`}`);
     } else if (!p.exact) {
       // Which words they meant is not certain, so nothing is written down as their decision.
       if (unclear) return;
@@ -453,7 +484,7 @@ export function sayTo(room, words, { sure = false, named = sure } = {}) {
     const history = latest(readThread().filter((e) => e.kind !== 'ack' && !(e.from === 'me' && e.id >= mine.id)), 8, 2);
     const memories = new Map(list.map((p) => { try { return [p.name, [allMemory(storeOf(p.home)).filter((m) => m.from !== 'all projects')]]; } catch { return [p.name, []]; } }));
     const about = [profile(), ...brainRules().map((r) => `- [規矩] ${r.text}`), ...sharedMemory().slice(-40).map((m) => `- [${m.id}] ${m.text}`)].filter((t) => t && !SECRET.test(t));
-    return { projects: list, history, words, about, loose: looseThoughts(), last: here.name, memory: (p, search) => memoryLines(memories.get(p.name) || [], search) };
+    return { projects: list, history, words, about, loose: looseThoughts(), reminders: reminders().slice(0, 20).map((r) => `- ${r.when}：${short(r.words)}`), last: here.name, memory: (p, search) => memoryLines(memories.get(p.name) || [], search) };
   };
   let done = null;
   let answered = null;
@@ -536,6 +567,8 @@ export function thread() {
 
 const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+const everything = () => ({ at: new Date().toISOString(), rooms: overview(), talk: thread(), reminders: reminders() });
+
 // Pushes the overview to every open page the moment it changes (checked every 3 seconds, one check for all pages).
 function liveStream() {
   const clients = new Set();
@@ -543,7 +576,7 @@ function liveStream() {
   let last = '';
   const tick = () => {
     let body;
-    try { body = JSON.stringify({ at: new Date().toISOString(), rooms: overview(), talk: thread() }); } catch { return; }
+    try { body = JSON.stringify(everything()); } catch { return; }
     const key = body.replace(/^\{"at":"[^"]*",/, '{');
     if (key === last) { for (const r of clients) r.write(': ping\n\n'); return; }
     last = key;
@@ -576,13 +609,13 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
       return res.end(PAGE);
     }
     if (req.method === 'GET' && url.pathname === '/api/events') return live.add(res);
-    if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, { at: new Date().toISOString(), rooms: overview(), talk: thread() }); } catch (e) { return json(res, 500, { error: e.message }); } }
+    if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, everything()); } catch (e) { return json(res, 500, { error: e.message }); } }
     // Without a project: what all of them share, and what the founder wrote about themselves.
     if (req.method === 'GET' && url.pathname === '/api/memory') {
       const project = url.searchParams.get('project') || '';
       try { return json(res, 200, { ...remembered({ project, q: url.searchParams.get('q') || '' }), ...(!project && { about: profile({ whole: true }) }) }); } catch (e) { return json(res, 400, { error: e.message }); }
     }
-    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/stop', '/api/rule', '/api/card', '/api/memory', '/api/profile'].includes(url.pathname)) {
+    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/stop', '/api/rule', '/api/card', '/api/memory', '/api/profile', '/api/reminder'].includes(url.pathname)) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'JSON only.' });
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'Cross-site request refused.' });
       let body = '';
@@ -604,6 +637,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
           if (url.pathname === '/api/card') return json(res, 200, { ok: true, line: describe(b) });
           if (url.pathname === '/api/memory') return json(res, 200, { ok: true, line: changeMemory(b) });
           if (url.pathname === '/api/profile') return json(res, 200, { ok: true, line: aboutMe(b) });
+          if (url.pathname === '/api/reminder') return json(res, 200, { ok: true, line: dropReminder(b) });
           const ap = decide(b); return json(res, 200, { ok: true, status: ap.status });
         } catch (e) { return json(res, 400, { error: e.message }); }
       });

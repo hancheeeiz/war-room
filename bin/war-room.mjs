@@ -549,9 +549,9 @@ If macOS asks to let it use your project folder, choose Allow.`);
     // The phone page: every war room on this computer, on one page. The engine runs it when `phone --on` was done.
     // Telegram runs beside the page and does nothing until the founder has set it up.
     const tg = await import('../server/telegram.mjs');
-    const { overview, decide, answer, goal, stopChat: stop, sayTo: say, thread: news, advise, addRule, describe, remembered, changeMemory } = await import('../server/hub.mjs');
+    const { overview, decide, answer, goal, stopChat: stop, sayTo: say, thread: news, advise, addRule, describe, remembered, changeMemory, reminders, dropReminder, failing } = await import('../server/hub.mjs');
     const { startRounds } = await import('../server/rounds.mjs');
-    tg.telegramBot({ overview, decide, answer, goal, stop, say, news, advise, addRule, describe, remembered, changeMemory, main: () => registered().map((p) => p.dir) }).run();
+    tg.telegramBot({ overview, decide, answer, goal, stop, say, news, advise, addRule, describe, remembered, changeMemory, reminders, dropReminder, failing, main: () => registered().map((p) => p.dir) }).run();
     try { await startHub({ port: Number(flag('port', HUB_PORT)) }); } catch (e) { console.error(e.code === 'EADDRINUSE' ? `Port ${HUB_PORT} is busy: the phone page is probably already running.` : e.message); process.exit(1); }
     startRounds();
     console.log(`${now()} phone page on port ${flag('port', HUB_PORT)}`);

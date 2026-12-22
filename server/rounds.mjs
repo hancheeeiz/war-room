@@ -5,11 +5,17 @@ import { projectName } from './brain.mjs';
 import { whenText } from './broke.mjs';
 import { tellsBreak } from './carryon.mjs';
 import { chatReach, namesOf } from './chats.mjs';
-import { rooms, storeOf } from './hub.mjs';
+import { failing, overview, reminders, rooms, storeOf } from './hub.mjs';
 import { jobStates } from './jobs.mjs';
+import { briefText } from './morning.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
+import { pushFounder } from './push.mjs';
 import { dutyOf } from './relay.mjs';
+import { comingReminders, endReminder, tellAt, whenOf } from './reminders.mjs';
 import { readShared, updateShared } from './shared.mjs';
+import { userConfig } from './store.mjs';
+import { addToThread } from './talk.mjs';
+import { telegramConfig } from './telegram.mjs';
 import { commanderReach } from './wake.mjs';
 
 const MIN = 60e3;
@@ -110,9 +116,43 @@ export function jobs(nowMs = Date.now()) {
   }
 }
 
+// What the founder asked to be reminded of (reminders.mjs), once each. What fell in the night comes when it is over; what
+// was missed while the Mac slept comes late, and says so.
+const ON_TIME = 10 * MIN;
+export function remind(nowMs = Date.now()) {
+  if (isNight(nowMs)) return;
+  for (const r of comingReminders()) {
+    const due = tellAt(r.ms);
+    if (due > nowMs) continue;
+    const late = nowMs - due > ON_TIME ? `\n（遲咗，本來係 ${whenOf(r.ms, nowMs)}）` : '';
+    // Told first: the key keeps it from being told twice when it cannot be crossed off after that.
+    const fresh = tell(`⏰ 你叫我提你：「${r.words}」${late}`, { project: r.project, needs: true, onTime: true, key: `remind:${r.id}:${r.at}`, at: nowMs });
+    endReminder(r.id, 'told');
+    if (fresh && !telegramConfig()) pushFounder('War Room: 你叫我提你嘅嘢到時間，開手機頁「對話」睇。');
+  }
+}
+
+// The morning brief for whoever has no Telegram: once a day in the Talk thread, facts only. Off with "morningBrief": false
+// in the user's own config.
+const BRIEF = 'brain/brief.json'; // { day }
+const MORNING = [8, 20]; // hours, as in Telegram
+export function morning(nowMs = Date.now()) {
+  const hour = new Date(nowMs).getHours();
+  const day = new Date(nowMs).toDateString();
+  if (isNight(nowMs) || hour < MORNING[0] || hour >= MORNING[1] || telegramConfig() || userConfig().morningBrief === false || readShared(BRIEF, {}).day === day) return;
+  const projects = overview().map((r) => ({ name: r.name, rooms: [r] }));
+  if (!projects.length) return;
+  const text = briefText({ projects, reminders: reminders(), jobs: failing(), nowMs });
+  updateShared(BRIEF, {}, (s) => {
+    if (s.day === day) return;
+    addToThread({ from: 'it', kind: 'news', project: 'War Room', text, at: nowMs });
+    s.day = day;
+  });
+}
+
 // One that fails never holds up the others.
 export function round(nowMs = Date.now()) {
-  for (const job of [broken, jobs, chase]) try { job(nowMs); } catch (e) { console.error(e.message); }
+  for (const job of [remind, broken, jobs, chase, morning]) try { job(nowMs); } catch (e) { console.error(e.message); }
 }
 
 export function startRounds({ every = MIN, clock = () => Date.now() } = {}) {

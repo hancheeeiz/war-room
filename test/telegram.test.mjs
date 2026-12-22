@@ -124,15 +124,15 @@ test('Telegram: no name to type, same-named folders are one project, and old ask
   assert.deepEqual(said, [['/shop', 'shop add a page'], ['/shop', 'and a photo']]);
 
   // An order about something old is an order, not this.
-  const orders = ['清走首頁啲舊相', '幫我清理舊資料庫嘅測試客人', 'delete the old logo from the homepage', 'remove the waiting room page', '清走啲舊嘢'];
+  const orders = ['清走首頁啲舊相', '幫我清理舊資料庫嘅測試客人', 'delete the old logo from the homepage', 'remove the waiting room page', '清走啲舊嘢', '唔該清走首頁啲舊相啦', 'please clear everything', '清走等候名單', '清走未批嘅訂單'];
   said.length = 0;
   updates = orders.map((x, i) => msg(20 + i, x));
   await bot.once({ wait: 0 });
   assert.deepEqual(said.map(([, x]) => x), orders);
   said.length = 0;
   sent.length = 0;
-  const clears = ['清', '清舊', '清空', '/clear', 'clear', '清走請求', '清走等緊嘅', '清走啲舊請求', '清晒等緊我批嘅嘢', 'clear all pending approvals'];
-  updates = clears.map((x, i) => msg(30 + i, x));
+  const clears = ['清', '清舊', '清空', '/clear', 'clear', '清走請求', '清走等緊嘅', '清走啲舊請求', '清晒等緊我批嘅嘢', 'clear all pending approvals', '清走啲請求啦', '清走未批嘅請求', '清走等批嘅請求', '清走等我批', '唔該清走晒啲等我批嘅嘢', 'please clear pending requests', 'clear everything waiting', 'Clear what is waiting'];
+  updates = clears.map((x, i) => msg(40 + i, x));
   await bot.once({ wait: 0 });
   assert.deepEqual(said, []);
   assert.equal(sent.filter((s) => s.text === '冇嘢等緊。').length, clears.length);

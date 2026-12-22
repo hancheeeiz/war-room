@@ -292,7 +292,7 @@ Off: send `喺電腦前` in Telegram. Without Telegram the box always opens as b
 
 ### An answer goes to the chat that asked
 
-Every chat that stops with a question waits for your answer, not only the commander's. In Telegram a question has *照建議* and *自己答*, a new goal has 照做, 做改良版, 遲啲 and 唔做, and you can also reply to the message. The answer wakes that chat, or is read at its next stop; the line you get back says which, or that you must open the chat. An answer is never a yes to a command that needs one. A button is only about what its message shows: what changed since is shown again first. A message you forward is not an order of yours: it is kept as an attachment and you are asked what to do with it.
+Every chat that stops with a question waits for your answer, not only the commander's. In Telegram a question has *照建議* and *自己答*, a new goal has 照做, 做改良版, 遲啲 and 唔做, and you can also reply to the message. The answer wakes that chat, or is read at its next stop; the line you get back says which, or that you must open the chat. An answer is never a yes to a command that needs one. A button is only about what its message shows: what changed since is shown again first. What you reply to goes along with your words, marked as not yours (of a long message the start and the end). A message you forward is not an order of yours: with a line you type while forwarding it goes along as an attachment, and without one you are asked what to do with it.
 
 No switch.
 

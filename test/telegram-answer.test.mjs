@@ -377,7 +377,7 @@ test('an answer to "stopped after three tries" goes to that project, not to the 
   await p.round();
   await p.write('試下第二個方法', p.find('試咗三次'));
   assert.deepEqual(p.said.map(([name, text]) => [name, text]), [['Other', 'Other 改個標題'], ['Stuck', '試下第二個方法']]);
-  assert.deepEqual(p.said[1][2], { sure: true, named: true, re: '🛑 【Stuck】「加搜尋」試咗三次都唔得，停低咗。' });
+  assert.deepEqual(p.said[1][2], { sure: true, named: true, re: '🛑 【Stuck】「加搜尋」試咗三次都唔得，停低咗。 原因：太慢' });
 });
 
 test('a task that failed too often: one message, and the answer to it settles it', async (t) => {
@@ -467,11 +467,16 @@ test('a reply to anything a project wrote goes to that project, and a command st
   at += 5 * 60e3;
   await p.round();
   working.length = 0;
+  rooms[1].project.said = { [A]: `登入得返。${'試過晒。'.repeat(150)}如果你想，我可以順手將舊嘅登入掣拎走。` };
   at += 60e3;
   await p.round();
-  for (const [word, re] of [['做完咗：付款頁', '【Shop】做完咗：付款頁'], ['🎉', '🎉 【Shop】Pay 做完咗'], ['💡', '💡 【Shop】有個新做法。'], ['✅', '✅ 【Shop】Builder 停咗']]) assert.deepEqual(await heardBy(p.find(word), '改大隻字'), [['Shop', '改大隻字', re]], word);
+  // All of what it said goes along; of a long one the start and the end, where "take that one away" gets its meaning.
+  const [[, , long]] = await heardBy(p.find('✅'), '好，拎走佢');
+  assert.match(long, /^✅ 【Shop】Builder 停咗 佢話：登入得返。.* … .*我可以順手將舊嘅登入掣拎走。$/);
+  assert.ok(long.length <= 600);
+  for (const [word, re] of [['做完咗：付款頁', '【Shop】做完咗：付款頁'], ['🎉', '🎉 【Shop】Pay 做完咗 目標：付款'], ['💡', '💡 【Shop】有個新做法。 睇下']]) assert.deepEqual(await heardBy(p.find(word), '改大隻字'), [['Shop', '改大隻字', re]], word);
   // One from before this was written down, or too long ago: its first words say whose it is. Not when it is about several.
-  assert.deepEqual(await heardBy({ id: 5, text: '✅ 【Shop】Old 停咗\n佢話：好' }, '再改'), [['Shop', '再改', '✅ 【Shop】Old 停咗']]);
+  assert.deepEqual(await heardBy({ id: 5, text: '✅ 【Shop】Old 停咗\n佢話：好' }, '再改'), [['Shop', '再改', '✅ 【Shop】Old 停咗 佢話：好']]);
   assert.deepEqual((await heardBy({ id: 5, text: '【Shop】1 個\n\n【Blog】2 個' }, 'blog 再改')).map(([n]) => n), ['Blog']);
   const m = p.find('🎉');
   assert.deepEqual(await heardBy(m, '規矩：用中文'), []);

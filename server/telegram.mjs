@@ -402,6 +402,9 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
 
   // What a project wrote: a reply to it is for that project, not for the one they spoke of last.
   const of = (project, text) => ({ project, about: String(text).split('\n')[0] });
+  // Of the message itself, as Telegram sends it along: what "that one" in a reply means often stands in its last lines.
+  const QUOTED = 600;
+  const quoted = (m, about = '') => { const t = String(m?.text || m?.caption || about).replace(/\s+/g, ' ').trim(); return t.length > QUOTED ? whole(`${t.slice(0, QUOTED / 2)} … ${t.slice(3 - QUOTED / 2)}`) : t; };
   // What the message they reply to was about. When that was not kept, its own words say whose it is: 【X】, and no other.
   function repliesTo(msg) {
     const m = msg.reply_to_message;
@@ -429,7 +432,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     if (to.project) {
       const room = projects().find((p) => p.name === to.project)?.rooms[0];
       if (!room) return false;
-      const line = say(room, text, { sure: true, named: true, re: short(to.about, 200), ...(files.length && { files }) });
+      const line = say(room, text, { sure: true, named: true, re: to.files ? to.about : quoted(msg.reply_to_message, to.about), ...(files.length && { files }) });
       if (to.files) letGo(text);
       if (line) await reply(cfg, line);
       return true;
@@ -487,7 +490,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const to = load().replyTo?.[replied];
     write(stateFile(), { ...load(), pending: { at: clock(), files: [...before, ...files] } });
     // It answers a question: so does what they say about it.
-    if (to?.key || to?.project) return reply(cfg, '呢張係咩，想點？10 分鐘內覆呢條訊息講。', { reply_markup: { force_reply: true } }, { ...to, at: to.at || replied, files: true });
+    if (to?.key || to?.project) return reply(cfg, '呢張係咩，想點？10 分鐘內覆呢條訊息講。', { reply_markup: { force_reply: true } }, { ...to, ...(to.project && { about: to.files ? to.about : quoted(msg.reply_to_message, to.about) }), at: to.at || replied, files: true });
     if (!before.length) return reply(cfg, `${what_}？10 分鐘內打字講，我一齊交出去。`);
   }
 
@@ -698,9 +701,10 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
 
   // Turning everything down is always safe: nothing runs because of it. One button, so it is never by accident.
   // The whole message, or it is an order about something else ("清走首頁啲舊相").
+  const WAITS = '(?:等緊我?批?|等我?批|未批)';
   const CLEAR = new RegExp(['\\/?clear', '清[舊空]?',
-    '(?=.*(?:wait|pending|request|approval))(?:clear|remove|delete)(?: (?:all|the|my|a|old|waiting|pending|requests?|approvals?|things?|ones?))+',
-    '(?:幫我)?清[走空晒理]*啲?(?:所有|全部)?舊?(?:等緊我?批?嘅?嘢?|嘅?請求|等緊我?批?嘅?請求)'].map((x) => `^(?:${x})[.。!！]?$`).join('|'), 'i');
+    '(?:please )?(?=.*(?:wait|pending|request|approval))(?:clear|remove|delete)(?: (?:all|the|my|a|old|waiting|pending|requests?|approvals?|things?|ones?|everything|what(?: is|\'s)))+(?: please)?',
+    `(?:唔該)?(?:幫我)?清[走空晒理]*啲?(?:所有|全部)?舊?啲?(?:${WAITS}嘅?嘢?|嘅?請求|${WAITS}嘅?請求)(?:啦|喇|呀|吖|唔該)?`].map((x) => `^(?:${x})[.。!！]?$`).join('|'), 'i');
   const RULE = /^(?:規矩|\/rule|rule)\s*[:：]?\s+([\s\S]+)$|^規矩\s*[:：]\s*([\s\S]+)$/;
   const [AWAY, LAPTOP, AUTO] = [/^(\/away|出門|唔喺度)$/, /^(\/laptop|喺電腦前|返工)$/, /^(\/auto|自動)$/];
   const LIST = /^(\/list|等我批|批|有咩要批)$/;
@@ -936,11 +940,16 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const album = msg.media_group_id;
     const again = album && load().album === album;
     if (album && !again) write(stateFile(), { ...load(), album });
-    const msgs = msg.album || [msg];
+    const passedOn = msg.passedOn || [];
+    const msgs = [...(msg.album || [msg]), ...passedOn];
+    const theirs = passedOn.map((m) => m.text || m.caption).filter(Boolean).join('\n\n');
+    if (saysSecret(theirs)) return void await reply(cfg, '你轉寄嗰段入面好似有密碼、key 或者卡號，所以冇收，連埋你嗰句都未交出去。');
     // Words with a password in them go nowhere, so what came with them is not fetched.
     const files = saysSecret(text) ? [] : await takeIn(cfg, msgs);
     if (!files) return;
-    if (text && msgs.some((m) => fromOthers(m, cfg.chatId))) {
+    // What somebody else wrote goes along as a file: it is what the founder's words are about, and no order.
+    if (theirs && !saysSecret(text)) files.push(keepIncoming(Buffer.from(theirs), '轉寄.txt'));
+    if (text && !passedOn.length && msgs.some((m) => fromOthers(m, cfg.chatId))) {
       if (saysSecret(text)) return void await reply(cfg, '入面好似有密碼、key 或者卡號，所以冇收。');
       return void await askWhat(cfg, msg, [...files, keepIncoming(Buffer.from(text), '轉寄.txt')], '呢段唔係你寫嘅，我唔會當係你叫我做。想點');
     }
@@ -993,9 +1002,25 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   // Several pictures sent together come as a message each, and only one of them has the words: they are made one again
   // (msg.album). When the last thing that came is one of those, the others may still be on their way.
   const UPDATES = ['message', 'callback_query'];
+  // The same for what they type while forwarding something: it comes first, by itself, and what it is about right after.
+  const typed = (m, me) => !!m?.text && String(m.from?.id) === String(me) && !fromOthers(m, me) && !Object.values(KEYS).includes(m.text.trim()) && !/^\//.test(m.text) && !isCommand(m.text.trim());
+  const TOGETHER = 3; // seconds
+  function withForwards(list, me) {
+    const out = [];
+    for (const u of list) {
+      const [m, before] = [u.message, out.at(-1)];
+      const words = before?.message;
+      if (m && String(m.from?.id) === String(me) && fromOthers(m, me) && typed(words, me) && Math.abs((m.date || 0) - (words.date || 0)) <= TOGETHER) {
+        words.passedOn = [...(words.passedOn || []), ...(m.album || [m])];
+        before.last = u.last || u.update_id;
+      } else out.push(u);
+    }
+    return out;
+  }
   async function withAlbums(cfg, updates) {
     const all = [...updates];
-    const open = (m) => m?.media_group_id && String(m.from?.id) === String(cfg.chatId);
+    const words = (m) => typed(m, cfg.chatId);
+    const open = (m) => words(m) || (String(m?.from?.id) === String(cfg.chatId) && (m.media_group_id || (fromOthers(m, cfg.chatId) && all.some((u) => words(u.message)))));
     for (let i = 0; i < 10 && open(all.at(-1)?.message); i += 1) {
       const after = all.at(-1).update_id;
       const more = (await api(cfg.token, 'getUpdates', { offset: after + 1, timeout: 1, allowed_updates: UPDATES }).catch(() => [])).filter((u) => u.update_id > after);
@@ -1003,7 +1028,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       all.push(...more);
     }
     const first = new Map();
-    return all.filter((u) => {
+    return withForwards(all.filter((u) => {
       const m = u.message;
       if (!m?.media_group_id) return true;
       const key = [m.from?.id, m.chat?.id, m.media_group_id].join('|');
@@ -1014,7 +1039,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       f.message.reply_to_message ||= m.reply_to_message;
       f.last = u.update_id;
       return false;
-    });
+    }), cfg.chatId);
   }
 
   // One round: hand over what Telegram holds for us, then tell the founder what is newly waiting.

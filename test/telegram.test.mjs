@@ -102,7 +102,18 @@ test('Telegram: no name to type, same-named folders are one project, and old ask
   await bot.once({ wait: 0 });
   assert.deepEqual(said, [['/main', 'fix the button']]);
   assert.deepEqual(decided, [], 'asking to clear does not clear by itself');
-  updates = [{ update_id: 12, callback_query: { id: 'q', from: { id: 7 }, data: 'clear:all', message: { message_id: 1, chat: { id: 7 }, text: 'x' } } }];
+  const press = (id, data) => ({ update_id: id, callback_query: { id: 'q', from: { id: 7 }, data, message: { message_id: 1, chat: { id: 7 }, text: 'x' } } });
+  const button = () => sent.filter((s) => s.reply_markup?.inline_keyboard).at(-1).reply_markup.inline_keyboard[0][0];
+  const old = button();
+  assert.match(old.text, /清走 2 個/);
+  // One more came in after the button was drawn: nothing is turned down that they were not told of.
+  rooms[1].approvals.push({ id: 'a3' });
+  updates = [press(12, old.callback_data), press(12, 'clear:all')];
+  await bot.once({ wait: 0 });
+  assert.deepEqual(decided, []);
+  assert.match(button().text, /清走 3 個/);
+  rooms[1].approvals.pop();
+  updates = [press(12, old.callback_data)];
   await bot.once({ wait: 0 });
   assert.deepEqual(decided.sort(), [['/copy', 'a1', false], ['/main', 'a2', false]]);
 
@@ -111,6 +122,20 @@ test('Telegram: no name to type, same-named folders are one project, and old ask
   updates = [msg(13, 'shop add a page'), msg(14, 'and a photo')];
   await bot.once({ wait: 0 });
   assert.deepEqual(said, [['/shop', 'shop add a page'], ['/shop', 'and a photo']]);
+
+  // An order about something old is an order, not this.
+  const orders = ['清走首頁啲舊相', '幫我清理舊資料庫嘅測試客人', 'delete the old logo from the homepage', 'remove the waiting room page', '清走啲舊嘢'];
+  said.length = 0;
+  updates = orders.map((x, i) => msg(20 + i, x));
+  await bot.once({ wait: 0 });
+  assert.deepEqual(said.map(([, x]) => x), orders);
+  said.length = 0;
+  sent.length = 0;
+  const clears = ['清', '清舊', '清空', '/clear', 'clear', '清走請求', '清走等緊嘅', '清走啲舊請求', '清晒等緊我批嘅嘢', 'clear all pending approvals'];
+  updates = clears.map((x, i) => msg(30 + i, x));
+  await bot.once({ wait: 0 });
+  assert.deepEqual(said, []);
+  assert.equal(sent.filter((s) => s.text === '冇嘢等緊。').length, clears.length);
 });
 
 test('Telegram: a rule is saved only after the button, and the founder can ask for today', async (t) => {

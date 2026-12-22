@@ -648,11 +648,28 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     if (fresh.length) write(stateFile(), queued({ ...load(), told: fresh.at(-1).id }, fresh.map((e) => ({ text: `【${e.project}】${e.text}` }))));
   }
 
-  const waiting = () => overview().flatMap((r) => r.approvals.map((ap) => ({ dir: ap.dir || r.dir, id: ap.id, kind: ap.kind })));
   // Turning everything down is always safe: nothing runs because of it. One button, so it is never by accident.
-  const CLEAR = /^(清|清舊|清空|clear)$|(remove|clear|delete)\b.*\b(wait|waiting|pending|old)|清.*(舊|等緊|請求)/i;
+  // The whole message, or it is an order about something else ("清走首頁啲舊相").
+  const CLEAR = new RegExp(['\\/?clear', '清[舊空]?',
+    '(?=.*(?:wait|pending|request|approval))(?:clear|remove|delete)(?: (?:all|the|my|a|old|waiting|pending|requests?|approvals?|things?|ones?))+',
+    '(?:幫我)?清[走空晒理]*啲?(?:所有|全部)?舊?(?:等緊我?批?嘅?嘢?|嘅?請求|等緊我?批?嘅?請求)'].map((x) => `^(?:${x})[.。!！]?$`).join('|'), 'i');
 
   // ── Choosing: the list of everything waiting, and the items inside one delete ──
+  // Its button turns down what was waiting when it was drawn, and nothing that came in since.
+  const allOf = (asks) => hashOf(asks.map((a) => a.key).sort().join(), 10);
+  function clearView(note = '') {
+    const all = allAsks();
+    const rules = all.filter((a) => a.kind === 'rule').length;
+    if (!all.length) return { text: '冇嘢等緊。' };
+    return { text: [note, `有 ${all.length} 樣等緊你${rules ? `（包括 ${rules} 條新規矩提議）` : ''}。全部當「唔准」清走？`].filter(Boolean).join('\n'), reply_markup: { inline_keyboard: [[{ text: `🧹 清走 ${all.length} 個`, callback_data: `clear:${allOf(all)}` }]] } };
+  }
+  function pressClear(mark) {
+    const all = allAsks();
+    if (allOf(all) !== mark) return clearView('等緊你嘅嘢啱啱變咗，睇多次先。');
+    let done = 0;
+    for (const { dir, id } of all) try { decide({ dir, id, yes: false }); done += 1; } catch (e) { console.error(e.message); }
+    return { text: `🧹 清咗 ${done} 個。` };
+  }
   // What is ticked belongs to one message, so an older copy of the list never acts on ticks it does not show.
   const PAGE = 8;
   const keyOf = (dir, ap) => crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
@@ -747,6 +764,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const [act, key, a, b] = data.split(':');
     if (act === 'list') return listView(id);
     if (act === 'status') return statusView();
+    if (act === 'clear') return pressClear(key);
     if (act === 'stop') return statusView(pressStop(key));
     if (act === 'today') return todayView();
     if (act === 'rem') return todayView(pressReminder(key));
@@ -844,11 +862,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
           write(stateFile(), { ...load(), rules });
         }
       } else if (yn === 'norule') result = '冇記低。';
-      else if (yn === 'clear') {
-        let done = 0;
-        for (const { dir, id } of waiting()) try { decide({ dir, id, yes: false }); done += 1; } catch (e) { console.error(e.message); }
-        result = `清咗 ${done} 個。`;
-      } else if (target) {
+      else if (target) {
         try {
           const ap = overview().flatMap((r) => r.approvals.map((a) => ({ ...a, dir: a.dir || r.dir, room: r.name }))).find((a) => a.dir === target.dir && a.id === target.id);
           if (!ap) throw new Error('已經處理咗或者過期');
@@ -910,12 +924,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     else if (MEMORY.test(text)) await showMemory(cfg, text.match(MEMORY)[1].trim());
     else if (text === '/today' || text === '今日' || text === KEYS.today) { const view = todayView(); await reply(cfg, view.text, { reply_markup: view.reply_markup }); }
     else if (text === '/start') await reply(cfg, WELCOME, { reply_markup: KEYBOARD });
-    else if (CLEAR.test(text) || text === '/clear') {
-      const n = waiting().length;
-      const rules = waiting().filter((w) => w.kind === 'rule').length;
-      if (!n) await reply(cfg, '冇嘢等緊。');
-      else await reply(cfg, `有 ${n} 樣等緊你${rules ? `（包括 ${rules} 條新規矩提議）` : ''}。全部當「唔准」清走？`, { reply_markup: { inline_keyboard: [[{ text: `🧹 清走 ${n} 個`, callback_data: 'clear:all' }]] } });
-    } else {
+    else if (CLEAR.test(text)) { const view = clearView(); await reply(cfg, view.text, { reply_markup: view.reply_markup }); } else {
       const now_ = route(text, [...held(), ...files]);
       passed = true;
       letGo(text);

@@ -6,10 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FLOOR, projectName } from './brain.mjs';
 import { busy, namesOf, workName } from './chats.mjs';
-import { allMemory, newestFirst, rulesInForce, search } from './memory.mjs';
+import { allMemory, newestFirst, rulesInForce, search, wayFor, wayNote } from './memory.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
 import { now } from './store.mjs';
 import { SECRET as KEYS, agentSecret, saysSecret } from './tools.mjs';
+import { roomForWay } from './ways.mjs';
 
 const DEFAULT_MAX = 8;
 const held = (store, name) => (name ? store.read('tasks').filter((t) => t.agent === name && ['claimed', 'rejected'].includes(t.status)) : []);
@@ -46,7 +47,7 @@ export function carryOn(store, chat) {
   if (!mine.length) return null;
   // Waiting on the founder is a good reason to stop: the answer, not another push, is what is missing.
   const names = [chat.name, chat.title].filter(Boolean);
-  const asking = store.read('approvals').some((a) => a.status === 'pending' && names.some((n) => String(a.agent || '').includes(n)))
+  const asking = store.read('approvals').some((a) => a.status === 'pending' && !a.quiet && names.some((n) => String(a.agent || '').includes(n)))
     || store.read('memory').some((m) => m.kind === 'question' && m.status === 'active' && m.source === chat.name);
   if (asking) return null;
   const max = Number.isFinite(cfg.carryOnMax) ? cfg.carryOnMax : DEFAULT_MAX;
@@ -165,8 +166,8 @@ const numbers = (ids) => ids.map((id) => `#${id}`).join(', ');
 const closing = (ids) => `About ${numbers(ids)} from the founder: if it is only a question, or needs no work, close it with read_messages and the answer as its reply, and stop. Otherwise do not close it yourself: your "目標完成：" line is sent to them as its reply.`;
 
 // What is already known about how the founder likes things, handed over with the goal: their latest preferences, and
-// the decisions that share words with the goal, in at most this many characters. The chat looks up the rest itself with
-// recall.
+// the decisions that share words with the goal, and a way of working that fits it, in at most this many characters. The
+// chat looks up the rest itself with recall.
 function known(store, words, room = NOTE_ROOM - HOW.length) {
   const all = allMemory(store);
   const everywhere = (m) => m.from === 'all projects';
@@ -174,8 +175,11 @@ function known(store, words, room = NOTE_ROOM - HOW.length) {
   const close = search([...all.filter((m) => m.kind === 'decision'), ...rulesInForce(store)], words, { limit: 8 }).hits;
   const list = [...new Map([...prefs.filter((m) => !everywhere(m)).slice(0, 12), ...close, ...prefs.filter(everywhere).slice(0, 8)].map((m) => [m.id, m])).values()];
   let left = room - 150;
+  const fits = wayFor(words);
+  const way = fits && wayNote(fits).length < left ? `\n\n${wayNote(fits)}` : '';
+  left -= way.length;
   const lines = list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}: ${m.text.slice(0, 200)}`).filter((l) => (left -= l.length + 1) >= 0);
-  return lines.length ? `\n\nFrom memory (what the founder said or chose before; a part of it, recall has the rest):\n${lines.join('\n')}` : '';
+  return way + (lines.length ? `\n\nFrom memory (what the founder said or chose before; a part of it, recall has the rest):\n${lines.join('\n')}` : '');
 }
 
 // The founder's message, as the chat receives it. Returns a note for the chat, or null.
@@ -270,8 +274,11 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   keepGoal(store, chat.id, { ...goal, n: goal.n + 1, checked: done, ...(missing.length && { asks: asks + 1 }), rest: undefined, ...(edited && { edited }) });
   const what = aim(goal);
   const count = `(${goal.n + 1} of ${max})`;
-  if (untested) return `War room: ${what} You said it is done, but files were changed after the last check you ran, so nothing has tested them. Run the project's checks and try the result now, fix whatever fails, and run them again until all pass.${unseen ? ` When they pass: ${helper(goal)}` : ''} ${HOW} ${count}`;
-  if (unseen) return `War room: ${what} You said it is done. ${asks ? 'No helper has looked at it since your last change.' : 'Before the founder hears that, somebody who did not make it has to try it.'} ${helper(goal)} ${HOW} ${count}`;
+  // Sent back before and still changed since, so there was something to find out; and after this one no "done" is sent back.
+  let save = '';
+  try { if (second && asks && asks + 1 >= MAX_ASKS && roomForWay(store)) save = ' If the way you got there would help next time, save it with save_way before that last line.'; } catch {}
+  if (untested) return `War room: ${what} You said it is done, but files were changed after the last check you ran, so nothing has tested them. Run the project's checks and try the result now, fix whatever fails, and run them again until all pass.${unseen ? ` When they pass: ${helper(goal)}` : ''} ${HOW}${save} ${count}`;
+  if (unseen) return `War room: ${what} You said it is done. ${asks ? 'No helper has looked at it since your last change.' : 'Before the founder hears that, somebody who did not make it has to try it.'} ${helper(goal)} ${HOW}${save} ${count}`;
   if (done) return `War room: ${what} You said it is done. Check that once now: go through each part and look at real evidence (run it, test it, open it). Fix what is missing, and check your choices against memory (recall). ${HOW}`;
   return [
     `War room: ${what} It is not finished yet.`,

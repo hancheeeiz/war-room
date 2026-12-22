@@ -6,7 +6,9 @@ const WEEK = 7 * 86400e3;
 export const whole = (t) => t.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
 export const short = (t, n = 80) => { const one = String(t ?? '').replace(/\s+/g, ' ').trim(); return one.length > n ? `${whole(one.slice(0, n))}…` : one; };
 
-const waitsIn = (rooms) => rooms.reduce((n, r) => n + r.approvals.length + (r.waiting || []).length, 0);
+// A way of working somebody proposed (ways.mjs) is not counted: it waits for a quiet moment.
+export const toApprove = (rooms) => rooms.reduce((n, r) => n + r.approvals.filter((a) => !a.way).length, 0);
+const waitsIn = (rooms) => toApprove(rooms) + rooms.reduce((n, r) => n + (r.waiting || []).length, 0);
 export const mainOf = (rooms) => (rooms.find((r) => r.project.goal) || rooms[0]).project;
 
 const daysText = (n) => (n <= 0 ? '今日' : n === 1 ? '聽日' : `${n}日後`);
@@ -44,11 +46,13 @@ export function todayText(projects, reminders, nowMs) {
 // jobs: the names of scheduled jobs that keep failing. advice: what the secretary would do first, when it was asked.
 export function briefText({ projects, reminders = [], jobs = [], advice = '', nowMs }) {
   const stuck = projects.flatMap(({ name, rooms }) => rooms.flatMap((r) => (r.waiting || []).filter((w) => w.kind === 'task').map((w) => `• 【${name}】${short(w.title || w.who, 60)}`)));
+  const ways = projects.flatMap(({ rooms }) => rooms.flatMap((r) => r.approvals.filter((a) => a.way))).length;
   return [
     '🌅 早晨',
     todayText(projects, reminders, nowMs),
     [stuck.length && `🛑 卡住咗，等你話點做：\n${stuck.slice(0, 6).join('\n')}${stuck.length > 6 ? `\n…仲有 ${stuck.length - 6} 個` : ''}`,
       jobs.length && `🔁 定時工作連續失敗緊：${jobs.slice(0, 6).map((t) => `「${short(t, 40)}」`).join('、')}${jobs.length > 6 ? `，仲有 ${jobs.length - 6} 個` : ''}`].filter(Boolean).join('\n'),
     advice,
+    ways && `💡 有${ways > 1 ? ` ${ways} 個` : '個'}做法想記低，得閒先睇。`,
   ].filter(Boolean).join('\n\n');
 }

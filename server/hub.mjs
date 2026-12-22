@@ -17,7 +17,7 @@ import { goalNews, newsText } from './night.mjs';
 import { readShared, updateShared } from './shared.mjs';
 import { plainSize } from './deletes.mjs';
 import { pushFounder } from './push.mjs';
-import { APPROVAL_WAIT_HOURS, SECRET, callTool, expireApprovals, founderRule, founderSays, resolveApproval, saysSecret } from './tools.mjs';
+import { APPROVAL_WAIT_HOURS, SECRET, askLine, callTool, expireApprovals, founderRule, founderSays, resolveApproval, saysSecret } from './tools.mjs';
 import { resumeAfterApproval } from './agents.mjs';
 import { summary } from './widget.mjs';
 import { PAGE } from './hubpage.mjs';
@@ -125,7 +125,7 @@ function perFolder() {
         dir: p.dir, id: a.id, who: a.agent, title: titleOf(a, e, reasons), askedBy: e.fromGuard ? 'guard' : 'chat', says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
         reasons, risks: reasons.map(shortWhat), command: a.command ? String(a.command).slice(0, 600) : undefined,
         items: a.items?.map((x) => ({ path: x.path, show: shortPath(x.path, p.dir), kind: x.kind, size: x.bytes != null ? `${x.atLeast ? 'at least ' : ''}${plainSize(x.bytes)}` : '' })),
-        times: a.times || 1, askedMs: a.askedMs, expiresMs: a.type === 'rule' || !a.askedMs ? null : a.askedMs + limit,
+        ...(a.quiet && a.way && { way: String(a.way.title) }), times: a.times || 1, askedMs: a.askedMs, expiresMs: a.type === 'rule' || !a.askedMs ? null : a.askedMs + limit,
       };
     });
     const cut = Date.now() - MISSED_DAYS * 86400e3;
@@ -153,7 +153,7 @@ export function decide({ dir, id, yes, items }) {
   if (items !== undefined && !(Array.isArray(items) && items.length <= 200 && items.every((x) => typeof x === 'string' && x.length < 2000))) throw new Error('Bad list of items.');
   const store = storeOf(p.dir);
   const ap = resolveApproval(store, { id: String(id), yes: yes === true, by: 'founder (phone)', items });
-  const what = ap.chosen ? `${ap.id} approved by the founder for these items only: ${ap.chosen.join(', ')}` : `${ap.id} ${ap.status} by the founder: ${ap.action}`;
+  const what = ap.chosen ? `${ap.id} approved by the founder for these items only: ${ap.chosen.join(', ')}` : `${ap.id} ${ap.status} by the founder: ${askLine(ap)}`;
   callTool(store, 'post_message', { agent: 'founder', to: ap.agent, kind: 'info', text: what });
   try { resumeAfterApproval(store, ap); } catch {}
   return ap;
@@ -294,6 +294,7 @@ export function changeMemory({ dir, id, status }) {
   const words = SECRET.test(m.text) ? '' : `：「${short(m.text)}」`;
   if (status === 'active') return `↩️ 復原咗${words}`;
   if (status === 'done') return `✅ 做完咗${words}`;
+  if (m.kind === 'way') return `🗑 停咗呢個做法：「${short(m.title)}」。之後冇 chat 會再見到。`;
   return isRule(m) ? `🗑 停咗呢條規矩${words}。之後開嘅 chat 唔會再收到。` : `🗑 唔要咗${words}`;
 }
 // Who the founder is, in their own words (profile.md). Every chat starts with it.

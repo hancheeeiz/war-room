@@ -106,7 +106,7 @@ export function sweepWork(store) {
   const budget = num(cfg.dailyEventBudget, 300);
   const events = eventsTodayByAgent(store);
   // A role stopped at the guard waits for the founder's yes; restarting it would only hit the guard again.
-  const waitingYes = new Set(store.read('approvals').filter((x) => x.status === 'pending').map((x) => x.agent));
+  const waitingYes = new Set(store.read('approvals').filter((x) => x.status === 'pending' && !x.quiet).map((x) => x.agent));
   let busy = new Set(runs.filter((r) => runStatus(r) === 'running').map((r) => r.name)).size;
   const started = [];
   const skipped = [];

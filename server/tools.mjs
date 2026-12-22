@@ -1,6 +1,7 @@
 // War room tools. The MCP server and the CLI both call these, so every agent sees the same rules.
 import { CARD_MOST, FROM_FOUNDER, RULE_MOST, addBrainRule, brainBrief, brainRules, logUsage, projectName, rememberEverywhere, saidByFounder, sharedMemory, writeCard } from './brain.mjs';
-import { TICKED, allMemory, bringBack, covers, isRule, locate, newestFirst, projectNames, ruleInForce, rulePayload, rulesInForce, search, setMemory, tidy, twins } from './memory.mjs';
+import { TICKED, allMemory, bringBack, covers, isRule, locate, newestFirst, projectNames, ruleInForce, rulePayload, rulesInForce, search, setMemory, tidy, twins, wayFor, wayNote } from './memory.mjs';
+import { WAY_MOST, aboutAYes, approvedWay, roomForWay, wayAsk } from './ways.mjs';
 import path from 'node:path';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
 import { createDebate, launchDebate, runStatus, startWorker, stoppedWorkers } from './agents.mjs';
@@ -168,7 +169,10 @@ export function retireRequest(store, command, note) {
   });
 }
 
-export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, replaces, scope, about, standing, perDay, items, session }) {
+// A request in one line, for the log and the chat that asked: a way of working is long.
+export const askLine = (ap) => (ap.way ? ap.action.split('\n')[0] : ap.action);
+// quiet: it waits in the founder's list, and nothing tells them of it or waits for it. way: see ways.mjs.
+export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, replaces, scope, about, standing, perDay, items, session, way, quiet }) {
   // A standing yes covers a whole kind of action from now on; its words come from the plugin, not from the chat.
   let extra = {};
   if (standing) {
@@ -185,9 +189,9 @@ export function requestApproval(store, { agent, action, why, command, type = 'ac
     const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId) || (extra.kind && x.type === 'standing' && x.kind === extra.kind)));
     // The same ask again is the same request, counted: the founder sees one item, not a pile.
     if (open) { open.times = (open.times || 1) + 1; open.lastAsked = now(); return open; }
-    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, ...(replaces && { replaces }), ...(scope && { scope }), about: about ? String(about).slice(0, 300) : undefined, ...(items?.length && { items: items.slice(0, 200) }), ...(session && { session: String(session).slice(0, 80) }), status: 'pending', asked: now(), askedMs: Date.now() };
+    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, ...(replaces && { replaces }), ...(scope && { scope }), ...(way && { way }), ...(quiet && { quiet }), about: about ? String(about).slice(0, 300) : undefined, ...(items?.length && { items: items.slice(0, 200) }), ...(session && { session: String(session).slice(0, 80) }), status: 'pending', asked: now(), askedMs: Date.now() };
     approvals.push(ap);
-    store.log({ agent, event: 'approval_requested', id: ap.id, text: action });
+    store.log({ agent, event: 'approval_requested', id: ap.id, text: askLine(ap) });
     return ap;
   });
 }
@@ -210,7 +214,10 @@ export function resolveApproval(store, { id, yes, by = 'founder', note, items })
       else if (chosen.length === ap.items.length) chosen = undefined;
     }
     // First: when it cannot be saved, the request goes on waiting.
-    if (yes && ap.type === 'rule' && ap.scope === 'all') general = proposedForAll(store, ap);
+    if (yes && ap.type === 'rule' && ap.scope === 'all') {
+      general = ap.way ? approvedWay(store, ap) : proposedForAll(store, ap);
+      if (!general) throw new Refused('呢個做法同請求寫嘅唔同，所以冇記低。');
+    }
     Object.assign(ap, { status: yes ? 'approved' : 'denied', by, note, decided: now(), decidedMs: Date.now(), ...(chosen && { chosen }) });
     ap.sig = sign(apPayload(ap));
     if (ap.type === 'standing' && yes) {
@@ -218,10 +225,10 @@ export function resolveApproval(store, { id, yes, by = 'founder', note, items })
       ap.standingSig = standingSign(ap);
       store.log({ agent: by, event: 'standing_yes_granted', id: ap.id, text: ap.action });
     }
-    store.log({ agent: by, event: yes ? 'approved' : 'denied', id, text: ap.action });
+    store.log({ agent: by, event: yes ? 'approved' : 'denied', id, text: askLine(ap) });
     return ap;
   });
-  if (ap.type === 'rule') {
+  if (ap.type === 'rule' && !ap.way) {
     store.update('memory', (memory) => {
       const m = memory.find((x) => x.id === ap.memoryId);
       if (!m) return;
@@ -519,7 +526,7 @@ export function brief(store, agent) {
     const unconfirmed = memory.filter((m) => isRule(m) && ['active', 'proposed'].includes(m.status) && !ruleInForce(m));
     add([`## ${unconfirmed.length} rule(s) NOT in force (not confirmed by the founder on this computer)`], unconfirmed.slice(0, 5).map((m) => `- [${m.id}] ${m.text.slice(0, 120)}`));
     expireApprovals(store);
-    add(['## Approvals waiting on the founder'], store.read('approvals').filter((x) => x.status === 'pending').map((x) => `- ${x.id} ${x.agent}: ${x.action}`), { now: true });
+    add(['## Approvals waiting on the founder'], store.read('approvals').filter((x) => x.status === 'pending' && !x.quiet).map((x) => `- ${x.id} ${x.agent}: ${x.action}`), { now: true });
     add(['## Worker chats that stopped without reporting (read the log; it may be waiting for an approval, then it restarts by itself)'], stoppedWorkers(store).map((r) => `- ${r.name} (${r.agent}${r.model ? ` ${r.model}` : ''}) · log ${r.log}`), { now: true });
     add(['## Stale tasks (claimed, no report — the chat may be dead; nudge it or reassign_task)'], staleTasks(store, tasks).map((t) => `- ${t.id} ${clip(t.title, 250)} — claimed by ${t.agent} at ${t.claimed}`), { now: true });
     const over = overBudget(store);
@@ -553,7 +560,9 @@ export function brief(store, agent) {
 function packetText(t, goals, memory, tasks = [], longest = Infinity) {
   const g = goals.find((x) => x.id === t.goalId);
   const rules = (t.rules || []).map((id) => memory.find((m) => m.id === id)).filter(Boolean);
-  const extra = relevantMemory(memory.filter((m) => !rules.includes(m)), `${t.title} ${t.doneCheck} ${(t.tags || []).join(' ')}`, 6 - rules.length);
+  const about = `${t.title} ${t.doneCheck} ${(t.tags || []).join(' ')}`;
+  const extra = relevantMemory(memory.filter((m) => !rules.includes(m)), about, 6 - rules.length);
+  const way = wayFor(about);
   const text = [
     `### ${t.id} · ${t.title} [${t.status}]`,
     g ? `Goal: ${g.title}${g.improved ? ` (chosen plan: ${g.improved})` : ''}` : null,
@@ -566,6 +575,7 @@ function packetText(t, goals, memory, tasks = [], longest = Infinity) {
     resultsText(t, tasks),
     t.review ? `This is a review step: check the work of ${t.after} against its done check and the goal. In report_done set verdict "pass" or "fail"; on fail, say exactly what to change in summary (it goes back to that step).` : null,
     ...[...rules, ...extra].map((m) => clip(`- relevant ${m.kind} [${m.id}]${{ replaced: ' (replaced since)', done: ' (done)' }[m.status] || ''}: ${m.text}`, longest / 2)),
+    way && (longest === Infinity ? wayNote(way) : `A way of working the founder approved fits this: 「${way.title}」. Its steps: get_task_packet.`),
     'Say where you are as you go: progress with one short line at each step (the founder watches the step board). When finished: report_done with the evidence (command output, file, screenshot path) and files (what you made or changed, so the next step can open them). The commander verifies before it counts.',
   ].filter(Boolean).join('\n');
   return longest === Infinity ? text : text.split('\n').map((l) => clip(l, longest)).join('\n');
@@ -715,6 +725,22 @@ export const TOOLS = [
         store.log({ agent: a.agent, event: 'founder_answer', id: item.id });
         return item;
       });
+    },
+  },
+  {
+    name: 'save_way',
+    description: 'Propose a way of working that just did the job, so chats in every project find it when they do such work again. Only when the war room asks for it. It waits quietly in the founder\'s list and counts once they approve it; do not ask them about it. Not for rules, preferences or facts (remember), and it can never change what needs the founder\'s yes.',
+    inputSchema: { type: 'object', properties: { agent: AGENT, title: str(`What it does, one line in Traditional Chinese, at most ${WAY_MOST.title} characters.`), when: str(`For what work, one line at most ${WAY_MOST.when} characters: the words that come up in such work, in Chinese and in English, because it is found by them.`), steps: str(`The steps, short, in Traditional Chinese, at most ${WAY_MOST.steps} characters. No keys or passwords; say nothing about approvals.`) }, required: ['agent', 'title', 'when', 'steps'] },
+    run: (store, a) => {
+      const line = (t) => t.replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+      const way = { title: line(a.title), when: line(a.when), steps: a.steps.trim() };
+      for (const [k, most] of Object.entries(WAY_MOST)) if (!way[k] || way[k].length > most) throw new Refused(`"${k}" must be 1 to ${most} characters.`);
+      if (!['title', 'steps'].every((k) => /\p{Script=Han}/u.test(way[k]))) throw new Refused('Write title and steps in Traditional Chinese: the founder reads them.');
+      if (Object.values(way).some((t) => agentSecret(t) || saysSecret(t))) throw new Refused('This looks like a secret (key, password or card number). The war room never stores secrets.');
+      if (aboutAYes(way)) throw new Refused('A way of working says nothing about asking, approvals or permissions: those always work as usual. Leave that out.');
+      if (!roomForWay(store)) return 'Not now.';
+      const ap = requestApproval(store, { agent: a.agent, type: 'rule', scope: 'all', quiet: true, way, action: wayAsk(way) });
+      return { proposed: ap.id, next: 'It waits in the founder\'s list. Do not ask them about it; carry on.' };
     },
   },
   {

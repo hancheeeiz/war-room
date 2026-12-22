@@ -35,7 +35,7 @@ export function summary(store) {
     at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
     name: shortTitle(store.config().project || 'War Room', 20) || 'War Room',
     pct: p ? p.percent : 0, done, total,
-    approve: Math.min(store.read('approvals').filter((a) => a.status === 'pending').length, 99),
+    approve: Math.min(store.read('approvals').filter((a) => a.status === 'pending' && !a.quiet).length, 99),
     chats: Math.min(chats.filter((c) => c.now === 'needs').length, 99),
     review: Math.min(chats.filter((c) => c.now === 'review').length, 99),
     steps: (p?.milestones || []).slice(0, 8).map((m) => ({ t: shortTitle(m.title), p: m.percent })),

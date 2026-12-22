@@ -18,7 +18,7 @@ import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
 import { address, chatList, claimCommander, deliveryText, findChat, goesOn, linkFolder, roomFor, seeChat, setCommanderChat, takeMessages, undelivered } from '../server/chats.mjs';
 import { answerQuestion, decideGoal } from '../server/answers.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
-import { autoRemember, brief, callTool, dailyCheck, founderSays, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
+import { askLine, autoRemember, brief, callTool, dailyCheck, founderSays, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
 import { memoryNote, rulesInForce } from '../server/memory.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -109,7 +109,7 @@ async function serve(opts = {}) {
       try {
         const items = Array.isArray(b.items) && b.items.length <= 200 && b.items.every((x) => typeof x === 'string') ? b.items : undefined;
         const ap = resolveApproval(store, { id: String(b.id), yes: b.yes === true, by: 'founder (war-room page)', items });
-        callTool(store, 'post_message', { agent: 'founder', to: ap.agent, kind: 'info', text: `${ap.id} ${ap.status} by the founder: ${ap.action}` });
+        callTool(store, 'post_message', { agent: 'founder', to: ap.agent, kind: 'info', text: `${ap.id} ${ap.status} by the founder: ${askLine(ap)}` });
         resumeAfterApproval(store, ap);
         return { text: 'ok' };
       } catch (e) { return { error: e.message }; }

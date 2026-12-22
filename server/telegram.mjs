@@ -12,7 +12,7 @@ import { shortAsk, shortWhatAll } from './explain.mjs';
 import { addToThread, lastProject, pickProject } from './talk.mjs';
 import { RULE_MOST } from './brain.mjs';
 import { SECRET, saysSecret } from './tools.mjs';
-import { briefText, card, mainOf, short, thisWeek, todayText, whole } from './morning.mjs';
+import { briefText, card, mainOf, short, thisWeek, toApprove, todayText, whole } from './morning.mjs';
 
 export { card };
 const POLL_SECONDS = 25;
@@ -77,7 +77,7 @@ export function askMessage(room, ap, reason, key) {
   const reasons = [reason].flat().filter(Boolean);
   const items = ap.items || [];
   const lines = [`【${room.name}】${ap.who}`];
-  if (ap.kind === 'rule') lines.push(`新規矩：${ap.title}`);
+  if (ap.kind === 'rule') lines.push(ap.way ? clean(ap.title) : `新規矩：${ap.title}`);
   else if (items.length) lines.push(`${shortWhatAll(reasons)}（${items.length} 樣，會先留副本）：`, ...items.slice(0, MAX_ITEMS).map((x) => `• ${nameOf(x)}`));
   else lines.push(shortAsk(reasons.length ? reasons : wordsOf(ap)));
   if (ap.askedBy === 'chat' && ap.kind !== 'rule' && reasons.length) lines.push(`個 chat 話：${wordsOf(ap)}`);
@@ -191,7 +191,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   async function pushAsks(cfg) {
     const hold = atLaptop() ? LAPTOP_WAIT : 0;
     for (const room of overview()) {
-      for (const ap of room.approvals) {
+      for (const ap of room.approvals.filter((a) => !a.way)) {
         const dir = ap.dir || room.dir;
         const key = crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
         if (load().sent[key]) continue;
@@ -217,7 +217,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     if (!list.length) return '未有項目。';
     return list.map(({ name, rooms }) => {
       const w = rooms.flatMap((r) => r.project.working);
-      const waiting = rooms.reduce((n, r) => n + r.approvals.length, 0);
+      const waiting = toApprove(rooms);
       return [`【${name}】${waiting ? `${waiting} 樣等你批 · ` : ''}${w.length} 個 chat 做緊`, ...w.slice(0, 6).map((c) => `• ${c.title}${c.doing ? `：${c.doing}` : ''}`)].join('\n');
     }).join('\n\n') + `\n\n提醒模式：${modeText()}${nightHours().from === nightHours().to ? '' : `\n夜晚 ${nightHours().from}:00–${nightHours().to}:00 唔響，照做，朝早一次過講`}`;
   }
@@ -238,7 +238,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const others = late.filter((m) => m.other);
     const part = (head, list, most = 6) => (list.length ? `${head}：\n${[...list.slice(0, most), ...(list.length > most ? [`…仲有 ${list.length - most} 個`] : [])].join('\n')}` : null);
     const waits = p.rooms.flatMap((r) => r.waiting || []).slice(0, PAGE);
-    const approvals = p.rooms.reduce((n, r) => n + r.approvals.length, 0);
+    const approvals = toApprove(p.rooms);
     return {
       text: [card(p),
         ...Object.entries(MILESTONES).map(([g, head]) => part(head, (groups?.[g] || []).map((m) => `• ${short(m.title)} ${m.pct}%${m.due ? `（${m.due} 到期）` : ''}`))),
@@ -555,13 +555,13 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   const keyOf = (dir, ap) => crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
   const allAsks = () => overview().flatMap((r) => r.approvals.map((ap) => ({ ...ap, dir: ap.dir || r.dir, room: r.name })))
     .map((ap) => ({ ...ap, reasons: ap.reasons || [], key: keyOf(ap.dir, ap) }))
-    .sort((a, b) => (a.kind === 'rule') - (b.kind === 'rule') || (a.askedMs || 0) - (b.askedMs || 0));
+    .sort((a, b) => !!a.way - !!b.way || (a.kind === 'rule') - (b.kind === 'rule') || (a.askedMs || 0) - (b.askedMs || 0));
   const findAsk = (key) => {
     const old = load().sent[key];
     return allAsks().find((a) => a.key === key || (old && a.dir === old.dir && a.id === old.id));
   };
   const locked = (ap) => atTheComputer(ap.reasons);
-  const what = (ap) => (ap.kind === 'rule' ? '新規矩' : ap.reasons.length ? shortWhatAll(ap.reasons) : wordsOf(ap));
+  const what = (ap) => (ap.way ? `新做法「${short(clean(ap.way))}」` : ap.kind === 'rule' ? '新規矩' : ap.reasons.length ? shortWhatAll(ap.reasons) : wordsOf(ap));
   const ticks = (id) => load().ticks?.[id] || [];
   const setTicks = (id, list) => {
     const all = { ...load().ticks };
@@ -579,12 +579,12 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const on = ticks(messageId).filter((k) => shown.some((a) => a.key === k));
     const lines = shown.map((a, i) => {
       const items = a.items || [];
-      const line = a.kind === 'rule' ? `新規矩：${String(a.title).slice(0, 200)}` : `${what(a)}${items.length ? `：${items.slice(0, LIST_ITEMS).map(nameOf).join('、')}${items.length > LIST_ITEMS ? ` …共 ${items.length} 樣（撳「逐樣揀」先准得）` : ''}` : ''}`;
+      const line = a.way ? `${what(a)}（撳「睇晒」先准得）` : a.kind === 'rule' ? `新規矩：${String(a.title).slice(0, 200)}` : `${what(a)}${items.length ? `：${items.slice(0, LIST_ITEMS).map(nameOf).join('、')}${items.length > LIST_ITEMS ? ` …共 ${items.length} 樣（撳「逐樣揀」先准得）` : ''}` : ''}`;
       return [`${on.includes(a.key) ? '☑️' : '▫️'} ${i + 1}. 【${a.room}】${line}`, `     ${String(a.who || '').slice(0, 40)}${a.askedMs ? ` · 等咗 ${since(a.askedMs)}` : ''}`, a.askedBy === 'chat' && a.kind !== 'rule' && a.reasons.length ? `     個 chat 話：${wordsOf(a)}` : null, a.says ? `     ${clean(a.says).slice(0, 100)}` : null,
         unseenDelete(a, a.reasons) ? `     ${BLIND}` : null, locked(a) ? '     🔒 要返電腦批（呢度只可以唔准）' : null].filter(Boolean).join('\n');
     });
     const tick = shown.map((a, i) => ({ text: `${on.includes(a.key) ? '☑️' : '▫️'} ${i + 1}`, callback_data: `t:${a.key}` }));
-    const picks = shown.map((a, i) => ({ a, i })).filter(({ a }) => (a.items?.length || 0) > 1 && !locked(a)).map(({ a, i }) => ({ text: `🔍 ${i + 1} 逐樣揀`, callback_data: `open:${a.key}` }));
+    const picks = shown.map((a, i) => ({ a, i })).filter(({ a }) => a.way || ((a.items?.length || 0) > 1 && !locked(a))).map(({ a, i }) => ({ text: a.way ? `📖 ${i + 1} 睇晒` : `🔍 ${i + 1} 逐樣揀`, callback_data: `open:${a.key}` }));
     const act = on.length ? [[{ text: `✅ 准 ${on.length} 樣`, callback_data: 'ly' }, { text: `❌ 唔准 ${on.length} 樣`, callback_data: 'ln' }]] : [];
     const every = { text: on.length === shown.length ? '▫️ 全部唔揀' : '☑️ 揀晒', callback_data: on.length === shown.length ? 'none' : `all:${crypto.createHash('sha256').update(shown.map((a) => a.key).join()).digest('hex').slice(0, 10)}` };
     return {
@@ -660,6 +660,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
         if (!ap) { notes.push('有一樣已經處理咗或者過期。'); continue; }
         const name = `【${ap.room}】${what(ap)}`;
         if (yes && locked(ap)) { notes.push(`🔒 ${name} 要返電腦批。`); continue; }
+        if (yes && ap.way) { notes.push(`${name} 要撳「睇晒」先准得。`); continue; }
         if (yes && (ap.items?.length || 0) > LIST_ITEMS) { notes.push(`${name} 太多樣，要「逐樣揀」。`); continue; }
         try { decide({ dir: ap.dir, id: ap.id, yes }); done += 1; } catch (e) { notes.push(`${name}：${e.message}`); }
       }
@@ -706,7 +707,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
         const ap = findAsk(key);
         await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
         if (!ap) return void await show(listView(msg.message_id, '嗰樣已經處理咗或者過期。'));
-        const view = pickView(0, ap, 0);
+        const view = ap.way ? askMessage({ name: ap.room }, ap, ap.reasons, ap.key) : pickView(0, ap, 0);
         return void await reply(cfg, view.text, { reply_markup: view.reply_markup });
       }
       let view = null;
@@ -740,7 +741,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
           // Checked again here: a button is only data, and the same limits hold however it arrives.
           if (yes && (!ap.reasons || atTheComputer(ap.reasons) || (ap.items?.length || 0) > MAX_ITEMS)) throw new Error('呢個唔可以喺 Telegram 批');
           decide({ dir: ap.dir, id: ap.id, yes });
-          result = yes ? '✅ 已批。個 chat 會自己繼續（部 Mac 同 Claude 要開住）。' : '❌ 已拒絕。';
+          result = ap.way ? (yes ? '✅ 記低咗。做類似嘢嘅 chat 會見到。' : '❌ 冇記低。') : yes ? '✅ 已批。個 chat 會自己繼續（部 Mac 同 Claude 要開住）。' : '❌ 已拒絕。';
         } catch (e) { result = e.message; }
       }
       await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});

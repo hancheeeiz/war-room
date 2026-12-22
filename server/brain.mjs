@@ -137,17 +137,20 @@ export function rememberEverywhere({ kind, text, source, project, replaces, tags
 // was changed by hand afterwards, is not a rule.
 const RULES = 'brain/rules.json';
 export const RULE_MOST = 500; // it stands in the brief of every chat
-const brainRulePayload = (r) => `brainrule|${r.id}|${r.kind}|${r.text}`;
-const confirmed = (r) => ['rule', 'never'].includes(r?.kind) && typeof r.text === 'string' && r.status === 'active' && verify(brainRulePayload(r), r.sig);
+// No "|" in the first two, or words could move from one part to the next under the same signature.
+const isWay = (r) => r?.kind === 'way' && [r.title, r.when, r.steps].every((t) => typeof t === 'string') && !/\|/.test(r.title + r.when);
+const isText = (r) => ['rule', 'never'].includes(r?.kind) && typeof r.text === 'string';
+const brainRulePayload = (r) => `brainrule|${r.id}|${r.kind}|${r.kind === 'way' ? `${r.title}|${r.when}|${r.steps}` : r.text}`;
+const confirmed = (r) => (isText(r) || isWay(r)) && r.status === 'active' && verify(brainRulePayload(r), r.sig);
 // all: also what was switched off or replaced.
-export const brainRules = ({ all = false } = {}) => readShared(RULES, []).filter((r) => confirmed(r) || (all && typeof r?.text === 'string' && ['off', 'replaced'].includes(r.status)));
+export const brainRules = ({ all = false } = {}) => readShared(RULES, []).filter((r) => isText(r) && (confirmed(r) || (all && ['off', 'replaced'].includes(r.status))));
 export function addBrainRule(text, kind = 'rule', { replaces } = {}) {
   const plain = (t) => t.trim().toLowerCase();
   return updateShared(RULES, [], (list) => {
-    const same = list.find((r) => confirmed(r) && plain(r.text) === plain(text));
-    const rule = same || { id: nextId(list.filter(Boolean), 'r'), kind, text, date: now(), status: 'active' };
+    const same = list.find((r) => isText(r) && confirmed(r) && plain(r.text) === plain(text));
+    const rule = same || { id: nextId(list.filter((r) => r && r.kind !== 'way'), 'r'), kind, text, date: now(), status: 'active' };
     if (!same) { rule.sig = sign(brainRulePayload(rule)); list.push(rule); }
-    const old = replaces && list.find((r) => r?.id === replaces && r !== rule && confirmed(r));
+    const old = replaces && list.find((r) => r?.id === replaces && r !== rule && isText(r) && confirmed(r));
     if (old) { Object.assign(old, { status: 'replaced', replacedBy: rule.id }); delete old.sig; }
     return rule;
   });
@@ -161,8 +164,24 @@ export function switchBrainRule(id, on) {
     r.status = on ? 'active' : 'off';
     r.changed = now();
     if (on) { r.sig = sign(brainRulePayload(r)); delete r.offSig; } else { r.offSig = sign(`off|${brainRulePayload(r)}`); r.changedMs = Date.now(); delete r.sig; }
-    logBrain({ agent: 'founder', event: on ? 'rule_on' : 'rule_off', id, text: r.text });
+    logBrain({ agent: 'founder', event: on ? 'rule_on' : 'rule_off', id, text: r.text || r.title });
     return r;
+  });
+}
+
+// Ways of working that did the job (ways.mjs) are kept with the rules and held to the same: only the founder's yes
+// makes one (resolveApproval), and one that was changed by hand is none. "text" is the whole of it, as they read it.
+export const wayText = ({ title, when, steps }) => `${title}\n幾時用：${when}\n點做：${steps}`;
+export const brainWays = ({ all = false } = {}) => readShared(RULES, []).filter((r) => isWay(r) && (confirmed(r) || (all && r.status === 'off')))
+  .map((r) => ({ ...r, text: wayText(r), source: `${r.from || ''} 提議，你批准`.trim() }));
+export function addBrainWay({ title, when, steps }, from) {
+  return updateShared(RULES, [], (list) => {
+    const same = list.find((r) => isWay(r) && confirmed(r) && wayText(r) === wayText({ title, when, steps }));
+    if (same) return same;
+    const way = { id: nextId(list.filter((r) => r?.kind === 'way'), 'w'), kind: 'way', title, when, steps, from, date: now(), status: 'active' };
+    way.sig = sign(brainRulePayload(way));
+    list.push(way);
+    return way;
   });
 }
 

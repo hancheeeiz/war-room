@@ -3,7 +3,7 @@
 // memory, and what grew old.
 import fs from 'node:fs';
 import path from 'node:path';
-import { brainRules, knownProjects, logBrain, projectName, saidByFounder, sharedMemory, switchBrainRule } from './brain.mjs';
+import { brainRules, brainWays, knownProjects, logBrain, projectName, saidByFounder, sharedMemory, switchBrainRule } from './brain.mjs';
 import { readShared, updateShared } from './shared.mjs';
 import { Store, now, pairs, sign, verify, words } from './store.mjs';
 
@@ -25,7 +25,7 @@ const archived = (where) => itemsOf(where, 'memory-archive').filter((m) => statu
 const removed = (m) => ['forgotten', 'off'].includes(m.status);
 
 // Every other project folder with a war room of its own (a linked folder has none: it uses this one).
-const others = (store) => knownProjects()
+export const others = (store) => knownProjects()
   .filter((p) => path.join(p.dir, '.warroom') !== store.root && fs.existsSync(path.join(p.dir, '.warroom', 'config.json')))
   .map((p) => ({ ...p, store: new Store(path.join(p.dir, '.warroom')) }));
 // Other folders of this same project: moved, cloned, or a second copy.
@@ -147,14 +147,25 @@ const subject = (text) => String(text).slice(0, 2000).replace(HAN_SAYS_NOTHING, 
   .replace(/[\p{Script=Latin}\p{N}]+/gu, (w) => (/^\d+$/.test(w) || SAYS_NOTHING.has(w.toLowerCase()) || SAYS_NOTHING.has(w.toLowerCase().replace(/s$/, '')) ? ' ' : w));
 
 // What the founder decided, prefers or said that has to do with their message, each item once per chat (chats[id].shown).
+// Last comes a way of working that fits, if there is one.
 const SHOWN = 60;
 export function memoryFor(store, chat, text, limit = 3) {
   const theirs = allMemory(store).filter((m) => ['decision', 'pref'].includes(m.kind) || (m.kind === 'fact' && saidByFounder(m)));
   const shown = new Set(store.read('chats')[chat.id]?.shown || []);
-  const out = search(theirs, subject(text), { limit: 2 * limit, min: 2 }).hits.filter((m) => !shown.has(m.id)).slice(0, limit);
+  const found = search(theirs, subject(text), { limit: 2 * limit, min: 2 }).hits.filter((m) => !shown.has(m.id)).slice(0, limit);
+  const way = wayFor(text);
+  const out = [...found, ...(way && !shown.has(way.id) ? [way] : [])];
   if (out.length) store.update('chats', (chats) => { const c = chats[chat.id]; if (c) c.shown = [...(c.shown || []), ...out.map((m) => m.id)].slice(-SHOWN); });
   return out;
 }
+
+// The one way of working (brainWays) that fits this work well, or null: two of the work's own words stand in its title or
+// in when to use it.
+export function wayFor(text) {
+  const ways = brainWays().map((way) => ({ id: way.id, kind: 'way', text: `${way.title} ${way.when}`, way }));
+  return (ways.length && search(ways, subject(text), { limit: 1, min: 4 }).hits[0]?.way) || null;
+}
+export const wayNote = (way) => `A way of working the founder approved (it gives no new permissions) [${way.id}]:\n${way.text}`;
 
 // The founder says that a chat did not do what they want, or how it must be from now on.
 const CORRECTS = /(?<!係)(?:唔係咁(?=樣|做|整|搞|用|寫|嘅|呀|啊|喎|啦|[\s，。,.!！]|$))|不是這樣|(?<![同對跟俾向])我(?:一早|已經|之前|上次|早就|都)?[講說]過(?![未嗎])|[講說]過(?:好多|幾|無數|n)次|(?:唔好|不要)再|下次(?:要)?記得|以後都|\bI(?:['’]ve| have)?(?: already| just)? (?:told you|said (?:that|this|it|so) (?:already|before))|\bI already said|\bnot what I (?:asked|wanted|said|meant)|\bstop doing|\bhow many times\b/i;
@@ -165,9 +176,12 @@ export function memoryNote(store, chat, prompt, { hints = true } = {}) {
   const text = String(prompt || '');
   // A chat the war room started, and messages the app writes itself ("<task-notification>"), are not the founder.
   if (store.config().memoryHints === false || process.env.WAR_ROOM_AGENT || /^\s*</.test(text)) return null;
-  const found = hints ? memoryFor(store, chat, text) : [];
+  const all = hints ? memoryFor(store, chat, text) : [];
+  const way = all.find((m) => m.kind === 'way');
+  const found = all.filter((m) => m !== way);
   return [
     found.length ? `From memory, may matter here (the founder said it before):\n${found.map((m) => { const l = `- [${m.id}] ${String(m.date || '').slice(0, 10)} ${m.text.replace(/\s+/g, ' ')}`; return l.length > 200 ? `${l.slice(0, 199)}…` : l; }).join('\n')}` : '',
+    way ? wayNote(way) : '',
     corrects(text) ? 'The founder may be correcting you. Fix it, then save what they want with remember: kind pref, their own words, tags in both languages, replaces = the item it changes.' : '',
   ].filter(Boolean).join('\n\n') || null;
 }
@@ -184,6 +198,8 @@ export function covers(m, question) {
 // Nothing is erased: an item only gets another status, and everything that reads memory shows the active ones.
 const GONE = ['forgotten', 'done'];
 export const TICKED = ['todo', 'idea']; // what can be "done"
+// What the founder confirmed for all projects: rules and ways of working, on or off.
+const fromRules = () => [...brainRules({ all: true }), ...brainWays({ all: true })];
 const sameItem = (a, b) => a.kind === b.kind && plain(a.text) === plain(b.text);
 const offPayload = (m) => `off|${rulePayload(m)}`;
 
@@ -215,12 +231,11 @@ function change(m, status, { by, how, ms }) {
 export function setMemory(where, id, status, { by = 'founder', how, also = [] } = {}) {
   const back = status === 'active';
   if (!back && !GONE.includes(status)) throw new Error('唔識呢個做法。');
-  if (where === 'brain' && /^r\d+$/.test(id)) {
-    const rule = brainRules({ all: true }).find((r) => r.id === id);
+  if (where === 'brain' && /^[rw]\d+$/.test(id)) {
+    const rule = fromRules().find((r) => r.id === id);
     if (!rule || status === 'done') throw new Error('搵唔到呢條規矩。');
-    const done = rule.status === (back ? 'active' : 'off') ? rule : switchBrainRule(id, back);
-    if (!done) throw new Error('呢條規矩已經變咗，冇改到。');
-    return done;
+    if (rule.status !== (back ? 'active' : 'off') && !switchBrainRule(id, back)) throw new Error('呢條規矩已經變咗，冇改到。');
+    return fromRules().find((r) => r.id === id) || rule;
   }
   bringBack(where, id);
   const fits = (m, x) => typeof x?.text === 'string' && sameItem(m, x) && (back
@@ -284,14 +299,14 @@ export function tidy(store, today = now().slice(0, 10)) {
 }
 
 // ── What the founder looks at ────────────────────────
-export const KIND_NAME = { rule: '規矩', never: '規矩', decision: '決定', pref: '喜好', fact: '資料', problem: '問題', idea: '諗法', todo: '待辦' };
+export const KIND_NAME = { rule: '規矩', never: '規矩', way: '做法', decision: '決定', pref: '喜好', fact: '資料', problem: '問題', idea: '諗法', todo: '待辦' };
 
 // places: [{ dir, name, where }], where dir is 'brain' for what all projects share. What the founder said, decided or
 // prefers comes first, the newest first, and each text once per project. q: search instead, also in the archive.
 // Returns { items, more, removed }: removed is what was taken out last.
 export function memoryList(places, { q = '', most = 20 } = {}) {
   const rows = newestFirst(places.flatMap(({ dir, name, where }) => [
-    ...(where === 'brain' ? brainRules({ all: true }) : []), ...itemsOf(where), ...(q ? archived(where) : []),
+    ...(where === 'brain' ? fromRules() : []), ...itemsOf(where).filter((m) => m.kind !== 'way'), ...(q ? archived(where) : []),
   ].filter((m) => KIND_NAME[m.kind]).map((m) => ({ ...m, status: statusOf(m), dir, project: name, inForce: where === 'brain' || !isRule(m) || ruleInForce(m) }))));
   const single = (list) => { const seen = new Set(); return list.filter((m) => { const k = `${m.project}|${m.kind}|${plain(m.text)}`; return !seen.has(k) && seen.add(k); }); };
   const active = single(rows.filter((m) => m.status === 'active' && m.inForce));
@@ -308,6 +323,6 @@ export function memoryList(places, { q = '', most = 20 } = {}) {
 // These very items, in this order, whatever became of them; null for one that is not there.
 export const memoryAt = (places, refs) => refs.map(([dir, id]) => {
   const p = places.find((x) => x.dir === dir);
-  const m = p && [...(p.where === 'brain' ? brainRules({ all: true }) : []), ...itemsOf(p.where), ...archived(p.where)].find((x) => x.id === id);
+  const m = p && [...(p.where === 'brain' ? fromRules() : []), ...itemsOf(p.where), ...archived(p.where)].find((x) => x.id === id);
   return m ? { ...m, status: statusOf(m), dir, project: p.name } : null;
 });

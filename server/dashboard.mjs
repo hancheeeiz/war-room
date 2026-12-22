@@ -269,7 +269,7 @@ export function renderDashboard(store, { live = false } = {}) {
     const risks = e.risks.map((r) => `<li>${r.title === e.title ? '' : `<b>${esc(r.title)}.</b> `}${esc(r.meaning)}${r.line ? `<span class="ap-line"><span>Asked because of</span><code>${esc(r.line)}</code></span>` : ''}</li>`).join('');
     const more = `${!rule && e.title.length > 90 ? `<p class="ap-says">${esc(e.title)}</p>` : ''}${!rule && e.says.length > 110 ? `<p class="ap-says">${esc(e.says)}</p>` : ''}${risks ? `<ul class="ap-risks">${risks}</ul>` : ''}${x.command ? `<div class="cmd"><span>Will run exactly:</span><code>${esc(x.command)}</code></div>` : ''}<div class="meta">${esc(x.id)} · asked by ${esc(x.agent)} · ${esc(x.asked)}</div>`;
     return `<div class="ap" data-ap="${esc(x.id)}">
-      <div class="ap-main"><div class="qt">${esc(rule ? e.title : short(e.title, 90))}</div><p class="ap-says note">${esc(line)}</p>
+      <div class="ap-main"><div class="qt"${x.way ? ' style="white-space:pre-wrap"' : ''}>${esc(rule ? e.title : short(e.title, 90))}</div><p class="ap-says note">${esc(line)}</p>
       <details class="ap-more"><summary>Details</summary>${more}</details></div>
       <div class="ap-btns"><button class="send" type="button" data-approve="${esc(x.id)}" data-yes="1">Approve</button><button class="ghost" type="button" data-approve="${esc(x.id)}" data-yes="0">Deny</button></div>
       <span class="note out"></span></div>`;

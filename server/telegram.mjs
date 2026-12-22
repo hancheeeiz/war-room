@@ -156,6 +156,11 @@ function attachment(m) {
   const name = m.document?.file_id && takenName(m.document.file_name, m.document.mime_type);
   return name ? { id: m.document.file_id, size: m.document.file_size || 0, name } : null;
 }
+// Forwarded, and first written by somebody else: that they pass it on does not make it their words.
+function fromOthers(m, me) {
+  if (!m.forward_origin && !m.forward_from && !m.forward_from_chat && !m.forward_sender_name && !m.forward_date) return false;
+  return String((m.forward_origin?.sender_user || m.forward_from)?.id) !== String(me);
+}
 // What a message holds that cannot be looked at here.
 const unseen = (m) => (m.voice || m.audio || m.video_note || m.video ? '聽唔到錄音。用鍵盤個咪講就得。'
   : m.document ? '呢種檔案我收唔到（收得相、PDF、txt、md、csv）。打字講就得。'
@@ -447,14 +452,14 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     return files;
   }
   // Asked once: more that comes while it waits joins the same.
-  async function askWhat(cfg, msg, files) {
+  async function askWhat(cfg, msg, files, what_ = `${files.some((f) => isPicture(f.name)) ? '呢張係咩' : '呢個檔案係咩'}，想點`) {
     const before = held();
     const replied = msg.reply_to_message?.message_id;
     const to = load().replyTo?.[replied];
     write(stateFile(), { ...load(), pending: { at: clock(), files: [...before, ...files] } });
     // It answers a question: so does what they say about it.
     if (to?.key || to?.project) return reply(cfg, '呢張係咩，想點？10 分鐘內覆呢條訊息講。', { reply_markup: { force_reply: true } }, { ...to, at: to.at || replied, files: true });
-    if (!before.length) return reply(cfg, `${files.some((f) => isPicture(f.name)) ? '呢張係咩' : '呢個檔案係咩'}，想點？10 分鐘內打字講，我一齊交出去。`);
+    if (!before.length) return reply(cfg, `${what_}？10 分鐘內打字講，我一齊交出去。`);
   }
 
   // ── What it remembers ──
@@ -867,6 +872,10 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     // Words with a password in them go nowhere, so what came with them is not fetched.
     const files = saysSecret(text) ? [] : await takeIn(cfg, msgs);
     if (!files) return;
+    if (text && msgs.some((m) => fromOthers(m, cfg.chatId))) {
+      if (saysSecret(text)) return void await reply(cfg, '入面好似有密碼、key 或者卡號，所以冇收。');
+      return void await askWhat(cfg, msg, [...files, keepIncoming(Buffer.from(text), '轉寄.txt')], '呢段唔係你寫嘅，我唔會當係你叫我做。想點');
+    }
     if (!text && files.length) return void await askWhat(cfg, msg, files);
     if (!text) { if (unseen(msg) && !again) await reply(cfg, unseen(msg)); return; }
     const wordsOnly = async () => { if (msgs.some((m) => unseen(m) && !attachment(m))) await reply(cfg, '（淨係收到你打嘅字，附件我睇唔到。）'); };

@@ -212,3 +212,68 @@ test('a chat nobody in a war room opened stays out, and the home folder is never
   assert.ok(chats(dir)[kid.session_id]);
   assert.equal(fs.existsSync(path.join(HOME, '.warroom')), false);
 });
+
+test('a chat holding a task it took is told to carry on; it may stop when it reports, waits on the founder, or has been pushed enough', () => {
+  const dir = room();
+  const c = chat(dir, '🛠 Builder');
+  run(dir, ['hook-session-start'], c);
+  run(dir, ['hook-chat', 'prompt'], c);
+  const store = new Store(path.join(dir, '.warroom'));
+  const stop = () => run(dir, ['hook-chat', 'stop'], c).stdout;
+  const setName = () => store.update('chats', (all) => { all[c.session_id].name = 'builder'; });
+  const task = (status) => store.update('tasks', (tasks) => { tasks.length = 0; tasks.push({ id: 't1', agent: 'builder', title: 'Add search', status, files: [] }); });
+
+  setName();
+  assert.equal(stop(), '', 'no task: it stops');
+  task('claimed');
+  const first = JSON.parse(stop());
+  assert.equal(first.decision, 'block');
+  assert.match(first.reason, /t1 "Add search"/);
+  assert.match(first.reason, /carry-on 1 of 8/);
+  assert.equal(JSON.parse(run(dir, ['hook-chat', 'stop'], { ...c, stop_hook_active: true }).stdout).decision, 'block', 'it keeps pushing while the hook is already active');
+
+  store.update('approvals', (a) => { a.push({ id: 'a1', agent: 'chat "🛠 Builder"', status: 'pending' }); });
+  assert.equal(stop(), '', 'waiting on the founder: it stops');
+  store.update('approvals', (a) => { a.length = 0; });
+
+  task('reported');
+  assert.equal(stop(), '', 'reported: it stops');
+  task('claimed');
+  store.update('chats', (all) => { all[c.session_id].carry = { key: 't1:claimed', n: 8 }; });
+  assert.equal(stop(), '', 'pushed 8 times on the same task: it stops');
+  assert.match(fs.readFileSync(path.join(store.root, 'log.jsonl'), 'utf8'), /carry_on_gave_up/);
+
+  fs.writeFileSync(path.join(dir, '.warroom/config.json'), JSON.stringify({ ...store.config(), carryOn: false }));
+  store.update('chats', (all) => { delete all[c.session_id].carry; });
+  assert.equal(stop(), '', '"carryOn": false turns it off');
+});
+
+test('做到完: a chat with no task carries on until it says done and has checked it, waits on the founder, or runs out of turns', () => {
+  const dir = room();
+  const c = chat(dir, '⚙️ 系統主管');
+  run(dir, ['hook-session-start'], c);
+  const say = (prompt) => run(dir, ['hook-chat', 'prompt'], { ...c, prompt }).stdout;
+  const stop = (said) => run(dir, ['hook-chat', 'stop'], { ...c, stop_hook_active: true, last_assistant_message: said }).stdout;
+  say('幫我睇下');
+  assert.equal(stop('睇完'), '', 'no goal: it stops as before');
+  say('<cross-session-message>做到完：x</cross-session-message>');
+  assert.equal(stop('ok'), '', 'words inside another chat\'s message set no goal');
+
+  assert.match(say('做到完：加搜尋功能'), /目標完成/);
+  assert.match(JSON.parse(stop('寫好一半')).reason, /加搜尋功能.*Carry on/s);
+  assert.equal(stop('等你決定：用邊隻顏色？'), '', 'waits on the founder');
+  say('藍色');
+  assert.match(JSON.parse(stop('目標完成：測試過')).reason, /Check that once/);
+  assert.equal(stop('目標完成：172 個測試過'), '', 'checked: done');
+  assert.equal(chats(dir)[c.session_id].goal, undefined);
+
+  const cfg = path.join(dir, '.warroom/config.json');
+  fs.writeFileSync(cfg, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfg, 'utf8')), goalTurns: 2 }));
+  say('做到完');
+  assert.ok(stop('a')); assert.ok(stop('b'));
+  assert.equal(stop('c'), '', 'out of turns');
+  say('繼續');
+  assert.ok(stop('d'), 'the founder\'s next message gives it fresh turns');
+  say('唔使做到完');
+  assert.equal(stop('e'), '');
+});

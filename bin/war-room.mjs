@@ -901,16 +901,25 @@ If macOS asks to let it use your project folder, choose Allow.`);
       const chat = seeChat(room, input, event);
       if (!chat || !['prompt', 'stop'].includes(event)) break;
       if (event === 'prompt') {
+        const { goalFromPrompt } = await import('../server/carryon.mjs');
+        const goal = goalFromPrompt(room, chat, input.prompt);
         const msgs = undelivered(room, chat);
-        if (!msgs.length) break;
+        if (!msgs.length && !goal) break;
         markDelivered(room, chat, msgs.map((m) => m.id));
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: deliveryText(msgs) } }));
-      } else if (!input.stop_hook_active) {
-        // Only the founder's own words keep a chat going after it meant to stop; and only once in a row.
-        const msgs = undelivered(room, chat, { founderOnly: true });
-        if (!msgs.length) break;
-        markDelivered(room, chat, msgs.map((m) => m.id));
-        process.stdout.write(JSON.stringify({ decision: 'block', reason: deliveryText(msgs, { stopping: true }) }));
+        const additionalContext = [goal, msgs.length ? deliveryText(msgs) : null].filter(Boolean).join('\n\n');
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
+      } else {
+        // The founder's own words keep a chat going after it meant to stop; once in a row.
+        const msgs = input.stop_hook_active ? [] : undelivered(room, chat, { founderOnly: true });
+        if (msgs.length) {
+          markDelivered(room, chat, msgs.map((m) => m.id));
+          process.stdout.write(JSON.stringify({ decision: 'block', reason: deliveryText(msgs, { stopping: true }) }));
+          break;
+        }
+        // So does the founder's 做到完, or a task it took and has not reported (each has its own limit).
+        const { carryOn, goalOnStop, lastSaid } = await import('../server/carryon.mjs');
+        const reason = room.read('chats')[chat.id]?.goal ? goalOnStop(room, chat, lastSaid(input)) : carryOn(room, chat);
+        if (reason) process.stdout.write(JSON.stringify({ decision: 'block', reason }));
       }
     } catch {}
     break;

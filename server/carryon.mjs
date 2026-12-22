@@ -1,0 +1,114 @@
+// Carry on until it is done. When a chat meant to stop but still holds a task it took (claimed, or sent back as
+// rejected), the war room tells it, in the same chat, to carry on: same conversation, same memory, nothing starts
+// over. It lets the chat stop when the task is reported, when it waits on the founder (an approval or a question),
+// or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
+import fs from 'node:fs';
+import { now } from './store.mjs';
+
+const DEFAULT_MAX = 8;
+
+export function carryOn(store, chat) {
+  const cfg = store.config();
+  if (cfg.carryOn === false || !chat?.name) return null;
+  const mine = store.read('tasks').filter((t) => t.agent === chat.name && ['claimed', 'rejected'].includes(t.status));
+  if (!mine.length) return null;
+  // Waiting on the founder is a good reason to stop: the answer, not another push, is what is missing.
+  const names = [chat.name, chat.title].filter(Boolean);
+  const asking = store.read('approvals').some((a) => a.status === 'pending' && names.some((n) => String(a.agent || '').includes(n)))
+    || store.read('memory').some((m) => m.kind === 'question' && m.status === 'active' && m.source === chat.name);
+  if (asking) return null;
+  const max = Number.isFinite(cfg.carryOnMax) ? cfg.carryOnMax : DEFAULT_MAX;
+  const key = mine.map((t) => `${t.id}:${t.status}`).join(',');
+  const before = store.read('chats')[chat.id]?.carry;
+  const n = before?.key === key ? before.n : 0;
+  if (n >= max) {
+    if (!before.gaveUp) {
+      store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].carry = { ...before, gaveUp: now() }; });
+      store.log({ agent: 'war-room', event: 'carry_on_gave_up', text: `${chat.name} did not finish ${mine.map((t) => t.id).join(', ')} after ${max} pushes` });
+    }
+    return null;
+  }
+  store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].carry = { key, n: n + 1, at: now() }; });
+  store.log({ agent: 'war-room', event: 'carry_on', text: `${chat.name}: ${mine.map((t) => t.id).join(', ')} (${n + 1}/${max})` });
+  return [
+    `War room: you still hold ${mine.map((t) => `${t.id} "${String(t.title || '').slice(0, 80)}"${t.status === 'rejected' ? ' (sent back)' : ''}`).join(', ')}. Carry on in this chat until its done check passes, then report_done with the evidence.`,
+    'If you need the founder\'s yes or a decision, use request_approval or ask_founder and say what is blocked, then stop. Do not stop for any other reason.',
+    `(carry-on ${n + 1} of ${max})`,
+  ].join('\n');
+}
+
+// ── 做到完：a goal the founder gives one chat, in that chat ──
+// "做到完：add search" (or just 做到完, for the work already under way). Each time the chat means to stop it is sent
+// on, until it says the goal is done (asked once to check that against real evidence), says it waits on the founder,
+// or has used its turns. The founder's next message gives it fresh turns; "唔使做到完" ends it.
+const GOAL = /^\s*做到完(?:\s*[:：]\s*|\s+|$)([\s\S]*)$/;
+const GOAL_OFF = /^\s*(唔使做到完|停止做到完)\s*[。.!！]?\s*$/;
+const DONE = /^\W*目標完成\s*[:：]/m;
+const WAITING = /^\W*等你決定\s*[:：]/m;
+const GOAL_MAX = 20;
+const HOW = 'When every part is done and checked, end your reply with a line "目標完成：" and the evidence. If only the founder can move it on (a yes, a choice, a login), end with a line "等你決定：" and the one thing you need. The goal gives no new permissions: approvals work as always.';
+
+const setGoal = (store, id, goal) => store.update('chats', (chats) => { if (!chats[id]) return; if (goal) chats[id].goal = goal; else delete chats[id].goal; });
+
+// The founder's message, as the chat receives it. Returns a note for the chat, or null.
+export function goalFromPrompt(store, chat, prompt) {
+  const text = String(prompt || '');
+  const has = store.read('chats')[chat.id]?.goal;
+  if (GOAL_OFF.test(text)) {
+    if (!has) return null;
+    setGoal(store, chat.id, null);
+    return 'War room: the founder ended "做到完" for this chat. Stop when your turn is done, as usual.';
+  }
+  const m = text.match(GOAL);
+  if (m) {
+    const words = m[1].trim().slice(0, 2000);
+    setGoal(store, chat.id, { text: words, n: 0, since: now() });
+    store.log({ agent: 'founder', event: 'chat_goal', text: `${chat.title || chat.id}: ${words.slice(0, 200) || '(the work under way)'}` });
+    return `War room: the founder wants this carried through to the end in this chat${words ? '' : ' (the work already under way here)'}. ${HOW}`;
+  }
+  if (has) setGoal(store, chat.id, { ...has, n: 0, checked: false });
+  return null;
+}
+
+// The chat means to stop. Returns what sends it on, or null to let it stop.
+export function goalOnStop(store, chat, said) {
+  const goal = store.read('chats')[chat.id]?.goal;
+  if (!goal || store.config().carryOn === false) return null;
+  const text = String(said || '');
+  if (WAITING.test(text)) return null;
+  const max = Number.isFinite(store.config().goalTurns) ? store.config().goalTurns : GOAL_MAX;
+  const done = DONE.test(text);
+  if (done && goal.checked) {
+    setGoal(store, chat.id, null);
+    store.log({ agent: 'war-room', event: 'chat_goal_done', text: `${chat.title || chat.id} after ${goal.n} pushes` });
+    return null;
+  }
+  if (goal.n >= max) {
+    store.log({ agent: 'war-room', event: 'chat_goal_paused', text: `${chat.title || chat.id}: ${max} pushes used` });
+    return null;
+  }
+  setGoal(store, chat.id, { ...goal, n: goal.n + 1, checked: done });
+  const what = goal.text ? `The founder's goal for this chat: "${goal.text.slice(0, 600)}".` : 'The founder asked for the work under way here to be finished.';
+  return done
+    ? `War room: ${what} You said it is done. Check that once now: go through each part and look at real evidence (run it, test it, open it). Fix what is missing. ${HOW}`
+    : `War room: ${what} It is not finished yet. Carry on with the next step. ${HOW} (${goal.n + 1} of ${max})`;
+}
+
+// What the chat last said: from the hook when it gives it, else from the end of the chat's own record.
+export function lastSaid(input = {}) {
+  if (typeof input.last_assistant_message === 'string') return input.last_assistant_message;
+  try {
+    const size = fs.statSync(input.transcript_path).size;
+    const len = Math.min(size, 400e3);
+    const buf = Buffer.alloc(len);
+    const fd = fs.openSync(input.transcript_path, 'r');
+    try { fs.readSync(fd, buf, 0, len, size - len); } finally { fs.closeSync(fd); }
+    for (const line of buf.toString('utf8').split('\n').reverse()) {
+      let r; try { r = JSON.parse(line); } catch { continue; }
+      if (r.type !== 'assistant' || !Array.isArray(r.message?.content)) continue;
+      const t = r.message.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+      if (t) return t;
+    }
+  } catch {}
+  return '';
+}

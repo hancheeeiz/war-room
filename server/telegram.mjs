@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { goalNews, isNight, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
 import { shortAsk } from './explain.mjs';
 import { pickProject } from './talk.mjs';
@@ -83,7 +84,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
         const key = crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
         if (state.sent[key]) continue;
         if (hold && clock() - (ap.askedMs || clock()) < hold) continue;
-        await send(cfg, ...(({ text, reply_markup }) => [text, { reply_markup }])(askMessage(room, ap, reasonOf(dir, ap.id), key)));
+        await send(cfg, ...(({ text, reply_markup }) => [text, { reply_markup, disable_notification: isNight(clock()) }])(askMessage(room, ap, reasonOf(dir, ap.id), key)));
         state.sent[key] = { dir, id: ap.id };
         changed = true;
       }
@@ -111,7 +112,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       const w = rooms.flatMap((r) => r.project.working);
       const waiting = rooms.reduce((n, r) => n + r.approvals.length, 0);
       return [`【${name}】${waiting ? `${waiting} 樣等你批 · ` : ''}${w.length} 個 chat 做緊`, ...w.slice(0, 6).map((c) => `• ${c.title}${c.doing ? `：${c.doing}` : ''}`)].join('\n');
-    }).join('\n\n') + `\n\n提醒模式：${modeText()}`;
+    }).join('\n\n') + `\n\n提醒模式：${modeText()}${nightHours().from === nightHours().to ? '' : `\n夜晚 ${nightHours().from}:00–${nightHours().to}:00 唔響，照做，朝早一次過講`}`;
   }
 
   function today() {
@@ -135,7 +136,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
   }
 
   // Tell the founder what changed without being asked: a chat that worked a while has stopped, a chat is asking
-  // something, and a short brief every morning. Quiet at night (no sound), and never more than a few lines an hour.
+  // something, and a short brief every morning. At night see night.mjs, and never more than a few lines an hour.
   const hourOf = (ms) => new Date(ms).getHours();
   async function pushNews(cfg) {
     const state = load();
@@ -168,10 +169,31 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     }
     const mins = (ms) => Math.max(1, Math.round(ms / 60e3));
     const lines = [];
+    const night = isNight(t);
+    const kept = [...(state.night || [])]; // for the morning
+    // How each 做到完 ended. One that is being worked on again is old news. At night only what needs the founder is
+    // sent (without a sound); the rest waits for the morning.
+    const ended = goalNews();
+    const top = ended.reduce((n, x) => Math.max(n, x.id), 0);
+    const goalSeen = state.goalSeen ?? top;
+    const goals = [...(state.goals || []), ...ended.filter((x) => x.id > goalSeen)].filter((g) => !live.has(g.chat));
+    const goalsLater = [];
+    for (const g of goals) {
+      delete stopped[g.chat];
+      delete watch[g.chat];
+      if (t - g.at < wait && !night) { goalsLater.push(g); continue; }
+      const head = { done: '🎉', waiting: '🙋', paused: '⏸' }[g.kind];
+      const what = { done: '做完咗', waiting: '要你決定', paused: '做咗好多轉都未完，停低等你睇。喺個 chat 講「繼續」佢就再做' }[g.kind];
+      const line = `${head} 【${g.project}】${g.title} ${what}${g.goal ? `\n目標：${g.goal}` : ''}${g.words ? `\n${g.words}` : ''}`;
+      if (night) kept.push(line);
+      if (!night || g.kind === 'waiting') lines.push(line);
+    }
+    const goalTitles = new Set(goals.map((g) => g.title));
+    for (const [key, w] of Object.entries(waiting)) if (goalTitles.has(w.title)) { delete waiting[key]; asked[key] = t; }
     for (const [id, s] of Object.entries(stopped)) {
       if (t - s.at < wait) continue;
       delete stopped[id];
-      lines.push(`✅ 【${s.project}】${s.title} 停咗${wait ? ` ${mins(t - s.at)} 分鐘` : ''}${s.doing ? `\n最後做咗：${String(s.doing).replace(/^Finished: /, '').slice(0, 140)}` : ''}`);
+      (night ? kept : lines).push(`✅ 【${s.project}】${s.title} 停咗${wait ? ` ${mins(t - s.at)} 分鐘` : ''}${s.doing ? `\n最後做咗：${String(s.doing).replace(/^Finished: /, '').slice(0, 140)}` : ''}`);
     }
     for (const [key, w] of Object.entries(waiting)) {
       if (t - w.since < wait) continue;
@@ -184,9 +206,9 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     const hour = Math.floor(t / 3600e3);
     const sentThisHour = state.hour === hour ? state.hourCount || 0 : 0;
     const out = lines.slice(0, Math.max(0, 6 - sentThisHour));
-    const quiet = hourOf(t) >= 23 || hourOf(t) < 8;
-    write(stateFile(), { ...load(), watch, stopped, askedGroups: asked, waitAsk: waiting, hour, hourCount: sentThisHour + out.length });
-    for (const text of out) await send(cfg, text, { disable_notification: quiet });
+    kept.push(...lines.slice(out.length));
+    write(stateFile(), { ...load(), watch, stopped, askedGroups: asked, waitAsk: waiting, hour, hourCount: sentThisHour + out.length, goalSeen: top, goals: goalsLater, night: [...new Set(kept)].slice(-15) });
+    for (const text of out) await send(cfg, text, { disable_notification: night });
     await maybeBrief(cfg, t);
   }
 
@@ -194,8 +216,13 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
   async function maybeBrief(cfg, t) {
     const at = cfg.briefHour === undefined ? 8 : cfg.briefHour;
     const day = new Date(t).toDateString();
-    if (at === false || load().briefDay === day || hourOf(t) < at || hourOf(t) >= 20) return;
-    write(stateFile(), { ...load(), briefDay: day });
+    const night = load().night || [];
+    if (isNight(t) || load().briefDay === day || hourOf(t) >= 20) return;
+    // With the brief off, only a night that left something to say is worth a message.
+    if (at === false ? !night.length : hourOf(t) < at) return;
+    write(stateFile(), { ...load(), briefDay: day, night: [] });
+    if (night.length) await send(cfg, `🌙 你瞓咗之後：\n\n${night.map((x) => x.slice(0, 420)).join('\n\n')}`);
+    if (at === false) return;
     let advice = '';
     try { advice = await advise(); } catch (e) { console.error(e.message); }
     await send(cfg, ['🌅 早晨', today(), advice].filter(Boolean).join('\n\n'));

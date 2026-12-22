@@ -1,0 +1,115 @@
+// Fewer needless asks. The guard's rules read a command as text, so searching for the words "firebase deploy" looked
+// like a deploy. Each helper here answers one narrow question, and only when the command is plain enough to be sure;
+// anything it cannot read for certain is left as it was, so the founder is asked as before.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// ── Searching is not doing ───────────────────────────
+// Blanks the quoted words given to grep and rg. Reads the quotes one character at a time; here-documents, comments,
+// command substitution and other forms that could hide where a quote ends are not touched.
+const SEARCH = /^(grep|egrep|fgrep|rg)$/;
+export function dropSearchWords(command) {
+  const s = String(command);
+  if (/<<|`|\$\(|\$'|<\(|>\(|\(\s*\)|\b(function|alias|eval)\b|(^|\s)#/.test(s)) return s;
+  let out = '';
+  let word = '';
+  let first = null; // the program this part of the command runs
+  const endWord = () => { if (word && first === null && !/^\w+=/.test(word)) first = word; word = ''; };
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (c === '\\') { out += s.slice(i, i + 2); word += s.slice(i, i + 2); i += 1; continue; }
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < s.length && s[j] !== c) j += c === '"' && s[j] === '\\' ? 2 : 1;
+      if (j >= s.length) return s; // a quote that never ends
+      const whole = s.slice(i, j + 1);
+      out += SEARCH.test(first || '') && !word ? `${c}${c}` : whole;
+      word += whole;
+      i = j;
+      continue;
+    }
+    if (/[|;&\n(){}]/.test(c)) { endWord(); first = null; out += c; continue; }
+    if (/\s/.test(c)) { endWord(); out += c; continue; }
+    word += c;
+    out += c;
+  }
+  return out;
+}
+
+// "import subprocess" alone starts nothing; only its use does.
+export function dropUnusedImport(command) {
+  const rest = String(command).replace(/^[ \t]*import[ \t]+((?:\w+[ \t]*,[ \t]*)*)subprocess((?:[ \t]*,[ \t]*\w+)*)[ \t]*$/gm, '');
+  return /subprocess/.test(rest) ? String(command) : rest;
+}
+
+// S=/private/tmp/x; rm -rf $S/shots → the folder is known, so it can be judged. Only a name set once, to plain
+// words, as a step of its own, in a command with no conditions, loops or other ways to change it.
+export function fillPlainNames(command) {
+  const s = String(command);
+  if (/<<|`|\$\(|\$'|\b(if|then|else|for|while|until|case|function|eval|read|unset|source|declare|local|export|readonly|printf\s+-v)\b/.test(s)) return s;
+  let out = s;
+  for (const m of s.matchAll(/(?:^|[;\n])[ \t]*([A-Za-z_]\w*)=(?:"([\w./@ -]+)"|'([\w./@ -]+)'|([\w./@-]+))[ \t]*(?=[;\n]|&&)/g)) {
+    const name = m[1];
+    const value = m[2] ?? m[3] ?? m[4];
+    if ((s.match(new RegExp(`(?<![\\w$])(?<!\\$\\{)${name}(?!\\w)`, 'g')) || []).length !== 1 || /\s/.test(value)) continue;
+    out = out.replace(new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, 'g'), () => value);
+  }
+  return out;
+}
+
+// ── A push that only keeps work on its own branch ────
+// Any branch that sounds like one that ships asks, and so does every form of push that is not plain.
+const SHIPS = /(^|[/._-])(main|master|trunk|prod|production|live|release|releases|deploy|staging|stage|beta|testflight|appstore|store|hotfix|gh-pages|pages|v?\d+\.\d+)([/._-]|\d|$)/i;
+const PUSH = /^git(?:\s+-C\s+(?:"([^"$`]+)"|'([^']+)'|([^\s"'$`]+)))?\s+push((?:\s+(?:-u|-q|--set-upstream|--quiet|--progress|--porcelain))*)(?:\s+origin(?:\s+([\w][\w./-]*))?)?((?:\s+(?:-u|-q|--quiet))*)$/;
+const git = (dir, args) => { try { return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim(); } catch { return ''; } };
+
+export function branchPushOnly(command, cwd) {
+  const s = String(command);
+  const pushes = (s.match(/\bgit\b[^|;&\n]*?\bpush\b/g) || []).length;
+  if (!pushes || /<<|`|\bGIT_\w+=|\bgit\s+(config|remote|checkout|switch|branch|symbolic-ref)\b|\bgit\s+-c\b/.test(s)) return false;
+  let dir = path.resolve(cwd || process.cwd());
+  let fine = 0;
+  for (const raw of s.replace(/\s\d?>&\d|\s\d?>\s*\/dev\/null/g, '').split(/&&|\|\||[;|\n]/)) {
+    const seg = raw.trim();
+    const cd = seg.match(/^cd\s+(?:"([^"$`]+)"|'([^']+)'|([^\s"'$`]+))$/);
+    if (cd) { dir = path.resolve(dir, (cd[1] || cd[2] || cd[3]).replace(/^~(?=\/|$)/, os.homedir())); continue; }
+    if (/^cd\b/.test(seg)) return false;
+    const m = seg.match(PUSH);
+    if (!m) continue;
+    const at = path.resolve(dir, (m[1] || m[2] || m[3] || '.').replace(/^~(?=\/|$)/, os.homedir()));
+    const here = git(at, ['symbolic-ref', '--short', 'HEAD']);
+    const named = m[5] && m[5] !== 'HEAD' ? m[5].replace(/^refs\/heads\//, '') : null;
+    const branch = named || here;
+    if (!branch || SHIPS.test(branch)) return false;
+    // A bare "git push" may be set to go to another branch, or several.
+    if (!named) {
+      const to = git(at, ['rev-parse', '--abbrev-ref', '@{push}']);
+      if (!m[5] && to !== `origin/${branch}`) return false;
+    }
+    if (git(at, ['config', '--get-regexp', '^remote\\.origin\\.(push|mirror|pushurl)$'])) return false;
+    // The branch GitHub calls the default one, whatever its name.
+    if (git(at, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']) === `origin/${branch}`) return false;
+    if (git(at, ['tag', '-l', branch])) return false;
+    fine += 1;
+  }
+  return fine === pushes;
+}
+
+// ── A delete that can be undone ──────────────────────
+// Every item is known, inside one git project (never the project itself, git's own folder, the war room or a secret),
+// and small enough for the copy kept first. The caller must see that the copy was really made.
+export const UNDO_MAX_BYTES = 50 * 1024 * 1024;
+export function undoable(items) {
+  if (!items?.length || items.some((x) => !['file', 'folder'].includes(x.kind) || x.atLeast)) return false;
+  if (items.reduce((n, x) => n + (x.bytes || 0), 0) > UNDO_MAX_BYTES) return false;
+  return items.every((x) => {
+    let real;
+    try { real = path.join(fs.realpathSync(path.dirname(x.path)), path.basename(x.path)); } catch { return false; }
+    if (/(^|\/)(\.git|\.warroom|\.claude|\.ssh|\.config)(\/|$)|(^|\/)\.env|\.(pem|p8|p12|key)$/.test(real)) return false;
+    if (fs.existsSync(path.join(real, '.git')) || fs.existsSync(path.join(real, '.warroom'))) return false;
+    const top = git(path.dirname(real), ['rev-parse', '--show-toplevel']);
+    return !!top && top !== os.homedir() && real !== top && real.startsWith(`${top}/`);
+  });
+}

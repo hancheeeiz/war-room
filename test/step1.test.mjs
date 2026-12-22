@@ -26,7 +26,7 @@ const project = () => {
   const store = new Store(path.join(dir, '.warroom'));
   store.init({ project: 'Demo' });
   const cfg = path.join(store.root, 'config.json');
-  fs.writeFileSync(cfg, JSON.stringify({ ...store.config(), approveIn: 'page' }));
+  fs.writeFileSync(cfg, JSON.stringify({ ...store.config(), approveIn: 'page', undoableDeletes: false }));
   fs.mkdirSync(path.join(dir, 'src'));
   fs.writeFileSync(path.join(dir, 'src', 'a.txt'), 'keep me');
   fs.mkdirSync(path.join(dir, 'docs'));

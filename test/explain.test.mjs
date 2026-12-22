@@ -9,7 +9,7 @@ const guardAsk = (command, about) => {
 };
 
 test('a long command is titled in plain words, with the line that made the guard ask', () => {
-  const command = 'cd "/a/b"\nS=/tmp/x; rm -rf "$S/frames"\nnode render.mjs\ngit push origin main';
+  const command = 'cd "/a/b"\nS=~/x; rm -rf "$S/frames"\nnode render.mjs\ngit push origin main';
   const e = explainApproval(guardAsk(command, 'Rebuild the demo and upload it'));
   assert.equal(e.title, 'Upload code to GitHub + Delete files or data');
   assert.equal(e.says, 'Rebuild the demo and upload it');

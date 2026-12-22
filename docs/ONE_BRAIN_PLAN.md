@@ -7,6 +7,37 @@ would, in six steps. Each step is one branch and one pull request, and each is u
 This file is the brief for whoever builds a step. Read it whole before starting one. It was agreed with the
 founder on 2026-12-21. Where it says "open", the founder has not decided yet: ask, do not guess.
 
+## Where it stands (v0.36.0, 2026-12-22)
+
+The sections after this one are the plan as it was agreed. This one says what became of it. How each thing works and
+how to switch it off is in the README under "New in v0.36".
+
+| Step | Built | Left out or different, and why |
+|---|---|---|
+| 1. Quieter | The four cases, the delete chooser, a copy before a delete with `war-room undo`, one ask with a count, a push before a request expires, the phone page, and (v0.36) a request that names everything it does. | The Allow box in a chat still names only the first thing a command does. "A week of normal work" was never measured. |
+| 2. Clear to read | Today and Projects with live numbers, one line on what each chat does, chats under their milestone, late dates of every goal, updates without a reload. | The sentence on top of Today is counted, not written by a model: it is always true and costs nothing. A chat is tied to a milestone only by the task it holds; no model guesses one. |
+| 3. One brain | One folder with the profile, shared memory, rules for all projects, a card for each project, ways of working and models; memory found across folders and projects; files that survive a cut-off write. | Priorities are what the founder writes in the profile, not a list of their own. The ask policy lives in the guard's code and not in the folder, where a chat could change it. |
+| 4. Talk | One thread on the page, in Telegram and on the project's own page; one message sorted into several things; answers and buttons that go to the chat that asked; pictures and files both ways; reminders said in words. | The page only shows files, it takes none. Telegram's voice notes are not listened to. Repeating reminders are not built: only the next one is set. |
+| 5. Works by itself | Work from the phone runs until it is tested; a second pair of eyes; stop after three failed tries; strong model for the third try; the commander and named chats wake for the team; the morning brief with dates, stuck tasks and failing jobs; word of turns that broke off. | A failing scheduled job is told, never started again: War Room only reads the Claude app's list of jobs. War Room sees that a second pair of eyes ran, not that its verdict was passed on truthfully. |
+| 6. Learns | Ways of working, each with the founder's yes; memory that can be seen, corrected and taken out; old entries archived, a cap on what is shared. | The usage log is written, but nothing reads it yet, so no cheaper model is ever proposed. |
+
+Decided along the way:
+
+- **The top model is never used by itself, and nothing asks for it.** The plan had a task that fails at strong ask
+  once for the top tier. The third failed try stops the work and tells the founder instead, which is one question less.
+- **A plain push of a work branch to `origin` does not ask** (v0.32). A push to the default branch, or to one whose
+  name sounds like it ships, still does. Folders a build makes again do not count as deleting.
+
+Known, and not solved:
+
+- Waking a chat, after a yes, an answer or a broken turn, needs the Claude app open with that chat loaded. Waking one
+  after a usage limit has not been proven in the real app.
+- v0.36 was built and tested without a real Telegram bot, phone or model run.
+- The project's own page (port 4818) has no key for programs on this Mac. The phone page has one.
+- A chat that stops still sends its line each time. It makes no sound, but there are as many as before.
+
+Not started: life features (calendar, email), the move to the cloud and the phone app.
+
 ## Words
 
 - **Brain**: one per founder, on their Mac. It holds what is true across projects: who the founder is, every
@@ -42,7 +73,7 @@ A needless "approve" prompt is a bug. The guard asks in four cases and in no oth
 Everything else that stays on the computer runs without asking, and the brain takes a snapshot first when the
 action cannot be undone by git, so the founder can roll it back.
 
-Open, to confirm with the founder:
+Open when this was written; what the guard does now is under "Where it stands":
 
 1. Folders that a build makes again (`out`, `dist`, `node_modules`, temp folders) do not count as deleting.
 2. `git push` to the founder's own repository counts as leaving the computer: it asks unless a standing yes

@@ -1026,8 +1026,10 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const words = (m) => typed(m, cfg.chatId);
     const open = (m) => words(m) || (String(m?.from?.id) === String(cfg.chatId) && (m.media_group_id || (fromOthers(m, cfg.chatId) && all.some((u) => words(u.message)))));
     for (let i = 0; i < 10 && open(all.at(-1)?.message); i += 1) {
-      const after = all.at(-1).update_id;
-      const more = (await api(cfg.token, 'getUpdates', { offset: after + 1, timeout: 1, allowed_updates: UPDATES }).catch(() => [])).filter((u) => u.update_id > after);
+      const { update_id: after, message } = all.at(-1);
+      // Asked for from the first one again: a higher number would tell Telegram to forget what is not handled yet.
+      if (Math.abs(clock() / 1000 - message.date) < TOGETHER) await sleep(1000);
+      const more = (await api(cfg.token, 'getUpdates', { offset: all[0].update_id, timeout: 0, allowed_updates: UPDATES }).catch(() => [])).filter((u) => u.update_id > after);
       if (!more.length) break;
       all.push(...more);
     }

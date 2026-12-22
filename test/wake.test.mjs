@@ -237,7 +237,7 @@ test('a yes sends on the goal that waited for it', async () => {
   const waiting = waitForYes(store, cooking, fast);
   resolveApproval(store, { id: ap.id, yes: true });
   assert.match(await waiting, /said yes/);
-  assert.deepEqual([store.read('chats')[ID].goal.n, store.read('chats')[ID].goal.rest], [3, undefined]);
+  assert.deepEqual([store.read('chats')[ID].goal.n, store.read('chats')[ID].goal.rest], [0, undefined], 'with fresh turns, as their words give');
 });
 
 test('a yes during a usage limit is kept until the chat can use it, or told as run out', async () => {

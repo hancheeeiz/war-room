@@ -15,7 +15,7 @@ fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 const { Store } = await import('../server/store.mjs');
 const { leftOver, locate, widen, readParts, refusedParts, memoryLines, projectNamed } = await import('../server/sort.mjs');
 const { pickUpLost, sayTo, say, thread } = await import('../server/hub.mjs');
-const { addToThread, readThread } = await import('../server/talk.mjs');
+const { addToThread, readThread, thoughtOver } = await import('../server/talk.mjs');
 const { runApi, useRunner } = await import('../server/secretary.mjs');
 const { callTool, saysSecret } = await import('../server/tools.mjs');
 const { keepLoose, looseThoughts, registerProject, sharedMemory } = await import('../server/brain.mjs');
@@ -155,6 +155,32 @@ test('what the secretary was still thinking about when War Room stopped reaches 
   think(JSON.stringify({ reply: '明白。', parts: [] }));
   await until(() => readThread().at(-1).text.startsWith('明白'));
   assert.ok(!readThread().some((e) => e.thinking), `nothing left thinking (${old.id})`);
+});
+
+test('work is handed over once, also when the Mac slept while the secretary was thinking', async () => {
+  let think;
+  let fail;
+  const slow = () => { think = null; useRunner(() => new Promise((r, no) => { think = r; fail = no; })); };
+  const heardOf = (words) => founder(shop).filter((m) => m.words === words).length;
+  slow();
+  say('Shop: 換個 logo');
+  await until(() => think);
+  pickUpLost(Date.now() + 5 * 3600e3);
+  assert.equal(heardOf('換個 logo'), 0, 'this process is still asking');
+  think(JSON.stringify({ reply: '明白。', parts: [{ kind: 'do', project: 'Shop', words: '換個 logo' }] }));
+  await until(() => heardOf('換個 logo'));
+  // Another process took it for lost: what the secretary says then, or that it cannot say it, hands nothing over again.
+  for (const [words, end] of [['改個底色', () => think(JSON.stringify({ reply: '明白。', parts: [{ kind: 'do', project: 'Shop', words: '改個底色' }] }))], ['加個箭咀', () => fail(new Error('slow'))]]) {
+    slow();
+    say(`Shop: ${words}`);
+    await until(() => think);
+    const mine = readThread().at(-1);
+    assert.equal(thoughtOver(mine.id), true);
+    const n = readThread().length;
+    end();
+    await later(40);
+    assert.deepEqual([heardOf(words), readThread().length], [0, n], words);
+  }
 });
 
 test('it looks in memory once more when it needs to', async () => {

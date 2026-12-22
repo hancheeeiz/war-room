@@ -198,9 +198,9 @@ What v0.36 added to all of this has its own part: [New in v0.36](#new-in-v036).
 **Carry on until done (v0.30).** In any chat of the project, type `做到完：` and the goal (or only `做到完` for the work under way). Each time that chat means to stop, it is sent on in the same conversation, until one of these is true:
 
 - it is done, and that was tested: it runs the project's checks, fixes what fails and runs them again, and somebody else tried the result (see [New in v0.36](#new-in-v036));
-- it is left with one thing only you can do. Between options it picks itself, from what you said, the memory and what you chose before, and lists its choices with their source at the end, guesses marked;
+- it is left with one thing only you can do (when the rest is done, the same message says so). Between options it picks itself, from what you said, the memory and what you chose before, and lists its choices with their source at the end, guesses marked;
 - it waits for another chat that really is at work;
-- it used up its turns: 20 by day, 60 at night (`goalTurns`), or 7 in a row with nothing done in between. Your next message gives it new ones.
+- it used up its turns: 20 by day, 60 at night (`goalTurns`), or 7 in a row with nothing done in between. Your next message, or the yes it waited for, gives it new ones.
 
 `唔使做到完` ends it. It gives no new permissions, and it works while the Claude app is open. Also, a chat that holds a task it took (claimed, or sent back) and meant to stop is told, in the same chat, to carry on. It may stop when it reports the task, waits on your yes or a question, or after 8 pushes on the same task (`carryOnMax`), and then you are told. Only chats with a war-room name (`name_chat`) and a task are pushed so. Off for both: `"carryOn": false`. The war room's log shows `carry_on` and `carry_on_gave_up`.
 
@@ -258,7 +258,7 @@ Nothing here gives a chat new permissions. Switches go in the project's `.warroo
 
 ### Work from the phone runs until it works
 
-What you write in *對話* or Telegram for a project's commander chat runs as a `做到完`, and its closing words come back as the one reply. A question ends with its answer; a chat that changes nothing and hands nothing out is sent on 4 times at most. `⏹ 停` stands beside such a chat on the page and under *做緊乜* in Telegram (or write `唔使做到完`): it finishes the step it is on and stops. When its turns are used up you get *繼續* and *停*. You are told once, by day only, when nobody picked up your words for 45 minutes, and when a goal waits for others while nobody works.
+What you write in *對話* or Telegram for a project's commander chat runs as a `做到完`, and its closing words come back as the one reply. A question ends with its answer; a chat that changes nothing and hands nothing out is sent on 4 times at most. `⏹ 停` stands beside such a chat on the page and under *做緊乜* in Telegram (or write `唔使做到完`, or only `停` while a job runs in that project): it finishes the step it is on and stops. When its turns are used up you get *繼續* and *停*. You are told once, by day only, when nobody picked up your words for 45 minutes, and each time a goal waits for others while nobody works. Time the Mac slept does not count.
 
 What it costs, in model runs with the secretary's: a question 2 or 3, a small fix 3 (2 before v0.36), a fix where the second check finds something about 6, work handed to one team member about 5. A commander started in the background still works in one go, without this.
 

@@ -104,7 +104,7 @@ export function carryOn(store, chat, { row = 0 } = {}) {
 // Work the founder gives from the phone or the page runs the same way (goalFromMessages).
 // On the chat's record: goal { text, n: pushes used, since, sinceMs, checked: it said "done" once, asks: times its
 // "done" was sent back for a test or a helper, edited: it changed files, phone: it began with words from the phone,
-// msgIds: those messages, rest: why the chat may lie still ('founder' | 'others' | 'paused') }.
+// msgIds: those messages, rest: why the chat may lie still ('founder' | 'others' | 'paused'), restMs: since when }.
 const GOAL = /^\s*做到完(?:\s*[:：]\s*|\s+|$)([\s\S]*)$/;
 const GOAL_OFF = /^\s*(唔使做到完|停止做到完)\s*[。.!！]?\s*$/;
 // The lines that say how it ended, at the start of a line: marks may stand before the words (- ** > ✅), no letter or
@@ -233,6 +233,7 @@ export function goalFromPrompt(store, chat, prompt) {
   if (GOAL_OFF.test(text)) return endGoal(store, chat) && 'War room: the founder ended "做到完" for this chat. Stop when your turn is done, as usual.';
   const has = store.read('chats')[chat.id]?.goal;
   const m = text.match(GOAL);
+  if (store.config().carryOn === false) return m && 'War room: "做到完" is switched off in this project ("carryOn": false), so nothing sends you on after you stop. Do the work as usual, and say in your reply, in one short line of Traditional Chinese, that 做到完 is off here.';
   if (m) {
     const words = m[1].trim().slice(0, 2000);
     // What they gave from the phone and is not done yet stays part of it.
@@ -270,7 +271,9 @@ export function goalFromMessages(store, chat, msgs) {
 export function goalOnStop(store, chat, said, look, at = Date.now()) {
   const cfg = store.config();
   const goal = store.read('chats')[chat.id]?.goal;
-  if (!goal || cfg.carryOn === false) return null;
+  if (!goal) return null;
+  // Switched off since: nothing would ever end it.
+  if (cfg.carryOn === false) { setGoal(store, chat.id, null); return null; }
   const text = String(said || '');
   const night = isNight(at);
   const { edited: changed = false, tested = true, checked = false, helped = false, row = 0 } = look || {};
@@ -278,17 +281,20 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   const worked = edited || handedOut(store, chat, goal).length > 0;
   const open = store.read('messages').filter(stillOpen(goal)).map((m) => m.id);
   // How it ended, for the founder's phone: the part of the chat's own words that says so.
-  const ending = (mark, most = 300) => {
-    const words = text.slice(text.search(mark)).replace(mark, '').replace(/^[\s*_]+/, '');
+  // until: the line where the next such part begins.
+  const ending = (mark, most = 300, until) => {
+    const all = text.slice(text.search(mark)).replace(mark, '').replace(/^[\s*_]+/, '');
+    const words = until?.test(all) ? all.slice(0, all.search(until)) : all;
     return SECRET.test(words) || KEYS.test(words) ? '' : words.trim().slice(0, most);
   };
   // 'silent': nothing for the founder to read; Telegram then does not say "it stopped" either.
-  const news = (kind, words = '') => { try { addGoalNews({ kind, dir: path.dirname(store.root), chat: chat.id, title: chat.title || 'chat', project: projectName(store), goal: goal.text.slice(0, 120), since: goalSince(goal), words, at }); } catch {} };
-  const rest = (why) => { keepGoal(store, chat.id, { ...goal, rest: why, ...(edited && { edited }) }); return null; };
+  const news = (kind, words = '', did = '') => { try { addGoalNews({ kind, dir: path.dirname(store.root), chat: chat.id, title: chat.title || 'chat', project: projectName(store), goal: goal.text.slice(0, 120), since: goalSince(goal), words, ...(did && { did }), at }); } catch {} };
+  const rest = (why) => { keepGoal(store, chat.id, { ...goal, rest: why, restMs: at, ...(edited && { edited }) }); return null; };
   const end = (how) => { setGoal(store, chat.id, null); store.log({ agent: 'war-room', event: 'chat_goal_done', text: `${chat.title || chat.id} ${how}` }); return null; };
 
   const done = DONE.test(text);
-  if (!done && WAITING.test(text)) { news('waiting', ending(WAITING)); return rest('founder'); }
+  const waits = WAITING.test(text);
+  if (!done && waits) { news('waiting', ending(WAITING)); return rest('founder'); }
   // It waits for the founder, and it was the team or War Room that woke it: it still waits.
   if (!done && ['founder', 'paused'].includes(goal.rest)) return null;
   const most = Number.isFinite(cfg.goalTurns) ? cfg.goalTurns : night ? GOAL_MAX_NIGHT : GOAL_MAX;
@@ -307,8 +313,10 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   const unseen = done && second && !checked && !(asks && helped);
   const missing = [untested && '未見有測試', unseen && '未經第二個 chat 檢查'].filter(Boolean);
   if (done && (missing.length ? second && (asks >= MAX_ASKS || spent) : second || goal.checked)) {
-    end(`after ${goal.n} pushes${missing.length ? `, without ${[untested && 'a test', unseen && 'a second check'].filter(Boolean).join(' and ')} since its last change` : ''}`);
     const but = missing.length ? `\n（最後改動之後，${missing.join('，亦')}）` : '';
+    // Done, but something is left that only the founder can do or choose: it is not over, and one message says both.
+    if (waits) { news('waiting', ending(WAITING, 300, DONE), `${ending(DONE, 300, WAITING)}${but}`.trim()); return rest('founder'); }
+    end(`after ${goal.n} pushes${missing.length ? `, without ${[untested && 'a test', unseen && 'a second check'].filter(Boolean).join(' and ')} since its last change` : ''}`);
     // What came from the phone gets this as its reply. The reply and the goal's own news would say the same thing twice.
     const replied = closeMessages(store, goal, 'war-room', `做完咗：${ending(DONE, 1200) || '詳情喺電腦嗰個 chat 睇。'}${but}`);
     news(replied ? 'silent' : 'done', `${ending(DONE)}${but}`.trim());

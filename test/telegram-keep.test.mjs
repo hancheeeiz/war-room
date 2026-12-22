@@ -173,6 +173,28 @@ test('a chat that stopped is told with its own last words and the next step of t
   assert.equal(p.texts().at(-1), '✅ 【Forge】Builder 停咗\n最後做咗：Editing page.js');
 });
 
+test('after the Mac slept, a chat that was at work is not said to have stopped before it had time to go on', async (t) => {
+  const p = await phone(t);
+  const go = async (ms, working = []) => { p.working = working; p.at += ms; await p.round(); };
+  const builder = [{ id: 'c1', title: 'Builder', doing: 'Editing page.js' }];
+  await go(0, builder);
+  await go(200e3, builder);
+  await go(3 * 3600e3);
+  await go(60e3);
+  await go(60e3, builder); // it went on
+  assert.ok(!p.texts().some((x) => x.includes('停咗')));
+  await go(30e3);
+  assert.equal(p.texts().filter((x) => x.includes('Builder 停咗')).length, 1, 'then it stopped as any other');
+  // One that does not come back is said, ten minutes later.
+  await go(0, builder);
+  await go(200e3, builder);
+  await go(3 * 3600e3);
+  await go(9 * 60e3);
+  assert.equal(p.texts().filter((x) => x.includes('Builder 停咗')).length, 1);
+  await go(2 * 60e3);
+  assert.equal(p.texts().filter((x) => x.includes('Builder 停咗')).length, 2);
+});
+
 test('what needs the founder is never held back by the hourly limit; the rest is', async (t) => {
   const p = await phone(t);
   for (let i = 1; i <= 8; i += 1) tell(`line ${i}`, { project: 'Forge' });

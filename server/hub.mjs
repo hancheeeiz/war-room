@@ -25,7 +25,7 @@ import { PAGE } from './hubpage.mjs';
 import { CARD_MOST, PROFILE_CAP, RULE_MOST, addBrainRule, brainRules, keepLoose, knownProjects, looseThoughts, placeLoose, profile, projectName, rememberEverywhere, saidByFounder, sharedMemory, writeCard, writeProfile } from './brain.mjs';
 import { KIND_NAME, allMemory, bringBack, isRule, memoryAt, memoryList, setMemory } from './memory.mjs';
 import { FROM_FOUNDER, REPLACEABLE, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
-import { answerChat, answerQuestion, answerStuck, decideGoal, stopGoal, waitingFor } from './answers.mjs';
+import { STOP, answerChat, answerQuestion, answerStuck, decideGoal, stopGoal, waitingFor } from './answers.mjs';
 import { whenText } from './broke.mjs';
 import { endsGoal, tellsBreak } from './carryon.mjs';
 import { commanderReach } from './wake.mjs';
@@ -204,13 +204,18 @@ export function stopChat({ dir, id, since }) {
 
 // "唔使做到完" from the phone or the page: what they gave this project from there; only when there is none of that, also
 // what they typed in its chats. Words still on their way are handed over, but no longer carried on until done.
+const onItsWay = (m) => m.open && m.goal && !m.deliveredTo?.length;
+// "停" by itself means the same while a job runs there or is on its way. As a reply to something it may be an answer to
+// that, so then only the plain word counts.
+const meansStop = (room, said, re) => STOP.test(said) && (!re || /停|stop/i.test(said))
+  && (room.dirs || [room.dir]).map(storeOf).some((s) => Object.values(s.read('chats')).some((c) => c.goal) || s.read('messages').some(onItsWay));
 function stopAll(room) {
   const lines = [];
   const stores = (room.dirs || [room.dir]).map(storeOf);
   const on = stores.flatMap((store) => Object.values(store.read('chats')).filter((c) => c.goal).map((c) => ({ store, c })));
   const phone = on.filter(({ c }) => c.goal.phone);
   for (const { store, c } of phone.length ? phone : on) lines.push(`「${short(c.title || c.name || '一個 chat')}」：${stopGoal(store, c.id)}`);
-  const coming = stores.reduce((n, store) => n + store.update('messages', (all) => { const them = all.filter((m) => m.open && m.goal && !m.deliveredTo?.length); for (const m of them) delete m.goal; return them.length; }), 0);
+  const coming = stores.reduce((n, store) => n + store.update('messages', (all) => { const them = all.filter(onItsWay); for (const m of them) delete m.goal; return them.length; }), 0);
   if (coming) lines.push(`仲未送到嗰 ${coming} 句會照送，但做一轉就算。`);
   return `【${room.name}】${lines.join('\n') || '而家冇 chat 做緊「做到完」，冇嘢要停。'}`;
 }
@@ -464,6 +469,7 @@ function placeEarlier(move, list, said, only) {
   return parts;
 }
 
+const inFlight = new Set(); // the messages this process is asking the secretary about now
 // Once the words are handed over, a note about it that cannot be saved must not make the founder say them again.
 const quietly = (fn) => { try { fn(); } catch (e) { console.error(e.message); } };
 
@@ -479,7 +485,7 @@ export function sayTo(room, said, { sure = false, named = sure, files = [], re =
     addToThread({ from: 'it', kind: 'ack', project: room.name, text });
     return text;
   }
-  if (endsGoal(said)) {
+  if (endsGoal(said) || meansStop(room, said, re)) {
     const text = stopAll(room);
     quietly(() => addToThread({ from: 'me', kind: 'say', project: room.name, text: words }, { from: 'it', kind: 'ack', project: room.name, text }));
     return text;
@@ -509,8 +515,13 @@ export function sayTo(room, said, { sure = false, named = sure, files = [], re =
   };
   let done = null;
   let answered = null;
+  // False when another War Room took it for lost meanwhile (pickUpLost): it was handed over, and is not once more. When
+  // that cannot be seen, it is ours.
+  let ours = false;
+  const take = () => { try { ours ||= thoughtOver(mine.id) || !readThread().some((e) => e.id === mine.id); } catch (e) { console.error(e.message); ours = true; } return ours; };
+  inFlight.add(mine.id);
   ask(question).then((answer) => {
-    quietly(() => thoughtOver(mine.id));
+    if (!take()) return;
     const only = sure ? here : null;
     const parts = readParts(answer.parts, words, list, { only, usual: here });
     const earlier = placeEarlier(answer.move, list, words, only);
@@ -535,12 +546,12 @@ export function sayTo(room, said, { sure = false, named = sure, files = [], re =
     addToThread({ from: 'it', kind: 'reply', ...answered });
   }).catch((e) => {
     console.error(e.message);
-    quietly(() => thoughtOver(mine.id));
+    if (!take()) return;
     // Work that was already handed over is never handed over twice: then only the note of it is written again.
     let text = answered?.text || done?.lines.join('\n\n');
     if (!text) try { text = `秘書答唔到。${whole()}`; } catch (e2) { console.error(e2.message); text = '⚠️ 秘書答唔到，亦未交到俾大佬，請再講一次。'; }
     quietly(() => addToThread({ from: 'it', kind: 'reply', project: answered?.project || here.name, text }));
-  });
+  }).finally(() => inFlight.delete(mine.id));
   return '';
 }
 
@@ -549,7 +560,8 @@ export function sayTo(room, said, { sure = false, named = sure, files = [], re =
 const THOUGHT_MOST = 3600e3; // the number of a gone process may belong to another program by now
 export function pickUpLost(nowMs = Date.now()) {
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-  for (const e of readThread().filter((x) => x.thinking && (!alive(x.thinking) || nowMs - x.at > THOUGHT_MOST))) {
+  // What this very process is still asking about is not lost, however long ago it was: the Mac may have slept.
+  for (const e of readThread().filter((x) => x.thinking && !(x.thinking === process.pid && inFlight.has(x.id)) && (!alive(x.thinking) || nowMs - x.at > THOUGHT_MOST))) {
     if (!thoughtOver(e.id)) continue;
     const words = short(e.text);
     let text = `⚠️ War Room 重開過，「${words}」嗰句未交俾任何人。仲要嘅話，請再講一次。`;

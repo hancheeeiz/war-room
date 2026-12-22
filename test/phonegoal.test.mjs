@@ -19,9 +19,9 @@ const { Store, now } = await import('../server/store.mjs');
 const { callTool, founderSays } = await import('../server/tools.mjs');
 const { registerProject } = await import('../server/brain.mjs');
 const { goalNews } = await import('../server/night.mjs');
-const { overview, say, stopChat, thread } = await import('../server/hub.mjs');
-const { answerChat, waitingFor } = await import('../server/answers.mjs');
-const { carryOn, goalFromMessages, goalFromPrompt, goalOnStop } = await import('../server/carryon.mjs');
+const { overview, say, sayTo, stopChat, thread } = await import('../server/hub.mjs');
+const { answerChat, askedBefore, waitingFor } = await import('../server/answers.mjs');
+const { backToGoal, carryOn,goalFromMessages, goalFromPrompt, goalOnStop } = await import('../server/carryon.mjs');
 const { chatList, chatReach, takeMessages, undelivered } = await import('../server/chats.mjs');
 const { waitForYes } = await import('../server/wake.mjs');
 const { chase, round } = await import('../server/rounds.mjs');
@@ -286,6 +286,30 @@ test('"唔使做到完" from the phone does the same for the project spoken of l
   assert.equal(store.read('messages').length, 2, 'never handed over as work');
 });
 
+test('「停」 alone stops the job that runs there, and is ordinary words when none does', () => {
+  const { store } = room('Halt');
+  say('Halt: 加個搜尋');
+  take(store);
+  set(store, CMD, { state: 'working', lastMs: Date.now() });
+  say('Halt: 仲有個 footer');
+  assert.match(say('停'), /^【Halt】「Boss」：叫咗佢停。[\s\S]*1 句會照送/);
+  assert.equal(rec(store).goal, undefined);
+  assert.ok(!store.read('messages').some((m) => m.words === '停'), 'not handed over as work');
+  take(store);
+  const n = store.read('messages').length;
+  say('停');
+  assert.equal(store.read('messages').length, n + 1, 'nothing to stop: it goes to the commander as before');
+  // A job of several words, and an answer to something else, are no stop.
+  take(store);
+  say('Halt: 停咗首頁個動畫');
+  assert.equal(store.read('messages').at(-1).words, '停咗首頁個動畫');
+  const [here] = overview().filter((r) => r.name === 'Halt');
+  sayTo(here, '唔做', { sure: true, re: '💡 有個新做法' });
+  assert.equal(store.read('messages').at(-1).words, '唔做');
+  assert.ok(rec(store).goal);
+  assert.match(sayTo(here, 'Stop!', { sure: true, re: '✅ 停咗' }), /「Boss」/);
+});
+
 test('used up its turns: it waits for an answer, and a "go on" reaches that chat', async () => {
   const { store } = room('Turns');
   const site = { id: B, title: 'Website' };
@@ -305,6 +329,89 @@ test('used up its turns: it waits for an answer, and a "go on" reaches that chat
   assert.match(answerChat(store, B, '停'), /停咗/);
   assert.equal(rec(store, B).goal, undefined);
   assert.equal(waitingFor(store, { chats: chatList(store), project: 'Turns' }).waiting.length, 0);
+});
+
+test('done, and still something only the founder can choose: it waits, and one message says both', () => {
+  const { store } = room('Both');
+  say('Both: 加個搜尋');
+  take(store);
+  assert.equal(stops(store, '搞掂。\n\n目標完成：搜尋用得，12 個測試過\n\n**等你決定：** 要唔要上線？', CHECKED), null);
+  assert.equal(rec(store).goal.rest, 'founder');
+  assert.ok(store.read('messages')[0].open, 'not closed as done');
+  assert.deepEqual(texts('Both'), ['🙋 【Both】Boss 要你決定\n目標：加個搜尋\n要唔要上線？\n佢話做完咗：搜尋用得，12 個測試過']);
+  // The other way round, and with nothing to choose after all.
+  take(store);
+  say('Both: 上');
+  take(store);
+  assert.equal(stops(store, '等你決定：要唔要買個域名？\n目標完成：上咗', CHECKED), null);
+  assert.match(texts('Both').at(-1), /\n要唔要買個域名？\n佢話做完咗：上咗$/);
+  say('Both: 唔使');
+  take(store);
+  assert.equal(stops(store, '目標完成：上咗\n等你決定：冇', CHECKED), null);
+  assert.equal(rec(store).goal, undefined);
+});
+
+test('each time it waits for others and nobody works is said, not only the first', () => {
+  const { store } = room('Again');
+  const lines = () => goalNews().filter((x) => x.project === 'Again' && x.kind === 'line').length;
+  const wait = (ms) => {
+    set(store, B, { state: 'working', lastMs: Date.now() });
+    assert.equal(goalOnStop(store, boss, '等其他 chat：Website 做緊', EDITED, ms), null);
+    for (const id of [CMD, B]) set(store, id, { state: 'idle', lastMs: ms });
+    for (let i = 0; i < 2; i += 1) round(ms + 50 * 60e3);
+  };
+  set(store, CMD, { goal: { text: 'x', n: 1, since: '2026-12-22 08:00' } });
+  wait(NOON - 60 * 60e3);
+  assert.equal(lines(), 1);
+  backToGoal(store, boss);
+  wait(NOON - 55 * 60e3);
+  assert.equal(lines(), 2);
+});
+
+test('a yes gives a waiting goal fresh turns', async () => {
+  const { store } = room('Yes');
+  set(store, CMD, { goal: { text: 'x', n: 19, asks: 2, checked: true, since: now(), rest: 'founder' } });
+  store.update('approvals', (all) => { all.push({ id: 'a1', agent: 'Boss', chat: CMD, status: 'pending', action: 'x', why: 'x', date: now(), askedMs: Date.now() }); });
+  const waiting = waitForYes(store, boss, { words: true, pollMs: 10, settleMs: 10 });
+  store.update('approvals', (all) => { Object.assign(all[0], { status: 'approved', decided: now(), decidedMs: Date.now() }); });
+  assert.ok(await waiting);
+  const { n, asks, rest } = rec(store).goal;
+  assert.deepEqual([n, asks, rest], [0, undefined, undefined]);
+});
+
+test('with "carryOn": false a typed 做到完 is no goal, and one from before the switch goes', () => {
+  const { store } = room('Off', { carryOn: false });
+  assert.match(goalFromPrompt(store, boss, '做到完：整好個搜尋'), /switched off in this project/);
+  assert.equal(rec(store).goal, undefined);
+  assert.equal(goalFromPrompt(store, boss, '整好個搜尋'), null);
+  set(store, CMD, { goal: { text: 'x', n: 1, since: now() } });
+  assert.equal(stops(store, '做緊'), null);
+  assert.equal(rec(store).goal, undefined);
+});
+
+test('a question with few words is told once, in whatever way it is written', () => {
+  const asked = (text, words) => askedBefore([{ kind: 'question', chat: CMD, text, suggested: '' }], CMD, words);
+  for (const [text, words] of [['個掣要咩色？', '個掣要咩色'], ['掣用咩色？', '我想知掣用咩色'], ['上線？', ' 上線 '], ['個掣要咩色，紫定藍？', '個掣要咩色']]) assert.ok(asked(text, words), words);
+  for (const [text, words] of [['個掣要咩色？', '個掣要幾大'], ['個掣要咩色？', '個掣要咩色？另外要你登入 App Store Connect 一次'], ['個掣要咩色？', ''], ['上線？', '要唔要上線之前先改埋個價錢']]) assert.ok(!asked(text, words), words);
+});
+
+test('after the Mac slept, silence counts from when it woke', () => {
+  const { store } = room('Slept');
+  const { store: waits } = room('SleptToo');
+  const lines = () => goalNews().filter((x) => x.project.startsWith('Slept') && x.kind === 'line').length;
+  const MIN = 60e3;
+  const start = NOON + 60 * MIN;
+  const when = new Date(start - 2 * MIN);
+  say('Slept: 加個搜尋');
+  store.update('messages', (all) => { all.at(-1).date = `2026-12-22 ${String(when.getHours()).padStart(2, '0')}:${when.getMinutes()}`; });
+  set(waits, CMD, { goal: { text: 'x', n: 1, since: '2026-12-22 08:00', rest: 'others', restMs: start }, waiterPid: process.pid, waiterMs: Date.now(), lastMs: start });
+  set(waits, B, { state: 'working', lastMs: start });
+  round(start);
+  const awake = start + 5 * 60 * MIN;
+  for (let m = 0; m < 45; m += 4) round(awake + m * MIN);
+  assert.equal(lines(), 0, 'it woke a moment ago');
+  for (let m = 45; m <= 60; m += 4) round(awake + m * MIN);
+  assert.equal(lines(), 1, 'nobody took it since');
 });
 
 test('closed without a word: the founder hears that much', () => {

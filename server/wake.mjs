@@ -177,8 +177,8 @@ export async function waitForYes(store, chat, { words = false, asked = false, no
   const leaves = (change) => store.update('chats', (chats) => { const c = chats[chat.id]; if (c?.waiter === token) { Object.assign(c, change); delete c.waiter; delete c.waiterPid; delete c.waiterMs; if (change) delete c.said; } });
   // It is about to be woken: nobody waits any more, and it counts as at work from now on.
   const starts = () => tries(() => leaves({ state: 'working', lastMs: Date.now() }));
-  // The founder's yes is what a goal at rest on "等你決定" waited for.
-  const goesOn = () => { tries(() => store.update('chats', (chats) => { const g = chats[chat.id]?.goal; if (g?.rest === 'founder') delete g.rest; })); starts(); };
+  // The founder's yes is what a goal at rest on "等你決定" waited for. Like their words, it gives fresh turns.
+  const goesOn = () => { tries(() => store.update('chats', (chats) => { const g = chats[chat.id]?.goal; if (g?.rest === 'founder') { Object.assign(g, { n: 0, checked: false }); delete g.rest; delete g.asks; } })); starts(); };
   let kept = null; // a yes that came while the usage limit lasted
   for (;;) {
     const now_ = store.read('chats')[chat.id];

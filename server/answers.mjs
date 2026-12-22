@@ -45,7 +45,7 @@ function toCommander(store, text, { start = true, words } = {}) {
 }
 
 // ── A chat that stopped to ask ───────────────────────
-const STOP = /^\s*(唔使做|唔做|停|停低|stop)\s*[。.!！]?\s*$/i; // as an answer to "再做定停？"
+export const STOP = /^\s*(唔使做|唔做|停|停低|停手|stop)\s*[喇啦]?\s*[。.!！]?\s*$/i; // as an answer to "再做定停？", or to a project at work (hub.mjs)
 
 // note: what goes along to the chat and is not the founder's words (a file they attached, see files.mjs).
 export function answerChat(store, id, text, { note = '' } = {}) {
@@ -191,5 +191,11 @@ export function waitingFor(store, { chats, project = '' }) {
 }
 
 // A chat that left a question with ask_founder, or whose task is stuck, often ends its turn on the same thing. Only when
-// most of its words are in what already waits: anything more it needs is told too.
-export const askedBefore = (waiting, chatId, words) => waiting.some((w) => ['question', 'task'].includes(w.kind) && w.chat === chatId && covers({ text: `${w.text} ${w.suggested}` }, words));
+// most of its words are in what already waits: anything more it needs is told too. A short question has few words to
+// count, so the same letters are the same question, also with a word or two more or less around them.
+const letters = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+function sameAsk(asked, words) {
+  const [a, b] = [letters(asked), letters(words)];
+  return !!b && (a === b || (b.length >= 4 && a.includes(b)) || (a.length >= 4 && b.includes(a) && b.length <= a.length + Math.min(5, Math.max(3, a.length / 2))));
+}
+export const askedBefore = (waiting, chatId, words) => waiting.some((w) => ['question', 'task'].includes(w.kind) && w.chat === chatId && (sameAsk(w.text, words) || covers({ text: `${w.text} ${w.suggested}` }, words)));

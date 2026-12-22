@@ -531,6 +531,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   // Tell the founder what changed without being asked: a chat that worked a while has stopped, a chat is asking
   // something, and a short brief every morning. At night see night.mjs, and never more than a few lines an hour.
   const hourOf = (ms) => new Date(ms).getHours();
+  const SLEPT = 10 * 60e3; // so long without a look: the Mac was asleep, or off
   const LISTED = 40; // as many as the morning tells of the night, and of what was too much the day before
   function pushNews() {
     const state = load();
@@ -551,9 +552,12 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       delete stopped[c.id];
       watch[c.id] = { ...watch[c.id], since: watch[c.id]?.since || t, last: t, title: c.title, doing: c.doing, project: r.name };
     }
-    // A chat that worked a while and then stopped.
+    // A chat that worked a while and then stopped. Not while the Mac slept: what worked until then gets time to show itself.
+    const slept = t - (state.lookedAt || t) > SLEPT;
     for (const [id, w] of Object.entries(watch)) {
-      if (live.has(id) || ending.has(id) || t - w.last < 20e3) continue;
+      if (slept && !live.has(id)) watch[id] = { ...w, since: w.since + t - w.last, last: t, woke: t };
+      else if (live.has(id)) delete w.woke;
+      if (live.has(id) || ending.has(id) || t - watch[id].last < (w.woke ? SLEPT : 20e3)) continue;
       delete watch[id];
       if (w.last - w.since >= 90e3 && !first) stopped[id] = { at: w.last, project: w.project, title: w.title, doing: w.doing };
     }
@@ -617,7 +621,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
         const paused = g.kind === 'paused'; // its buttons are its own, whatever else the app lists for that chat
         let key = !paused && [...waiting.values()].find(({ w }) => w.kind === 'chat' && w.id === g.chat)?.w.key;
         if (!key) { key = hashOf(`${g.dir}|${g.chat}|${g.since}`); direct[key] = { key, kind: 'chat', dir: g.dir, id: g.chat, who: g.title, text: g.words || g.goal || '', shown: line.text, at: g.at, ...(paused && { suggested: '繼續', since: g.since }) }; }
-        if (g.kind === 'waiting' && rooms.some((r) => askedBefore(r.waiting || [], g.chat, g.words))) continue;
+        if (g.kind === 'waiting' && !g.did && rooms.some((r) => askedBefore(r.waiting || [], g.chat, g.words))) continue;
         const button = (text, act) => ({ text, callback_data: `w:${key}:${act}` });
         Object.assign(line, { to: { key }, extra: { reply_markup: { inline_keyboard: [paused ? [button('▶️ 繼續', 'sug'), button('⏹ 停', 'stop')] : [button('✍️ 自己答', 'own')]] } } });
       }
@@ -659,7 +663,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const asleep = [...new Set(kept)];
     // What is let go here is at least counted in the morning.
     const lost = { night: (state.lost?.night || 0) + Math.max(0, asleep.length - LISTED), over: (state.lost?.over || 0) + Math.max(0, over.length - LISTED) };
-    write(stateFile(), queued({ ...load(), watch, stopped, askedGroups: undefined, askedKeys: asked, absent, direct: Object.fromEntries(Object.entries(direct).slice(-50)), waitAsk: Object.fromEntries([...waiting].map(([key, { since }]) => [key, { since }])), hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: asleep.slice(-LISTED), over: over.slice(-LISTED), lost },
+    write(stateFile(), queued({ ...load(), lookedAt: t, watch, stopped, askedGroups: undefined, askedKeys: asked, absent, direct: Object.fromEntries(Object.entries(direct).slice(-50)), waitAsk: Object.fromEntries([...waiting].map(([key, { since }]) => [key, { since }])), hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: asleep.slice(-LISTED), over: over.slice(-LISTED), lost },
       [...out.map((l) => ({ text: l.text, extra: l.extra, to: l.to, later: !l.needs })), ...files]));
   }
 

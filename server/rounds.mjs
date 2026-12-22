@@ -24,6 +24,11 @@ const LATE = 45 * MIN;
 const LONG_STEP = 3 * 60 * MIN;
 const TOO_OLD = 2 * 24 * 60 * MIN; // what waited before this version, or while the Mac was off for days, is not told now
 const time = (date) => Date.parse(String(date || '').replace(' ', 'T')) || 0;
+// While the Mac slept no chat could do or say anything, so silence counts from when it woke: when a round comes long after
+// the one before it.
+const SLEPT = 5 * MIN;
+let [lastRound, woke] = [0, 0];
+const silent = (sinceMs, nowMs) => nowMs - Math.max(sinceMs || 0, woke <= nowMs ? woke : 0);
 
 // Who should be reading this message, and why nobody is. Returns null while somebody is, or will be by themselves.
 function left(store, m, nowMs) {
@@ -43,7 +48,7 @@ function left(store, m, nowMs) {
   // what the chat needs from them, or it waits for others (stalled, below).
   if (got && (!m.goal || chat?.goal?.rest)) return null;
   // A chat seen a short while ago may be in one long step.
-  if (chat && (got || reach === 'unsure') && nowMs - (chat.lastMs || 0) < LATE) return null;
+  if (chat && (got || reach === 'unsure') && silent(chat.lastMs, nowMs) < LATE) return null;
   return { boss, got, title: (reach && (chat?.title || chat?.name)) || '' };
 }
 
@@ -53,7 +58,7 @@ export function chase(nowMs = Date.now()) {
   if (isNight(nowMs)) return;
   for (const { dir } of rooms()) {
     const store = storeOf(dir);
-    const late = store.read('messages').filter((m) => m.open && m.wake && m.from === 'founder' && (m.words || m.answer) && !m.chased && nowMs - time(m.date) >= LATE && nowMs - time(m.date) < TOO_OLD);
+    const late = store.read('messages').filter((m) => m.open && m.wake && m.from === 'founder' && (m.words || m.answer) && !m.chased && silent(time(m.date), nowMs) >= LATE && nowMs - time(m.date) < TOO_OLD);
     const groups = new Map();
     for (const m of late) {
       const why = left(store, m, nowMs);
@@ -74,7 +79,7 @@ export function chase(nowMs = Date.now()) {
 }
 
 // A 做到完 that waits for other chats (rest 'others' in carryon.mjs) while nobody in that project has done anything for a
-// while: nothing will move it any more, so it is said, once.
+// while: nothing will move it any more, so it is said, once each time it waits.
 export function stalled(nowMs = Date.now()) {
   if (isNight(nowMs)) return;
   for (const { dir } of rooms()) {
@@ -82,10 +87,10 @@ export function stalled(nowMs = Date.now()) {
     const chats = Object.values(store.read('chats'));
     const waiting = chats.filter((c) => c.goal?.rest === 'others' && !c.background && !c.broke && nowMs - (c.lastMs || 0) < TOO_OLD);
     // A turn that is still open may be one long step, or was cut off without a word: that one is given longer.
-    if (!waiting.length || chats.some((c) => nowMs - (c.lastMs || 0) < (c.state === 'working' ? LONG_STEP : LATE))) continue;
+    if (!waiting.length || chats.some((c) => silent(c.lastMs, nowMs) < (c.state === 'working' ? LONG_STEP : LATE))) continue;
     if (store.read('runs').some((r) => runStatus(r) === 'running') || Object.keys(store.read('duty')).some((name) => dutyOf(store, name)?.working)) continue;
     const project = projectName(store);
-    for (const c of waiting) tell(`⏳ 【${project}】「${c.title || c.name || '一個 chat'}」等緊其他 chat，但已經好一陣冇人做嘢。\n想佢自己做落去，覆「繼續」佢，或者喺電腦開返佢講。`, { project, needs: true, chat: c.id, dir, key: `stalled:${dir}:${c.id}:${goalSince(c.goal)}`, at: nowMs });
+    for (const c of waiting) tell(`⏳ 【${project}】「${c.title || c.name || '一個 chat'}」等緊其他 chat，但已經好一陣冇人做嘢。\n想佢自己做落去，覆「繼續」佢，或者喺電腦開返佢講。`, { project, needs: true, chat: c.id, dir, key: `stalled:${dir}:${c.id}:${c.goal.restMs || goalSince(c.goal)}`, at: nowMs });
   }
 }
 
@@ -181,6 +186,8 @@ function tidy(nowMs) {
 
 // One that fails never holds up the others.
 export function round(nowMs = Date.now()) {
+  if (lastRound && nowMs - lastRound > SLEPT) woke = nowMs;
+  lastRound = Math.max(lastRound, nowMs);
   for (const job of [pickUpLost, remind, broken, jobs, chase, stalled, morning, tidy]) try { job(nowMs); } catch (e) { console.error(e.message); }
 }
 

@@ -396,7 +396,7 @@ The founder can answer a queued question instantly from any terminal or phone br
 war-room answer --question m7 --text "violet, always"
 ```
 
-It is recorded as a decision at once and the question closes.
+It is recorded as a decision at once and the question closes. Without `--question` it is a message of yours: to the commander, or with `--to designer` to one member. `war-room call` never speaks as you, whoever runs it.
 
 ## Tools
 

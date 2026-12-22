@@ -578,7 +578,7 @@ document.querySelectorAll('.ask').forEach(a=>a.onclick=()=>{aim({answer:a.datase
 document.querySelectorAll('[data-to]').forEach(n=>n.onclick=()=>{const to=n.dataset.to;if(to==='commander')return toReset.onclick();aim({to},n.querySelector('.n-role').textContent+' ('+to+')','Message for '+to+' only. The commander still sees its report.');scrollTo({top:say.getBoundingClientRect().top+scrollY-120,behavior:'smooth'})});
 document.getElementById('sayBtn').onclick=async e=>{const text=say.value.trim();if(!text){sayOut.className='note out bad';sayOut.textContent='Type something first.';return}
   e.target.disabled=true;const body={text,...target};
-  const fallback=target.answer?'war-room answer --question '+target.answer+' --text '+shq(text):'war-room call post_message '+shq(JSON.stringify({agent:'founder',to:target.to||'commander',kind:'info',text}));
+  const fallback=target.answer?'war-room answer --question '+target.answer+' --text '+shq(text):'war-room answer'+(target.to?' --to '+target.to:'')+' --text '+shq(text);
   const sent=await post('/api/say',body,sayOut,fallback);
   if(sent){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+(String(sent).startsWith('started')?'. It starts on it in the background.':'. It reads it in its own chat, or the next time it runs.'):sent;setTimeout(()=>{if(!say.value)location.reload()},String(sent).length>20?7000:2500)}
   e.target.disabled=false};

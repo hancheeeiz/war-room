@@ -12,9 +12,10 @@ import { nextId, now, sign, userDir, verify } from './store.mjs';
 export const FROM_FOUNDER = 'founder (page or Telegram)';
 // The arguments of a tool a chat calls (over MCP, or with "war-room call"). It can never carry the founder's own mark:
 // not as the source, and not as its name, which stands in when no source is given. Nor can it be called "founder" in any
-// other way: what comes from the founder reaches a chat first, and gives its 做到完 all its turns back.
+// other way ("the founder", "Founder via phone", 創辦人): what comes from the founder reaches a chat first, and gives its
+// 做到完 all its turns back. A name with the word in it, such as "founder-relations", is a name.
 export function fromChat(args) {
-  const marked = [['source', /^\s*founder\s*\(\s*page or telegram\s*\)\s*$/i], ['agent', /^[^\p{L}]*founder[^\p{L}]*(\(.*)?$/iu]].filter(([k, is]) => is.test(String(args?.[k] ?? ''))).map(([k]) => k);
+  const marked = [['source', /^\s*founder\s*\(\s*page or telegram\s*\)\s*$/i], ['agent', /(?<!\p{L}|co-)founder(?![\p{L}-])|創辦人|老[闆板]/iu]].filter(([k, is]) => is.test(String(args?.[k] ?? ''))).map(([k]) => k);
   return marked.length ? { ...args, ...Object.fromEntries(marked.map((k) => [k, 'a chat'])) } : args;
 }
 

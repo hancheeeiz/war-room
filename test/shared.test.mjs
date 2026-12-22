@@ -19,6 +19,7 @@ const { FROM_FOUNDER, brainBrief, fromChat, keepLoose, looseThoughts, placeLoose
 const { addToThread, collectReplies, linkMessage, readThread } = await import('../server/talk.mjs');
 const { addGoalNews, goalNews } = await import('../server/night.mjs');
 const { callTool } = await import('../server/tools.mjs');
+const { founderYesReason } = await import('../server/guard.mjs');
 const sort = await import('../server/sort.mjs');
 
 // Each test starts with an empty user folder of its own.
@@ -199,6 +200,18 @@ test('no chat can pass as the founder, over MCP or with "call"', () => {
   spawnSync(process.execPath, [path.join(here, '../bin/war-room.mjs'), 'call', 'post_message', JSON.stringify(post)], { cwd: dir, env, input: '' });
   assert.deepEqual(store.read('messages').map((m) => m.from), ['a chat', 'a chat']);
   assert.deepEqual(['Founder', ' founder ', '"founder"', 'founder (phone)', 'founders', 'founder-relations', 'cofounder'].map((agent) => fromChat({ agent }).agent), ['a chat', 'a chat', 'a chat', 'a chat', 'founders', 'founder-relations', 'cofounder']);
+  for (const agent of ['the founder', 'founder phone', 'Founder via phone', 'founder_phone', '創辦人', '老闆（電話）']) assert.equal(fromChat({ agent }).agent, 'a chat', agent);
+  assert.equal(fromChat({ agent: 'co-founder' }).agent, 'co-founder');
+  // Nor with a terminal of its own.
+  if (fs.existsSync('/usr/bin/script') && process.platform === 'darwin') {
+    spawnSync('/usr/bin/script', ['-q', '/dev/null', process.execPath, path.join(here, '../bin/war-room.mjs'), 'call', 'post_message', JSON.stringify(post)], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.deepEqual(store.read('messages').map((m) => m.from), ['a chat', 'a chat', 'a chat']);
+  }
+  // The founder's own way from a terminal is the one the guard asks about.
+  spawnSync(process.execPath, [path.join(here, '../bin/war-room.mjs'), 'answer', '--text', '改個掣'], { cwd: dir, env, input: '' });
+  const mine = store.read('messages').at(-1);
+  assert.deepEqual([mine.from, mine.to, mine.words, mine.text], ['founder', store.config().commander, '改個掣', 'Founder: 改個掣']);
+  assert.ok(founderYesReason({ tool_name: 'Bash', tool_input: { command: "war-room answer --to designer --text 'x'" }, cwd: dir }));
   assert.equal(fromChat(undefined), undefined);
   assert.equal(sort.FROM_FOUNDER, FROM_FOUNDER);
 });

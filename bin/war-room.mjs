@@ -237,9 +237,8 @@ switch (cmd) {
     console.log(brief(store, flag('agent', process.env.WAR_ROOM_AGENT)));
     break;
   case 'call': {
-    const args = rest[1] ? JSON.parse(rest[1]) : {};
-    // The page kept as a file gives the founder this command to run themselves; a chat has no terminal.
-    const out = await callTool(store, rest[0], { ...fromChat(args), ...(args.agent === 'founder' && process.stdin.isTTY && { agent: 'founder' }) });
+    // Never as the founder, in a terminal either (a chat can make one): their own words go with "answer", which the guard asks about.
+    const out = await callTool(store, rest[0], fromChat(rest[1] ? JSON.parse(rest[1]) : {}));
     if (out.error) { console.error(out.error); process.exitCode = 1; } else console.log(out.text);
     break;
   }
@@ -487,7 +486,14 @@ switch (cmd) {
   }
   case 'answer': {
     // The founder answers a queued question from the terminal (or a phone bridge calls this): instant, no polling.
+    // Without --question it is a message of theirs, to the commander or --to a member (the page kept as a file gives this).
     try {
+      if (!flag('question')) {
+        const words = clean(flag('text'));
+        founderSays(store, `Founder: ${words}`, { to: flag('to'), words });
+        console.log('收到，交咗。');
+        break;
+      }
       const said = answerQuestion(store, flag('question'), flag('text'));
       console.log(`${flag('question')}: ${flag('text')}\n${said}`);
       notify(store, `Founder answered ${flag('question')} — whoever asked can continue.`);

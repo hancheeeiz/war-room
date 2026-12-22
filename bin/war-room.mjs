@@ -73,12 +73,12 @@ async function serve(opts = {}) {
   if (lan) fs.writeFileSync(keepFile, token, { mode: 0o600 });
   const tokenOk = (got) => !lan || sameKey(got, token);
   const version = () => ['memory', 'goals', 'tasks', 'messages', 'approvals', 'runs', 'debates', 'team', 'shelf', 'progress', 'skills'].map((n) => { try { return fs.statSync(`${store.root}/${n}.json`).mtimeMs; } catch { return 0; } }).join('-')
-    + (fs.existsSync(`${store.root}/log.jsonl`) ? fs.statSync(`${store.root}/log.jsonl`).mtimeMs : 0);
+    + [`${store.root}/log.jsonl`, `${userDir()}/brain/thread.json`].map((f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs || 0).join('-');
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
   const told = (fn) => { try { return { text: fn() }; } catch (e) { return { error: e.message }; } };
   // Into the one thread with War Room, like what is said on the phone page or in Telegram (hub.mjs). When the secretary
   // answers, that comes later, in the thread.
-  const talk = (text) => told(() => sayAt(path.dirname(store.root), clean(text)) || '收到，睇「對話」。');
+  const talk = (text) => told(() => sayAt(path.dirname(store.root), clean(text)) || '收到，答案會喺呢頁出。');
   const actions = {
     '/api/answer': (b) => told(() => answerQuestion(store, String(b.questionId), b.text)),
     '/api/thought': (b) => talk(b.text),

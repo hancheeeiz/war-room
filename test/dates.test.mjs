@@ -16,11 +16,11 @@ process.env.WAR_ROOM_APP_DIR = path.join(base, 'app');
 fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 
 const { Store } = await import('../server/store.mjs');
-const { looseThoughts, registerProject } = await import('../server/brain.mjs');
+const { keepLoose, looseThoughts, placeLoose, registerProject } = await import('../server/brain.mjs');
 const { goalNews, setNight } = await import('../server/night.mjs');
 const { readShared } = await import('../server/shared.mjs');
 const { addReminder, comingReminders, readAt, tellAt, whenOf } = await import('../server/reminders.mjs');
-const { dropReminder, failing, overview, reminders, say, startHub, thread } = await import('../server/hub.mjs');
+const { changeMemory, dropReminder, failing, overview, remembered, reminders, say, startHub, thread } = await import('../server/hub.mjs');
 const { morning, remind } = await import('../server/rounds.mjs');
 const { readThread } = await import('../server/talk.mjs');
 const { useRunner } = await import('../server/secretary.mjs');
@@ -33,6 +33,7 @@ function fresh() {
   process.env.WAR_ROOM_HOME = path.join(base, `home${n}`);
   process.env.WAR_ROOM_APP_DIR = path.join(base, `app${n}`);
   fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
+  fs.writeFileSync(path.join(process.env.WAR_ROOM_HOME, 'config.json'), JSON.stringify({ phoneHub: true }));
 }
 function room(name) {
   const dir = path.join(base, String(n), name);
@@ -98,6 +99,30 @@ test('work that takes in the reminder behind it gives that part up', async (t) =
   assert.equal(comingReminders()[0].words, '星期五提我交稅');
 });
 
+test('with the phone page off nothing would tell it: the answer says so', async (t) => {
+  fresh();
+  room('Shop');
+  clock(t);
+  const words = '星期五提我交稅';
+  fs.writeFileSync(path.join(process.env.WAR_ROOM_HOME, 'config.json'), '{}');
+  assert.match((await tell(words, [{ kind: 'remind', words, at: '2026-12-25 09:00' }])).said, /提你：「星期五提我交稅」\n⚠️ 手機頁未開，到時提唔到你。喺 Terminal 打 war-room phone --on 就得。$/);
+  assert.equal(comingReminders().length, 1, 'kept for when it is on');
+});
+
+test('what waits without a project stands in the list for all projects, and can be taken out and brought back', () => {
+  fresh();
+  const { id } = keepLoose({ kind: 'idea', text: '整隻貓貓遊戲' });
+  const list = () => remembered({ project: '' });
+  assert.deepEqual(list().items.map((m) => [m.dir, m.id, m.kind, m.text, m.who]), [['brain', id, '未分項目', '整隻貓貓遊戲', '你講']]);
+  assert.equal(changeMemory({ dir: 'brain', id, status: 'forgotten' }), '🗑 唔要咗：「整隻貓貓遊戲」');
+  assert.deepEqual([looseThoughts(), list().items, list().removed.map((m) => [m.id, m.removed, m.back])], [[], [], [[id, '唔要咗', true]]]);
+  assert.throws(() => changeMemory({ dir: 'brain', id, status: 'done' }), /先可以剔/);
+  changeMemory({ dir: 'brain', id, status: 'active' });
+  assert.deepEqual([looseThoughts().length, list().items.length, list().removed.length], [1, 1, 0]);
+  placeLoose(id, 'Shop');
+  assert.throws(() => changeMemory({ dir: 'brain', id, status: 'forgotten' }), /搵唔到/);
+});
+
 test('a past, far or nonsense date sets nothing: kept as an idea, and it says so', async (t) => {
   fresh();
   const { store } = room('Shop');
@@ -125,19 +150,19 @@ test('told once, at the minute; one in the night comes in the morning; one misse
   assert.deepEqual(lines(), []);
   remind(at(12, 25, 9));
   remind(at(12, 25, 9, 1));
-  assert.deepEqual(lines(), ['⏰ 你叫我提你：「交稅」']);
+  assert.deepEqual(lines(), ['⏰ 你 12月22日叫我提你：「交稅」'], 'their words may be "tomorrow": seen from which day');
   assert.deepEqual((({ needs, onTime, project }) => [needs, onTime, project])(goalNews()[0]), [true, true, 'Shop']);
   assert.equal(tellAt(at(12, 26, 3)), at(12, 26, 8));
   remind(at(12, 26, 3));
   remind(at(12, 26, 7, 59));
   assert.equal(lines().length, 1);
   remind(at(12, 26, 8));
-  assert.equal(lines()[1], '⏰ 你叫我提你：「睇月蝕」', 'not late: it waited for the morning');
+  assert.equal(lines()[1], '⏰ 你 12月22日叫我提你：「睇月蝕」', 'not late: it waited for the morning');
   // The Mac slept from before until two in the night after.
   remind(at(12, 28, 2));
   assert.equal(lines().length, 2);
   remind(at(12, 28, 8, 30));
-  assert.equal(lines()[2], '⏰ 你叫我提你：「買奶」\n（遲咗，本來係 12月27日（日）15:00）');
+  assert.equal(lines()[2], '⏰ 你 12月22日叫我提你：「買奶」\n（遲咗，本來係 12月27日（日）15:00）');
   remind(at(12, 29, 12));
   assert.equal(lines().length, 3);
   assert.deepEqual(comingReminders(), []);
@@ -168,7 +193,7 @@ test('the clock goes forward and back in London: once each time', (t) => {
     const ms = readAt(text);
     addReminder({ ms, words });
     for (let m = ms - 3 * 60 * MIN; m < ms + 3 * 60 * MIN; m += MIN) remind(m);
-    assert.deepEqual(lines().filter((x) => x.includes(words)), [`⏰ 你叫我提你：「${words}」`]);
+    assert.deepEqual(lines().filter((x) => x.includes(words)), [`⏰ 你 1月5日叫我提你：「${words}」`]);
   }
   assert.equal(whenOf(readAt('2026-10-25 09:00')), '10月25日（日）09:00');
   assert.equal(new Date(readAt('2026-10-25 09:00')).getUTCHours(), 9, 'nine on the wall clock of that day');
@@ -266,7 +291,7 @@ test('Telegram: a reminder comes on time also at the laptop; Today lists the wee
   nowMs = at(12, 25, 15);
   remind(nowMs);
   await round();
-  assert.equal(got.at(-1).text, '⏰ 你叫我提你：「交稅」', 'not held back for 15 minutes');
+  assert.equal(got.at(-1).text, '⏰ 你 12月24日叫我提你：「交稅」', 'not held back for 15 minutes');
 
   const write = (u) => { updates = [{ update_id: got.length, ...u }]; };
   write({ message: { from: { id: 7 }, chat: { id: 7 }, text: '今日' } });

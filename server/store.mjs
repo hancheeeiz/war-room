@@ -171,8 +171,7 @@ export function withLock(lock, fn) {
   try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
 }
 
-export function now() {
-  const d = new Date();
+export function now(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }

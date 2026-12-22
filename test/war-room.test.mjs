@@ -254,6 +254,7 @@ test('the project page: an order goes to the commander and stands in Talk, not i
   const html = await p.html();
   assert.match(html, /<\/span>Make the button &lt;b&gt;blue&lt;\/b&gt;<\/div>/);
   assert.match(html, /<\/span>from an older version<\/div>/);
+  assert.equal(html.split('Make the button &lt;b&gt;').length, 2, 'once, although it stands in the shared thread too');
   assert.doesNotMatch(html, /Look in memory|\?t=/, 'neither the notes for the chat nor the phone link');
   const talk = await talkOf('Oldpage');
   assert.ok(talk.some((e) => e.from === 'me' && e.text === 'Make the button <b>blue</b>'));
@@ -295,11 +296,15 @@ test('the project page: when the secretary answers, the page says where to look 
   tc.after(() => fs.rmSync(key, { force: true }));
   const p = await projectPage(tc, 'Sortpage', { secretary: `http://127.0.0.1:${api.address().port}` });
   const r = await p.say({ text: '做成點？' });
-  assert.deepEqual([r.status, r.result], [200, '收到，睇「對話」。']);
+  assert.deepEqual([r.status, r.result], [200, '收到，答案會喺呢頁出。']);
   let answer;
   for (const end = Date.now() + 30e3; !answer && Date.now() < end;) { answer = (await talkOf('Sortpage')).find((e) => e.kind === 'reply'); if (!answer) await new Promise((ok) => { setTimeout(ok, 50); }); }
   assert.equal(answer?.text, '做到一半。');
   assert.deepEqual(p.read('messages'), [], 'a question it can answer wakes nobody');
+  // The project's own page shows both, and does not say that everything goes straight to the commander.
+  const html = await p.html();
+  assert.match(html, /You · [^<]*<\/span>做成點？<\/div><div class="bub cmd"><span class="bub-k">War Room<\/span>做到一半。<\/div>/);
+  assert.match(html, /War Room reads it first/);
 });
 
 test('memory map auto-stores problems and ideas', async (tc) => {

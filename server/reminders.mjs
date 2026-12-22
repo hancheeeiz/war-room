@@ -41,13 +41,13 @@ export function whenOf(ms, nowMs = Date.now()) {
 export const comingReminders = () => readShared(FILE, []).filter((r) => r && !r.done && typeof r.words === 'string')
   .map((r) => ({ ...r, ms: momentOf(r.at) })).filter((r) => r.ms !== null).sort((a, b) => a.ms - b.ms);
 
-export function addReminder({ ms, words, project }) {
+export function addReminder({ ms, words, project, nowMs = Date.now() }) {
   const d = new Date(ms);
   const at = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
   return updateShared(FILE, [], (list) => {
     const same = list.find((r) => r && !r.done && r.at === at && r.words === words);
     if (same) return same;
-    const item = { id: nextId(list.filter(Boolean), 't'), at, words, ...(project && { project }), made: now() };
+    const item = { id: nextId(list.filter(Boolean), 't'), at, words, ...(project && { project }), made: now(new Date(nowMs)) };
     list.push(item);
     const old = new Set(list.filter((r) => r?.done).slice(0, -KEEP_DONE));
     if (old.size) list.splice(0, list.length, ...list.filter((r) => !old.has(r)));

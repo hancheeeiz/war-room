@@ -193,22 +193,32 @@ export function addBrainWay({ title, when, steps }, from) {
 // What the founder said that fits no known project (an idea for a game not started, say). Kept word for word until
 // they say where it goes; nothing here is acted on.
 const LOOSE_KEEP = 500;
-export const looseThoughts = () => readShared(INBOX, []).filter((x) => x && !x.went);
+const waits = (x) => !!x && !x.went && x.status !== 'forgotten';
+export const looseThoughts = () => readShared(INBOX, []).filter(waits);
+// The same for the list of what is remembered (memory.mjs), with those the founder took out.
+export const looseItems = () => readShared(INBOX, []).filter((x) => x && !x.went && typeof x.text === 'string').map((x) => ({ ...x, kind: 'loose', status: x.status || 'active', source: FROM_FOUNDER }));
+export function switchLoose(id, status) {
+  return updateShared(INBOX, [], (list) => {
+    const x = list.find((y) => y?.id === id && !y.went);
+    if (x) Object.assign(x, { status, changed: now(), changedMs: Date.now() });
+    return !!x;
+  });
+}
 export function keepLoose({ kind, text, about }) {
   return updateShared(INBOX, [], (list) => {
     const item = { id: nextId(list.filter(Boolean), 'i'), kind, text: String(text).slice(0, 4096), ...(about ? { about } : {}), date: now() };
     list.push(item);
     // What already found its place goes first when the list is full; a thought still waiting is put in the archive.
     while (list.length > LOOSE_KEEP) {
-      const [x] = list.splice(Math.max(0, list.findIndex((y) => !y || y.went)), 1);
-      if (x && !x.went) putAway('brain/inbox-archive.json', [x]);
+      const [x] = list.splice(Math.max(0, list.findIndex((y) => !waits(y))), 1);
+      if (waits(x)) putAway('brain/inbox-archive.json', [x]);
     }
     return item;
   });
 }
 export function placeLoose(id, project) {
   return updateShared(INBOX, [], (list) => {
-    const x = list.find((y) => y?.id === id && !y.went);
+    const x = list.find((y) => y?.id === id && waits(y));
     if (x) x.went = project;
     return x || null;
   });

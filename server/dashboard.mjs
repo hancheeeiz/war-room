@@ -1,6 +1,9 @@
 // War room page rendered from the store. Main tab = what matters today; Details tab = everything else.
 // Works as a plain file (answers become copyable commands) or through `war-room serve` (answers save instantly).
 import { goalMark } from './answers.mjs';
+import { projectName } from './brain.mjs';
+import { secretaryReady } from './secretary.mjs';
+import { readThread } from './talk.mjs';
 import { starterRules } from './starter-rules.mjs';
 import { now } from './store.mjs';
 import { recipes, runStatus, stoppedWorkers } from './agents.mjs';
@@ -235,17 +238,30 @@ export function renderDashboard(store, { live = false } = {}) {
     const m = q.text.match(/^(.*) \(suggested: (.*)\)$/s);
     return `<div class="ask" data-q="${esc(q.id)}" data-sug="${esc(m ? m[2] : '')}"><span class="ask-k">Commander asks</span><span class="ask-t">${esc(m ? m[1] : q.text)}</span>${m ? `<span class="ask-s">Suggested: ${esc(m[2])}</span>` : ''}<span class="ask-go">Answer →</span></div>`;
   }).join('');
-  // The conversation: what you said and what the commander answered (the reply it left when it closed your message).
-  const said = store.read('messages').filter((m) => m.from === 'founder' && ['commander', cfg.commander].includes(m.to) && FOR_COMMANDER.test(m.text)).slice(-5);
+  // The conversation: what you said and what the commander answered (the reply it left when it closed your message), and
+  // what the secretary answered or did itself, which no commander has (the shared thread, talk.mjs).
+  const theirs = store.read('messages').filter((m) => m.from === 'founder' && ['commander', cfg.commander].includes(m.to) && FOR_COMMANDER.test(m.text));
   const brain = cfg.commanderAgent || 'claude';
-  const thread = said.length ? `<div class="thread">${said.map((m) => `<div class="bub me"><span class="bub-k">You · ${esc(String(m.date).slice(5, 16).replace('T', ' '))}</span>${esc(wordsOf(m))}</div>${m.reply ? `<div class="bub cmd"><span class="bub-k">Commander</span>${esc(m.reply)}</div>` : `<div class="bub cmd wait"><span class="bub-k">Commander</span>${m.open ? (cmdBusy ? 'Reading it now…' : 'Has it. It will answer here.') : 'Done.'}</div>`}`).join('')}</div>` : '';
-  const talk = `<section class="card talk"><div class="card-h"><h2>Tell the commander</h2><span class="meta">${cmdC ? `goes to ${esc(cmdC.title || 'your commander chat')}` : `thinks with ${esc(brain)}${cfg.commanderModel ? ` · ${esc(cfg.commanderModel)}` : ''}`}</span></div>
+  const bub = (who, text, how = 'cmd') => `<div class="bub ${how}"><span class="bub-k">${who}</span>${esc(text)}</div>`;
+  const me = (date, text) => bub(`You · ${esc(String(date).slice(5, 16).replace('T', ' '))}`, text, 'me');
+  const handed = (e) => (e.links || [e]).some((l) => l.dir === path.dirname(store.root) && theirs.some((m) => m.id === l.msgId));
+  const itsReply = (text) => text.startsWith('處理咗：「') || theirs.some((m) => m.reply && String(m.reply).slice(0, 1500) === text);
+  const said = [
+    ...theirs.map((m) => ({ ms: Date.parse(String(m.date).replace(' ', 'T')) || 0, html: me(m.date, wordsOf(m)) + (m.reply ? bub('Commander', m.reply) : bub('Commander', m.open ? (cmdBusy ? 'Reading it now…' : 'Has it. It will answer here.') : 'Done.', 'cmd wait')) })),
+    ...readThread().filter((e) => e.project === projectName(store) && typeof e.text === 'string').flatMap((e) => {
+      if (e.kind === 'say' && !handed(e)) return [{ ms: e.at, html: me(now(new Date(e.at)), e.text) + (e.thinking ? bub('War Room', 'Thinking…', 'cmd wait') : '') }];
+      return e.kind === 'reply' && !itsReply(e.text) ? [{ ms: e.at, html: bub('War Room', e.text) }] : [];
+    }),
+  ].sort((a, b) => a.ms - b.ms).slice(-8);
+  const thread = said.length ? `<div class="thread">${said.map((x) => x.html).join('')}</div>` : '';
+  const first = secretaryReady() ? 'War Room reads it first: it answers what it knows here, keeps what is to be remembered, and hands work to the commander. ' : '';
+  const talk = `<section class="card talk"><div class="card-h"><h2>Tell the commander</h2><span class="meta">${cmdC ? `work goes to ${esc(cmdC.title || 'your commander chat')}` : `thinks with ${esc(brain)}${cfg.commanderModel ? ` · ${esc(cfg.commanderModel)}` : ''}`}</span></div>
     ${qChips ? `<div class="asks">${qChips}</div>` : ''}
     ${thread}
     <div class="to-row"><span class="to-k">To</span><span id="toLabel" class="to-v">Commander</span><button type="button" class="link small" id="toReset" hidden>back to commander</button></div>
     <textarea id="say" placeholder="Anything in your own words: a goal, an idea, a change of mind, a worry."></textarea>
     <div class="row"><button class="send" type="button" id="sayBtn">Send</button><span class="note out" id="sayOut"></span></div>
-    <p class="why">${cmdC ? `It reaches your chat “${esc(cmdC.title || 'commander')}” by itself: when it finishes what it is doing, or at once if it is idle and open in the Claude app. If it is closed, the next time you open it.${appLink(cmdC) ? ` <a href="${esc(appLink(cmdC))}">Open it</a>` : ''}` : 'It starts working on it in the background right away — you do not need to open a chat.'}</p></section>`;
+    <p class="why">${first}${cmdC ? `${first ? 'Work' : 'It'} reaches your chat “${esc(cmdC.title || 'commander')}” by itself: when it finishes what it is doing, or at once if it is idle and open in the Claude app. If it is closed, the next time you open it.${appLink(cmdC) ? ` <a href="${esc(appLink(cmdC))}">Open it</a>` : ''}` : 'The commander starts working on it in the background right away — you do not need to open a chat.'}</p></section>`;
 
   const recent = log.slice(0, 5).map((e) => `<div class="item"><div class="plain">${esc(eventText(e))}</div><div class="meta">${esc(e.at)} · ${esc(e.agent || 'war room')}</div></div>`).join('');
   // ── Your tools: add-ons the commander built for this founder; each needs the founder's approval first ──

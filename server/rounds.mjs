@@ -143,7 +143,9 @@ export function remind(nowMs = Date.now()) {
     if (due > nowMs) continue;
     const late = nowMs - due > ON_TIME ? `\n（遲咗，本來係 ${whenOf(r.ms, nowMs)}）` : '';
     // Told first: the key keeps it from being told twice when it cannot be crossed off after that.
-    const fresh = tell(`⏰ 你叫我提你：「${r.words}」${late}`, { project: r.project, needs: true, onTime: true, key: `remind:${r.id}:${r.at}`, at: nowMs });
+    // Their own words may say "tomorrow": from which day on is said with them.
+    const [said, today] = [time(r.made), nowMs].map((ms) => ms && whenOf(ms, nowMs).split('（')[0]);
+    const fresh = tell(`⏰ 你${said && said !== today ? ` ${said}` : ''}叫我提你：「${r.words}」${late}`, { project: r.project, needs: true, onTime: true, key: `remind:${r.id}:${r.at}`, at: nowMs });
     endReminder(r.id, 'told');
     if (fresh && !telegramConfig()) pushFounder('War Room: 你叫我提你嘅嘢到時間，開手機頁「對話」睇。');
   }

@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registered } from './engine.mjs';
 import { explainApproval, reasonsOf, shortWhat, shortWhatAll } from './explain.mjs';
-import { Store, addressOf, likeness, sameKey, userDir } from './store.mjs';
+import { Store, addressOf, likeness, sameKey, userConfig, userDir } from './store.mjs';
 import { chatList, commanderChat, groupAsks } from './chats.mjs';
 import { attached, fileMark, isPicture, keptFile, stillKept } from './files.mjs';
 import { goalNews, newsText } from './night.mjs';
@@ -424,7 +424,7 @@ function carryOut(parts, whole, { files = [], re } = {}) {
       }
       addReminder({ ms, words: p.words, project: p.project?.name });
       const at = tellAt(ms);
-      lines.push(`⏰ ${whenOf(ms)} 提你：「${short(p.words)}」${at === ms ? '' : `（夜晚唔嘈你，${whenOf(at)} 先講）`}`);
+      lines.push(`⏰ ${whenOf(ms)} 提你：「${short(p.words)}」${at === ms ? '' : `（夜晚唔嘈你，${whenOf(at)} 先講）`}${running || userConfig().phoneHub === true ? '' : '\n⚠️ 手機頁未開，到時提唔到你。喺 Terminal 打 war-room phone --on 就得。'}`);
     } else if (!p.exact) {
       // Which words they meant is not certain, so nothing is written down as their decision.
       if (unclear) return;
@@ -657,7 +657,9 @@ function liveStream() {
 
 const MOST = 4000; // the page checks this too (hubpage.mjs)
 
+let running = false; // the rounds that tell a reminder go with the phone page (hub in bin/war-room.mjs)
 export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.0' } = {}) {
+  running = true;
   const live = liveStream();
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
   const server = http.createServer((req, res) => {

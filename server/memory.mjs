@@ -3,7 +3,7 @@
 // memory, and what grew old.
 import fs from 'node:fs';
 import path from 'node:path';
-import { brainRules, brainWays, knownProjects, logBrain, projectName, saidByFounder, sharedMemory, switchBrainRule } from './brain.mjs';
+import { brainRules, brainWays, knownProjects, logBrain, looseItems, projectName, saidByFounder, sharedMemory, switchBrainRule, switchLoose } from './brain.mjs';
 import { readShared, updateShared } from './shared.mjs';
 import { Store, now, pairs, sign, verify, words } from './store.mjs';
 
@@ -264,6 +264,11 @@ export function setMemory(where, id, status, { by = 'founder', how, also = [] } 
     if (rule.status !== (back ? 'active' : 'off') && !switchBrainRule(id, back)) throw new Error('呢條規矩已經變咗，冇改到。');
     return fromRules().find((r) => r.id === id) || rule;
   }
+  if (where === 'brain' && /^i\d+$/.test(id)) {
+    if (status === 'done') throw new Error('淨係待辦同諗法先可以剔「做完」。');
+    if (!switchLoose(id, status)) throw new Error('搵唔到呢樣嘢。');
+    return looseItems().find((x) => x.id === id);
+  }
   bringBack(where, id);
   const fits = (m, x) => typeof x?.text === 'string' && sameItem(m, x) && (back
     ? isGone(x) && x.changedMs === m.changedMs && (!isRule(x) || verify(offPayload(x), x.offSig))
@@ -330,14 +335,14 @@ export function tidy(store, today = now().slice(0, 10)) {
 }
 
 // ── What the founder looks at ────────────────────────
-export const KIND_NAME = { rule: '規矩', never: '規矩', way: '做法', decision: '決定', pref: '喜好', fact: '資料', problem: '問題', idea: '諗法', todo: '待辦' };
+export const KIND_NAME = { rule: '規矩', never: '規矩', way: '做法', decision: '決定', pref: '喜好', fact: '資料', problem: '問題', idea: '諗法', todo: '待辦', loose: '未分項目' };
 
 // places: [{ dir, name, where }], where dir is 'brain' for what all projects share. What the founder said, decided or
 // prefers comes first, the newest first, and each text once per project. q: search instead, also in the archive.
 // Returns { items, more, removed }: removed is what was taken out last.
 export function memoryList(places, { q = '', most = 20 } = {}) {
   const rows = newestFirst(places.flatMap(({ dir, name, where }) => [
-    ...(where === 'brain' ? fromRules() : []), ...itemsOf(where).filter((m) => m.kind !== 'way'), ...(q ? archived(where) : []),
+    ...(where === 'brain' ? [...fromRules(), ...looseItems()] : []), ...itemsOf(where).filter((m) => m.kind !== 'way'), ...(q ? archived(where) : []),
   ].filter((m) => KIND_NAME[m.kind]).map((m) => ({ ...m, status: statusOf(m), dir, project: name, inForce: where === 'brain' || !isRule(m) || ruleInForce(m) }))));
   const single = (list) => { const seen = new Set(); return list.filter((m) => { const k = `${m.project}|${m.kind}|${plain(m.text)}`; return !seen.has(k) && seen.add(k); }); };
   const active = single(rows.filter((m) => m.status === 'active' && m.inForce));
@@ -354,6 +359,6 @@ export function memoryList(places, { q = '', most = 20 } = {}) {
 // These very items, in this order, whatever became of them; null for one that is not there.
 export const memoryAt = (places, refs) => refs.map(([dir, id]) => {
   const p = places.find((x) => x.dir === dir);
-  const m = p && [...(p.where === 'brain' ? fromRules() : []), ...itemsOf(p.where), ...archived(p.where)].find((x) => x.id === id);
+  const m = p && [...(p.where === 'brain' ? [...fromRules(), ...looseItems()] : []), ...itemsOf(p.where), ...archived(p.where)].find((x) => x.id === id);
   return m ? { ...m, status: statusOf(m), dir, project: p.name } : null;
 });

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readShared, updateShared } from './shared.mjs';
 import { userDir } from './store.mjs';
+import { SECRET } from './tools.mjs';
 
 const NEWS = 'goal-news.json';
 const file = () => path.join(userDir(), 'night.json');
@@ -29,12 +30,34 @@ export function isNight(ms = Date.now()) {
   return from <= to ? h >= from && h < to : h >= from || h < to;
 }
 
-// kind: done | waiting | paused
+// ── What War Room says by itself ─────────────────────
+// One list, read by Telegram and by the Talk thread. kind: done | waiting | paused (how a 做到完 ended), or line (words
+// that are sent as they are).
+const SAID_FOR = 14 * 86400e3;
+
+// Returns false when an entry with this key was added within 14 days: then nothing is added.
 export function addGoalNews(entry) {
-  updateShared(NEWS, [], (list) => {
+  return updateShared(NEWS, [], (list) => {
+    const recent = (x) => x.key && Date.now() - (x.at || 0) < SAID_FOR;
+    if (entry.key && list.some((x) => recent(x) && x.key === entry.key)) return false;
     const id = list.reduce((n, x) => Math.max(n, x.id || 0), 0) + 1;
     list.push({ id, at: Date.now(), ...entry });
-    list.splice(0, list.length - 100);
+    // The newest 100, and those whose key must still be known.
+    list.splice(0, list.length, ...list.filter((x, i) => i >= list.length - 100 || recent(x)).slice(-500));
+    return true;
   });
 }
 export const goalNews = () => readShared(NEWS, []);
+
+// The way to tell the founder something. needs: it waits on them, so it is sent at night too (without a sound) and is
+// not held back by the hourly limit. key: the same thing is not told twice within 14 days.
+export function tell(text, { project = '', needs = false, key, at = Date.now() } = {}) {
+  const safe = SECRET.test(text) ? `${project ? `【${project}】` : ''}有樣嘢要話你知，但入面有似密碼嘅嘢，冇寫出嚟。喺電腦睇。` : String(text);
+  return addGoalNews({ kind: 'line', text: safe, project, needs, ...(key && { key }), at });
+}
+
+export function newsText(x) {
+  if (x.kind === 'line') return x.text;
+  const [head, what] = { done: ['🎉', '做完咗'], waiting: ['🙋', '要你決定'], paused: ['⏸', '做咗好多轉都未完，停低等你睇。喺個 chat 講「繼續」佢就再做'] }[x.kind] || ['•', ''];
+  return `${head} 【${x.project}】${x.title} ${what}${x.goal ? `\n目標：${x.goal}` : ''}${x.words ? `\n${x.words}` : ''}`;
+}

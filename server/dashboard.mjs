@@ -9,7 +9,7 @@ import { addonList } from './addons.mjs';
 import { explainApproval } from './explain.mjs';
 import { standingList } from './standing.mjs';
 import { address, appLink, chatList, commanderChat, groupAsks, pastDue } from './chats.mjs';
-import { blockedOnly, chains, dutyOf, isReady, stepState } from './relay.mjs';
+import { blockedOnly, chains, dutyOf, isReady, stepState, toCheck } from './relay.mjs';
 import { KNOWN, SKILL, SOURCE, installedSkills, skillUrl } from './skills.mjs';
 import path from 'node:path';
 import { changedFiles, projectMapSvg, scanProjectCached, teamMapSvg } from './map.mjs';
@@ -60,7 +60,7 @@ export function renderDashboard(store, { live = false } = {}) {
   const today = now().slice(0, 10);
   const main = goals.find((g) => g.status === 'active') || goals[0];
   const questions = memory.filter((m) => m.kind === 'question' && m.status === 'active');
-  const reports = tasks.filter((t) => t.status === 'reported');
+  const reports = toCheck(tasks);
   const runs = store.read('runs');
   const running = runs.filter((r) => runStatus(r) === 'running');
   const working = new Set([...tasks.filter((t) => t.status === 'claimed').map((t) => t.agent), ...running.map((r) => r.name)]);
@@ -132,6 +132,8 @@ export function renderDashboard(store, { live = false } = {}) {
     if (holding) return ['wait', `Waits for ${holding.agent}: same files`, open];
     if (team.find((x) => x.name === name)?.use === 'app' && open) return ['ready', 'Has work: open its app and say "stand by"', open];
     if (open) return ['ready', 'Has work, not started', open];
+    const stuck = ts.find((t) => t.status === 'stuck');
+    if (stuck) return ['stopped', 'Stuck: needs a decision', stuck];
     if (ts.length && ts.every((t) => t.status === 'verified')) return ['done', 'All done', null];
     return ['idle', 'Free', null];
   };
@@ -165,10 +167,10 @@ export function renderDashboard(store, { live = false } = {}) {
     const p = progress[t.id];
     return `<div class="step s-${state}"><span class="st-id">${esc(t.id)}${t.review ? ' · review' : ''}</span><span class="st-title">${esc(t.title)}</span>
       <span class="st-who">${esc(t.agent)}${where ? ` · ${esc(where)}` : ''}</span><span class="n-state"><span class="dot"></span>${esc(label)}${t.rounds ? ` · round ${t.rounds}` : ''}</span>
-      ${p && t.status !== 'verified' ? `<span class="st-now">“${esc(p.text)}” · ${esc(p.at.slice(11))}</span>` : t.status === 'rejected' && t.rejectNote ? `<span class="st-now">To change: ${esc(t.rejectNote.slice(0, 140))}</span>` : t.report && t.status !== 'verified' ? `<span class="st-now">${esc(t.report.summary.slice(0, 140))}</span>` : ''}</div>`;
+      ${t.status === 'stuck' ? `<span class="st-now">Failed ${esc(t.fails)} times: ${esc(String(t.lastFail?.why || '').slice(0, 140))}</span>` : p && t.status !== 'verified' ? `<span class="st-now">“${esc(p.text)}” · ${esc(p.at.slice(11))}</span>` : t.status === 'rejected' && t.rejectNote ? `<span class="st-now">To change: ${esc(t.rejectNote.slice(0, 140))}</span>` : t.report && t.status !== 'verified' ? `<span class="st-now">${esc(t.report.summary.slice(0, 140))}</span>` : ''}</div>`;
   };
   const running2 = chains(tasks).slice(0, 6);
-  const loose = tasks.filter((t) => ['claimed', 'rejected', 'reported'].includes(t.status) && !t.after && !tasks.some((x) => x.after === t.id)).slice(0, 6);
+  const loose = tasks.filter((t) => ['claimed', 'rejected', 'reported', 'stuck'].includes(t.status) && !t.after && !tasks.some((x) => x.after === t.id)).slice(0, 6);
   const stepsCard = running2.length || loose.length ? `<section class="card steps-card"><div class="card-h"><h2>Steps now</h2><span class="meta">${running2.length} chain${running2.length === 1 ? '' : 's'} · updates by itself</span></div>
     <p class="why">Who has each step and where it is. A step gets the results of the one before it by itself; a review can send it back.</p>
     ${running2.map((c) => `<div class="chain">${c.map(stepBox).join('<span class="arrow">→</span>')}</div>`).join('')}

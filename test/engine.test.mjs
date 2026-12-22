@@ -149,7 +149,7 @@ test('morning run: wakes the commander once a day, only when something needs it'
     assert.ok(m.run, 'started');
     assert.deepEqual(m.need, ['1 open message(s)']);
     await until(() => /claude\|commander\|.*morning run/.test(calls()));
-    assert.match(calls(), /--model sonnet/);
+    assert.match(calls(), /claude\|commander\|[\s\S]*Morning run[^|]*--model claude-opus/, 'the model the commander always has');
     assert.equal(morningRun(store), null, 'once a day');
     config(dir, { morningRun: false });
     assert.equal(morningRun(store, {}), null);

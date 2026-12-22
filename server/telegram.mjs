@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { goalNews, isNight, nightHours } from './night.mjs';
+import { goalNews, isNight, newsText, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
 import { shortAsk, shortWhat } from './explain.mjs';
 import { lastProject, pickProject } from './talk.mjs';
@@ -198,13 +198,11 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       delete stopped[g.chat];
       delete watch[g.chat];
       if (t - g.at < wait && !night) { goalsLater.push(g); continue; }
-      const head = { done: '🎉', waiting: '🙋', paused: '⏸' }[g.kind];
-      const what = { done: '做完咗', waiting: '要你決定', paused: '做咗好多轉都未完，停低等你睇。喺個 chat 講「繼續」佢就再做' }[g.kind];
-      const line = `${head} 【${g.project}】${g.title} ${what}${g.goal ? `\n目標：${g.goal}` : ''}${g.words ? `\n${g.words}` : ''}`;
+      const line = newsText(g);
       if (night) kept.push(line);
-      if (!night || g.kind === 'waiting') lines.push(line);
+      if (!night || g.kind === 'waiting' || g.needs === true) lines.push(line);
     }
-    const goalTitles = new Set(goals.map((g) => g.title));
+    const goalTitles = new Set(goals.map((g) => g.title).filter(Boolean));
     for (const [key, w] of Object.entries(waiting)) if (goalTitles.has(w.title)) { delete waiting[key]; asked[key] = t; }
     for (const [id, s] of Object.entries(stopped)) {
       if (t - s.at < wait) continue;

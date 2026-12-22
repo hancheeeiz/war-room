@@ -4,7 +4,7 @@
 // or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
 import fs from 'node:fs';
 import { allMemory, newestFirst, rulesInForce, search } from './memory.mjs';
-import { addGoalNews, isNight } from './night.mjs';
+import { addGoalNews, isNight, tell } from './night.mjs';
 import { now } from './store.mjs';
 import { SECRET as KEYS } from './tools.mjs';
 
@@ -28,6 +28,8 @@ export function carryOn(store, chat) {
     if (!before.gaveUp) {
       store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].carry = { ...before, gaveUp: now() }; });
       store.log({ agent: 'war-room', event: 'carry_on_gave_up', text: `${chat.name} did not finish ${mine.map((t) => t.id).join(', ')} after ${max} pushes` });
+      const what = mine.map((t) => `「${String(t.title || t.id).slice(0, 60)}」`).join('、');
+      try { tell(`⏸ 【${cfg.project}】${chat.title || chat.name} 做極都未完：${what}。\n想佢再做，喺個 chat 講「繼續」。`, { project: cfg.project, needs: true, key: `carry:${chat.id}:${key}:${now().slice(0, 10)}` }); } catch {}
     }
     return null;
   }

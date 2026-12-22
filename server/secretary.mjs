@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { which } from './agents.mjs';
 import { userDir } from './store.mjs';
-import { DEFAULT_MODELS, logUsage } from './brain.mjs';
+import { logUsage, models } from './brain.mjs';
 
 export const DAILY_LIMIT = 100;
 const WAIT_MS = 90e3;
@@ -44,7 +44,7 @@ export async function runApi(prompt, key = apiKey()) {
   const res = await fetch(`${base}/v1/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: DEFAULT_MODELS.small, max_tokens: 8000, system: SYSTEM, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: models().small, max_tokens: 8000, system: SYSTEM, messages: [{ role: 'user', content: prompt }] }),
     signal: AbortSignal.timeout(WAIT_MS),
   });
   const out = await res.json().catch(() => ({}));
@@ -89,7 +89,7 @@ export function parseAnswer(out) {
 function runClaude(prompt) {
   const cwd = path.join(userDir(), 'brain');
   fs.mkdirSync(cwd, { recursive: true });
-  const args = ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', '--model', DEFAULT_MODELS.small, '--system-prompt', SYSTEM];
+  const args = ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', '--model', models().small, '--system-prompt', SYSTEM];
   return new Promise((resolve, reject) => {
     const child = spawn(which('claude'), args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
@@ -133,6 +133,6 @@ export function ask(question, run = runner || answerText) {
     try { return parseAnswer(await run(`${prompt(first.look.join(' '))}\n\n（記憶已經搵過，今次一定要答，look 寫 []。搵唔到就老實講。）`)); } catch (e) { console.error(e.message); return { ...first, reply: `${first.reply}\n⚠️ 搵記憶嗰陣出咗問題，未必答到你，請再問一次。` }; }
   });
   queue = answer.catch(() => {});
-  try { logUsage({ task: 'secretary', model: DEFAULT_MODELS.small }); } catch {}
+  try { logUsage({ task: 'secretary', model: models().small }); } catch {}
   return answer;
 }

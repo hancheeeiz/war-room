@@ -162,17 +162,19 @@ export function models() {
 }
 
 // Work that never runs below strong: the guard and ask policy, secrets, money, and what a delete may remove.
-const FLOOR = /\b(guard|ask policy|approvals?|secrets?|passwords?|api keys?|tokens?|payments?|billing|money|delete list|security)\b/i;
+const FLOOR = /\b(guard|ask policy|approvals?|secrets?|passwords?|api keys?|tokens?|payments?|billing|money|delete list|security)\b|付款|收費|退款|密碼|金鑰|權限|保安|刪除/i;
 
 // The model for one Claude run the plugin starts. A model named by the founder (on a role, or for the commander) is a
-// pin and beats the table; a tier name is looked up; "cheap" from older tasks reads as standard. Nothing reaches the
-// top tier by itself.
+// pin and beats the table; a tier name is looked up; "cheap" from older tasks reads as standard. Work that failed twice
+// moves up to strong (movedUp). Nothing reaches the top tier by itself.
 export function pickModel({ pinned, commander = false, task } = {}) {
   const table = models();
   if (pinned) return { model: table[pinned] || (pinned === 'cheap' ? table.standard : pinned), tier: table[pinned] ? pinned : 'pinned' };
   const text = task ? `${task.title || ''} ${task.area || ''} ${task.doneCheck || ''} ${(task.files || []).join(' ')}` : '';
-  const tier = commander || task?.model === 'strong' || FLOOR.test(text) ? 'strong' : 'standard';
-  return { model: table[tier], tier };
+  const strong = commander || task?.model === 'strong' || FLOOR.test(text);
+  const movedUp = !strong && task?.fails >= 2;
+  const tier = strong || movedUp ? 'strong' : 'standard';
+  return { model: table[tier], tier, ...(movedUp && { movedUp }) };
 }
 
 export function logUsage(entry) {

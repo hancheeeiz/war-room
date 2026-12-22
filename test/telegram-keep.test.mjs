@@ -94,6 +94,36 @@ test('the morning brief and the night list survive a broken connection, and stan
   assert.ok(news.some((x) => /早晨/.test(x)));
 });
 
+test('that a chat stopped makes no sound, a question does, and what no longer fits is counted', async (t) => {
+  const p = await phone(t, { briefHour: 8, deps: { advise: async () => '' } });
+  p.working = [{ id: 'c1', title: 'Quiet', doing: 'x' }];
+  await p.round();
+  p.at += 5 * 60e3;
+  await p.round();
+  p.working = [];
+  p.asks = [asking('Loud', 'Which colour?')];
+  p.at += 60e3;
+  await p.round();
+  const silent = (word) => p.got.find((m) => m.text.includes(word)).disable_notification;
+  assert.deepEqual([silent('Quiet 停咗'), silent('Loud 問')], [true, false]);
+  // More than the lists hold, by day (after six in the hour) and at night.
+  for (let i = 1; i <= 50; i += 1) tell(`日頭 ${i}`, { project: 'Forge', at: p.at });
+  await p.round();
+  p.at = on(24, 30);
+  for (let i = 1; i <= 43; i += 1) tell(`夜晚 ${i}`, { project: 'Forge', at: p.at });
+  await p.round();
+  p.at = on(32, 5);
+  p.got.length = 0;
+  await p.round();
+  const [all] = [p.texts().join('\n')];
+  assert.match(all, /你瞓咗之後：\n\n（仲有 3 樣更早嘅，冇留低。）\n\n夜晚 4\n/);
+  assert.match(all, /未講嘅：\n\n（仲有 5 樣更早嘅，冇留低。）\n\n日頭 11\n/);
+  p.at = on(56, 5);
+  p.got.length = 0;
+  await p.round();
+  assert.ok(!/更早嘅/.test(p.texts().join('\n')));
+});
+
 test('a message Telegram refuses does not hold back the ones behind it, and a long one comes in parts', async (t) => {
   const p = await phone(t);
   p.fail = (text) => (text.includes('BAD') ? '400' : '');

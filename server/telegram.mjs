@@ -507,6 +507,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   // Tell the founder what changed without being asked: a chat that worked a while has stopped, a chat is asking
   // something, and a short brief every morning. At night see night.mjs, and never more than a few lines an hour.
   const hourOf = (ms) => new Date(ms).getHours();
+  const LISTED = 40; // as many as the morning tells of the night, and of what was too much the day before
   function pushNews() {
     const state = load();
     const t = clock();
@@ -612,7 +613,8 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       }
       const next = rooms.find((r) => r.name === s.project)?.project.next;
       const text = `✅ 【${s.project}】${s.title} 停咗${wait ? ` ${mins(t - s.at)} 分鐘` : ''}${said[id] ? `\n佢話：${said[id]}` : last(s.doing)}${next ? `\n項目下一步：${String(next).slice(0, 140)}` : ''}`;
-      if (night) kept.push(text); else lines.push({ text, to: of(s.project, text) });
+      // Most of what comes in a day is this, and none of it asks for anything: no sound.
+      if (night) kept.push(text); else lines.push({ text, to: of(s.project, text), extra: { disable_notification: true } });
     }
     if (old) lines.push({ needs: true, text: `🙋 有 ${old} 樣之前問落、等緊你答或者揀。撳「${KEYS.today}」，再撳個項目睇。` });
     for (const [key, { w, name, since }] of waiting) {
@@ -628,8 +630,11 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const sentThisHour = state.hour === hour ? state.hourCount || 0 : 0;
     let left = 6 - sentThisHour;
     const out = lines.filter((l) => l.needs || (left -= 1) >= 0);
-    const over = [...(state.over || []), ...lines.filter((l) => !out.includes(l)).map((l) => ({ day: new Date(t).toDateString(), text: l.text }))].slice(-40);
-    write(stateFile(), queued({ ...load(), watch, stopped, askedGroups: undefined, askedKeys: asked, absent, direct: Object.fromEntries(Object.entries(direct).slice(-50)), waitAsk: Object.fromEntries([...waiting].map(([key, { since }]) => [key, { since }])), hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: [...new Set(kept)].slice(-40), over },
+    const over = [...(state.over || []), ...lines.filter((l) => !out.includes(l)).map((l) => ({ day: new Date(t).toDateString(), text: l.text }))];
+    const asleep = [...new Set(kept)];
+    // What is let go here is at least counted in the morning.
+    const lost = { night: (state.lost?.night || 0) + Math.max(0, asleep.length - LISTED), over: (state.lost?.over || 0) + Math.max(0, over.length - LISTED) };
+    write(stateFile(), queued({ ...load(), watch, stopped, askedGroups: undefined, askedKeys: asked, absent, direct: Object.fromEntries(Object.entries(direct).slice(-50)), waitAsk: Object.fromEntries([...waiting].map(([key, { since }]) => [key, { since }])), hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: asleep.slice(-LISTED), over: over.slice(-LISTED), lost },
       [...out.map((l) => ({ text: l.text, extra: l.extra, to: l.to, later: !l.needs })), ...files]));
   }
 
@@ -651,9 +656,10 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       try { advice = await advise(); } catch (e) { console.error(e.message); }
       brief = briefText({ ...facts, advice });
     }
-    const listed = (head, list) => (list.length ? `${head}\n\n${list.map((x) => x.slice(0, 420)).join('\n\n')}` : '');
-    const texts = [listed('🌙 你瞓咗之後：', night), listed('📋 之前太多嘢，未講嘅：', over.map((x) => x.text)), brief].filter(Boolean);
-    write(stateFile(), queued({ ...load(), briefDay: day, night: [], over: (load().over || []).filter((x) => x.day === day) }, texts.map((text) => ({ text }))));
+    const { lost } = load();
+    const listed = (head, list, more) => (list.length ? [head, more ? `（仲有 ${more} 樣更早嘅，冇留低。）` : null, ...list.map((x) => x.slice(0, 420))].filter(Boolean).join('\n\n') : '');
+    const texts = [listed('🌙 你瞓咗之後：', night, lost?.night), listed('📋 之前太多嘢，未講嘅：', over.map((x) => x.text), lost?.over), brief].filter(Boolean);
+    write(stateFile(), queued({ ...load(), briefDay: day, night: [], lost: undefined, over: (load().over || []).filter((x) => x.day === day) }, texts.map((text) => ({ text }))));
     if (brief) try { addToThread({ from: 'it', kind: 'news', project: 'War Room', text: brief }); } catch (e) { console.error(e.message); }
   }
 

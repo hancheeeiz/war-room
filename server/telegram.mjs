@@ -535,7 +535,13 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     // What waits for their words: kept until it has waited long enough, and dropped the moment it is answered. What was
     // there before the first look is only counted.
     let old = 0;
+    // absent: told, and then no longer waiting (answered on the page, or in the chat itself). Asked after that it is a new
+    // question, though its words are the same; a chat that asks it over and over is told once in ten minutes.
+    const open = new Set(rooms.flatMap((r) => (r.waiting || []).map((w) => w.key)));
+    const absent = Object.fromEntries(Object.keys(asked).filter((k) => state.absent?.[k] || !open.has(k)).map((k) => [k, state.absent?.[k] || t]));
     for (const r of rooms) for (const w of r.waiting || []) {
+      if (w.kind === 'chat' && asked[w.key]) delete stopped[w.id];
+      if (absent[w.key] && w.atMs > absent[w.key] && t - asked[w.key] >= 10 * 60e3) { delete asked[w.key]; delete absent[w.key]; }
       if (asked[w.key]) continue;
       if (!state.askedKeys) { asked[w.key] = t; old += 1; continue; }
       if (w.kind === 'chat' && Object.values(direct).some((d) => d.id === w.id && w.atMs < d.at + 2 * 60e3)) { asked[w.key] = t; continue; }
@@ -623,7 +629,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     let left = 6 - sentThisHour;
     const out = lines.filter((l) => l.needs || (left -= 1) >= 0);
     const over = [...(state.over || []), ...lines.filter((l) => !out.includes(l)).map((l) => ({ day: new Date(t).toDateString(), text: l.text }))].slice(-40);
-    write(stateFile(), queued({ ...load(), watch, stopped, askedGroups: undefined, askedKeys: asked, direct: Object.fromEntries(Object.entries(direct).slice(-50)), waitAsk: Object.fromEntries([...waiting].map(([key, { since }]) => [key, { since }])), hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: [...new Set(kept)].slice(-40), over },
+    write(stateFile(), queued({ ...load(), watch, stopped, askedGroups: undefined, askedKeys: asked, absent, direct: Object.fromEntries(Object.entries(direct).slice(-50)), waitAsk: Object.fromEntries([...waiting].map(([key, { since }]) => [key, { since }])), hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: [...new Set(kept)].slice(-40), over },
       [...out.map((l) => ({ text: l.text, extra: l.extra, to: l.to, later: !l.needs })), ...files]));
   }
 

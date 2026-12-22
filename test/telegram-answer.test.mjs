@@ -452,6 +452,43 @@ test('how a 做到完 ended is told, also when Telegram looks before the app has
   assert.deepEqual(about, ['🎉 【Late】Builder 做完咗\n目標：付款頁'], 'once, and not as stopped too');
 });
 
+test('a question that was answered elsewhere and is asked again is told again; one that still waits is not', async (t) => {
+  let at = new Date(2026, 11, 22, 12, 0).getTime();
+  const working = [];
+  let waiting = [];
+  const p = await phone(t, { clock: () => at, overview: () => [{ dir: '/q', name: 'Quiz', approvals: [], waiting, project: { working } }] });
+  const asks = () => [{ kind: 'chat', key: 'k'.repeat(16), id: A, dir: '/q', who: 'Builder', text: '出街未？', atMs: at }];
+  const told = () => p.messages.filter((m) => /Builder/.test(m.text)).map((m) => m.text);
+  const works = async (mins) => { waiting = []; working.push({ id: A, title: 'Builder', doing: 'x' }); await p.round(); at += mins * 60e3; await p.round(); working.length = 0; };
+  waiting = asks();
+  await p.round();
+  assert.equal(told().length, 1);
+  // It is not in the list for a moment, and still the same question.
+  const same = waiting;
+  waiting = [];
+  at += 20 * 60e3;
+  await p.round();
+  waiting = same;
+  await p.round();
+  assert.equal(told().length, 1);
+  // Answered on the page; it worked and asks once more.
+  await works(3);
+  waiting = asks();
+  at += 60e3;
+  await p.round();
+  assert.deepEqual(told(), Array(2).fill('🙋 【Quiz】Builder 問：\n出街未？'), 'and not as stopped');
+  // At once again: not a third time within ten minutes, and not forgotten either.
+  await works(3);
+  waiting = asks();
+  at += 60e3;
+  await p.round();
+  assert.equal(told().length, 2);
+  at += 10 * 60e3;
+  await p.round();
+  await p.round();
+  assert.deepEqual(told(), Array(3).fill('🙋 【Quiz】Builder 問：\n出街未？'));
+});
+
 test('a chat that gave up is told once, not also as stopped', async (t) => {
   let at = new Date(2026, 11, 22, 12, 0).getTime();
   const working = [{ id: A, title: 'Builder', doing: 'x' }];

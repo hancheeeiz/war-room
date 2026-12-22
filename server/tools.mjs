@@ -1,5 +1,5 @@
 // War room tools. The MCP server and the CLI both call these, so every agent sees the same rules.
-import { FROM_FOUNDER, brainBrief, rememberEverywhere } from './brain.mjs';
+import { FROM_FOUNDER, brainBrief, rememberEverywhere, sharedMemory } from './brain.mjs';
 import { allMemory, covers, isRule, newestFirst, projectNames, ruleInForce, rulePayload, rulesInForce, search } from './memory.mjs';
 import path from 'node:path';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
@@ -65,6 +65,26 @@ export function autoRemember(store, { kind, text, source, tags = [] }) {
   });
 }
 
+// The item "replaces" names. A rule gives way only to a new rule, which the founder confirms.
+function toReplace(memory, id, forRule = false) {
+  const old = memory.find((m) => m.id === id);
+  if (!old) throw new Refused(`No memory item ${id} in this project.${/^b\d+$/.test(id) ? ' It is shared by all projects: add everywhere: true.' : id.includes('@') ? ' It is kept in another folder: store the new one here with keepBoth: true.' : ''}`);
+  if (forRule && old.status !== 'active') throw new Refused(`${id} is not in force ("${old.status}"), so there is nothing to replace. Leave replaces out.`);
+  if (!forRule && isRule(old) && ['active', 'proposed'].includes(old.status)) throw new Refused(`${id} is a rule. Only a new rule can take its place, once the founder confirms it: kind rule or never, with replaces ${id}.`);
+  return old;
+}
+
+// Older items in force that seem to be about the same thing, and what to do about them.
+function clash(list, a) {
+  const conflicts = list.filter((m) => m.status === 'active' && ![...LOG_KINDS, 'question'].includes(m.kind) && sameTopic(m.text, a.text)).map(({ sig, ...m }) => m);
+  return conflicts.length ? {
+    stored: false,
+    next: 'If the founder just said this, call again with replaces (for an id that starts with b: everywhere: true as well), or with keepBoth: true when both hold. Ask them only if you cannot tell.',
+    askFounder: `You said: "${a.text}". Earlier: ${conflicts.map((c) => `[${c.id}] ${c.date}: "${c.text}"`).join('; ')}. Replace the earlier one, or keep both?`,
+    conflicts,
+  } : null;
+}
+
 // ── Approvals ───────────────────────────────────────────
 // Agents can ask and check; only the founder (the page or the CLI, never an MCP tool) can answer.
 export const APPROVAL_TTL_MIN = 30;
@@ -105,7 +125,7 @@ export function retireRequest(store, command, note) {
   });
 }
 
-export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about, standing, perDay, items, session }) {
+export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, replaces, about, standing, perDay, items, session }) {
   // A standing yes covers a whole kind of action from now on; its words come from the plugin, not from the chat.
   let extra = {};
   if (standing) {
@@ -122,7 +142,7 @@ export function requestApproval(store, { agent, action, why, command, type = 'ac
     const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId) || (extra.kind && x.type === 'standing' && x.kind === extra.kind)));
     // The same ask again is the same request, counted: the founder sees one item, not a pile.
     if (open) { open.times = (open.times || 1) + 1; open.lastAsked = now(); return open; }
-    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, about: about ? String(about).slice(0, 300) : undefined, ...(items?.length && { items: items.slice(0, 200) }), ...(session && { session: String(session).slice(0, 80) }), status: 'pending', asked: now(), askedMs: Date.now() };
+    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, ...(replaces && { replaces }), about: about ? String(about).slice(0, 300) : undefined, ...(items?.length && { items: items.slice(0, 200) }), ...(session && { session: String(session).slice(0, 80) }), status: 'pending', asked: now(), askedMs: Date.now() };
     approvals.push(ap);
     store.log({ agent, event: 'approval_requested', id: ap.id, text: action });
     return ap;
@@ -159,8 +179,12 @@ export function resolveApproval(store, { id, yes, by = 'founder', note, items })
     store.update('memory', (memory) => {
       const m = memory.find((x) => x.id === ap.memoryId);
       if (!m) return;
-      if (yes) Object.assign(m, { status: 'active', confirmedBy: 'founder', sig: sign(rulePayload({ ...m, status: 'active' })) });
-      else m.status = 'rejected';
+      if (yes) {
+        Object.assign(m, { status: 'active', confirmedBy: 'founder', sig: sign(rulePayload({ ...m, status: 'active' })) });
+        // Only what the request showed them (ap.replaces) goes out of force.
+        const old = ap.replaces && memory.find((x) => x.id === ap.replaces && x.status === 'active');
+        if (old) Object.assign(old, { status: 'replaced', replacedBy: m.id });
+      } else m.status = 'rejected';
     });
   }
   return ap;
@@ -505,7 +529,7 @@ export const TOOLS = [
   },
   {
     name: 'remember',
-    description: 'Store one thing in the long-term memory map. kind: rule (hard rule, shown to every agent), never (mistake not to repeat), decision, pref, fact, problem (a blocker or bug you hit — log it so no other chat hits it blind), idea (a new idea from the founder or a chat), todo (something the founder said needs doing), question (waiting on the founder). For rule/never/decision/pref/fact: if it may conflict with an older item, nothing is stored and the conflicts are returned: ask the founder, then call again with replaces=<old id> or keepBoth=true. Problems, ideas and to-dos are stored straight away. Give 2 to 4 tags, each topic in English and in Chinese: the founder writes both, and a search in one language finds the other only by its tag.',
+    description: 'Store one thing in the long-term memory map. kind: rule (hard rule, shown to every agent), never (mistake not to repeat), decision, pref, fact, problem (a blocker or bug you hit — log it so no other chat hits it blind), idea (a new idea from the founder or a chat), todo (something the founder said needs doing), question (waiting on the founder). For rule/never/decision/pref/fact: if it may conflict with an older item, nothing is stored and the conflicts are returned: when the founder just said it, call again with replaces=<old id> (the newest word wins) or keepBoth=true; ask them only if you cannot tell. A new rule that takes the place of an old one also names it in replaces. Problems, ideas and to-dos are stored straight away. Give 2 to 4 tags, each topic in English and in Chinese: the founder writes both, and a search in one language finds the other only by its tag.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -526,30 +550,31 @@ export const TOOLS = [
       }
       if (a.everywhere) {
         if (!['fact', 'pref', 'decision'].includes(a.kind)) throw new Refused('Only a fact, pref or decision can be shared with every project. Rules stay per project, confirmed by the founder.');
-        return { stored: true, item: rememberEverywhere({ kind: a.kind, text: a.text, source: a.source || a.agent, project: store.config().project, replaces: a.replaces, tags: a.tags }) };
+        const again = (m) => m.text.trim().toLowerCase() === a.text.trim().toLowerCase();
+        const older = !a.replaces && !a.keepBoth && clash(sharedMemory().filter((m) => !again(m)).map((m) => ({ ...m, status: 'active' })), a);
+        return older || { stored: true, item: rememberEverywhere({ kind: a.kind, text: a.text, source: a.source || a.agent, project: store.config().project, replaces: a.replaces, tags: a.tags }) };
       }
       if (LOG_KINDS.includes(a.kind) && !a.replaces) return { stored: true, item: autoRemember(store, { kind: a.kind, text: a.text, source: a.source || a.agent, tags: a.tags }) };
       if (['rule', 'never'].includes(a.kind)) {
         // A rule reaches every chat, so a chat (or text a chat read somewhere) must never be able to create one alone.
+        let old;
         const item = store.update('memory', (memory) => {
+          old = a.replaces && toReplace(memory, a.replaces, true);
           const item = { id: nextId(memory, 'm'), kind: a.kind, text: a.text, date: now(), source: a.source || a.agent, tags: a.tags || [], status: 'proposed', replaces: a.replaces };
           memory.push(item);
           return item;
         });
-        const ap = requestApproval(store, { agent: a.agent, type: 'rule', memoryId: item.id, action: `New ${a.kind === 'never' ? '"never again"' : ''} rule for every chat: ${a.text}`, why: `Proposed by ${a.agent}` });
+        // What it takes the place of stands in front, so it is seen where a long text is cut.
+        const instead = old ? `（取代：「${old.text.replace(/\s+/g, ' ').slice(0, 120)}${old.text.length > 120 ? '…' : ''}」）` : '';
+        const ap = requestApproval(store, { agent: a.agent, type: 'rule', memoryId: item.id, replaces: old?.id, action: `New ${a.kind === 'never' ? '"never again"' : ''} rule for every chat: ${instead}${a.text}`, why: `Proposed by ${a.agent}` });
         return { stored: false, pendingFounder: ap.id, next: `Rules only take effect after the founder confirms ${ap.id} on the war-room page.` };
       }
       return store.update('memory', (memory) => {
-        if (!a.replaces && !a.keepBoth) {
-          const conflicts = memory.filter((m) => m.status === 'active' && ![...LOG_KINDS, 'question'].includes(m.kind) && sameTopic(m.text, a.text));
-          if (conflicts.length) {
-            return { stored: false, askFounder: `You said: "${a.text}". Earlier: ${conflicts.map((c) => `[${c.id}] ${c.date}: "${c.text}"`).join('; ')}. Replace the earlier one, or keep both?`, conflicts };
-          }
-        }
+        const older = !a.replaces && !a.keepBoth && clash([...memory, ...sharedMemory().map((m) => ({ ...m, status: 'active', from: 'all projects' }))], a);
+        if (older) return older;
         const item = { id: nextId(memory, 'm'), kind: a.kind, text: a.text, date: now(), source: a.source || a.agent, tags: a.tags || [], status: 'active' };
         if (a.replaces) {
-          const old = memory.find((m) => m.id === a.replaces);
-          if (!old) throw new Refused(`No memory item ${a.replaces} in this project.${/^b\d+$/.test(a.replaces) ? ' It is shared by all projects: add everywhere: true.' : a.replaces.includes('@') ? ' It is kept in another folder: store the new one here with keepBoth: true.' : ''}`);
+          const old = toReplace(memory, a.replaces);
           old.status = 'replaced';
           old.replacedBy = item.id;
           item.replaces = old.id;
@@ -618,7 +643,9 @@ export const TOOLS = [
     description: 'For background chats, or when the founder is away: ask them to approve one exact action (a deploy, push, publish, payment, deletion or key use) from the war-room page. In a chat the founder is in, do not file this for a shell command: run it, and Claude\'s Allow box asks them right there. Put the exact shell command in "command" when there is one. One approval covers that one action once, for 30 minutes. Or, when the same kind of action keeps waiting on the founder, ask once for a standing yes ("standing": "email-replies" lets chats answer people who emailed first, without asking each time, up to a daily limit). You can never approve it yourself.',
     inputSchema: { type: 'object', properties: { agent: AGENT, action: str('Plain words: what will happen.'), why: str('Why it is needed now.'), command: str('The exact command that will run, if any.'), standing: { type: 'string', enum: Object.keys(STANDING_KINDS), description: 'Ask for a standing yes for this whole kind of action instead of one action.' }, perDay: { type: 'number', description: 'With standing: the most per day (default 50).' } }, required: ['agent', 'action', 'why'] },
     run: (store, a) => {
-      const ap = requestApproval(store, a);
+      // Only what the founder is shown: which rule a yes confirms or retires is never a chat's to say here.
+      const { agent, action, why, command, standing, perDay } = a;
+      const ap = requestApproval(store, { agent, action, why, command, standing, perDay });
       return { approval: ap, next: `Wait for the founder. Check with check_approval id ${ap.id}; nothing happens until it says approved.` };
     },
   },

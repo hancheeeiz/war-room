@@ -20,7 +20,8 @@ import { resumeAfterApproval } from './agents.mjs';
 import { summary } from './widget.mjs';
 import { PAGE } from './hubpage.mjs';
 import { keepLoose, knownProjects, looseThoughts, placeLoose, profile, rememberEverywhere, sharedMemory } from './brain.mjs';
-import { FROM_FOUNDER, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
+import { allMemory } from './memory.mjs';
+import { FROM_FOUNDER, REPLACEABLE, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
 import { commanderReach } from './wake.mjs';
 import { projectView } from './projectview.mjs';
 
@@ -177,9 +178,15 @@ function carryOut(parts, whole) {
   let unclear = false;
   // One piece that fails is told, and never holds back the others.
   const safely = (words, fn) => { try { fn(); } catch (e) { console.error(e.message); lines.push(`⚠️ 呢樣未處理到，請再講一次：「${short(words)}」`); } };
+  // What they changed their mind about: only something in force in the memory this goes to, and never a rule.
+  const older = (p, memory) => p.replaces && memory.find((m) => m.id === p.replaces && (m.status || 'active') === 'active' && REPLACEABLE.includes(m.kind) && m.text.trim() !== p.words.trim());
+  const instead = (old) => (old ? `（取代：「${short(old.text)}」）` : '');
   const keep = (p, kind) => {
-    const out = callTool(storeOf(homeOf(p.project)), 'remember', { agent: 'founder', kind, text: p.words, source: FROM_FOUNDER, keepBoth: true });
+    const store = storeOf(p.project.home || homeOf(p.project));
+    const old = kind === 'pref' && older(p, store.read('memory'));
+    const out = callTool(store, 'remember', { agent: 'founder', kind, text: p.words, source: FROM_FOUNDER, ...(old ? { replaces: old.id } : { keepBoth: true }) });
     if (out.error) throw new Error(out.error);
+    return instead(old);
   };
   const send = (room, words, how) => { const { note, link } = handOver(room, words.join('\n'), how); links.push(link); lines.push(`📤 【${room.name}】${words.map((w) => `「${short(w)}」`).join('、')}\n${note}`); };
   for (const p of parts) safely(p.words, () => {
@@ -201,14 +208,15 @@ function carryOut(parts, whole) {
       const x = keepLoose({ kind: p.kind, text: p.words, about: p.about });
       lines.push(`📥 分唔清要記嘅係邊句，所以成段收起咗（${x.id}），未當係你嘅決定。想記邊句，單獨再講一次就得。`);
     } else if (p.kind === 'remember' && p.everywhere) {
-      rememberEverywhere({ kind: 'pref', text: p.words, source: FROM_FOUNDER, max: 4096 });
-      lines.push(`🧠 記住咗（所有項目）：「${short(p.words)}」`);
+      const old = older(p, sharedMemory());
+      rememberEverywhere({ kind: 'pref', text: p.words, source: FROM_FOUNDER, max: 4096, replaces: old?.id });
+      lines.push(`🧠 記住咗（所有項目）：「${short(p.words)}」${instead(old)}`);
     } else if (!p.project) {
       const x = keepLoose({ kind: p.kind, text: p.words, about: p.about });
       lines.push(`📥 ${p.about ? `「${p.about}」未係項目` : '唔知屬於邊個項目'}，收起咗（${x.id}）：「${short(p.words)}」`);
     } else {
-      keep(p, p.kind === 'idea' ? 'idea' : 'pref');
-      lines.push(`${p.kind === 'idea' ? '💡' : '🧠'} 【${p.project.name}】${p.kind === 'idea' ? '記低咗諗法' : '記住咗'}：「${short(p.words)}」`);
+      const took = keep(p, p.kind === 'idea' ? 'idea' : 'pref');
+      lines.push(`${p.kind === 'idea' ? '💡' : '🧠'} 【${p.project.name}】${p.kind === 'idea' ? '記低咗諗法' : '記住咗'}：「${short(p.words)}」${took}`);
     }
   });
   // A piece that is the whole message of several things is as uncertain as one that was not found.
@@ -251,13 +259,14 @@ export function sayTo(room, words, { sure = false, named = sure } = {}) {
   }
   // Read when its turn comes: a message sent just before this one may have changed the project, or kept a thought apart.
   const question = () => {
-    list = overview();
+    // The folder whose item numbers the secretary sees is the one its answer is stored in.
+    list = overview().map((p) => ({ ...p, home: homeOf(p) }));
     const last = named ? room.name : lastProject(mine.id) || room.name;
     here = list.find((p) => p.name === last) || list.find((p) => p.name === room.name) || room;
     aboutProject(mine.id, here.name);
     const history = readThread().filter((e) => e.kind !== 'ack' && !(e.from === 'me' && e.id >= mine.id)).slice(-8);
-    const memories = new Map(list.map((p) => [p.name, (p.dirs || [p.dir]).map((d) => { try { return storeOf(d).read('memory'); } catch { return []; } })]));
-    const about = [profile(), ...sharedMemory().slice(-40).map((m) => `- ${m.text}`)].filter((t) => t && !SECRET.test(t));
+    const memories = new Map(list.map((p) => { try { return [p.name, [allMemory(storeOf(p.home)).filter((m) => m.from !== 'all projects')]]; } catch { return [p.name, []]; } }));
+    const about = [profile(), ...sharedMemory().slice(-40).map((m) => `- [${m.id}] ${m.text}`)].filter((t) => t && !SECRET.test(t));
     return { projects: list, history, words, about, loose: looseThoughts(), last: here.name, memory: (p, search) => memoryLines(memories.get(p.name) || [], search) };
   };
   ask(question).then((answer) => {

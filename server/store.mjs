@@ -177,7 +177,11 @@ export function likeness(a, b) {
 
 // Two memory items are about the same thing only when they share several real words AND those words are most of
 // the shorter one. Numbers (dates, times, ids) never count: two unrelated facts saved the same minute share them.
+// In Chinese a whole sentence is one word, so there the pairs of neighbouring characters are compared too.
 export function sameTopic(a, b) {
+  const [pa, pb] = [pairs(a), pairs(b)];
+  const both = [...pa].filter((x) => pb.has(x)).length;
+  if (both >= 4 && both / Math.min(pa.size, pb.size) >= 0.5) return true;
   const real = (t) => words(t).filter((w) => !/^\d+$/.test(w));
   const wa = real(a);
   const wb = new Set(real(b));

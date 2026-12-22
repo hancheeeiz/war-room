@@ -213,6 +213,8 @@ export function seeChat(store, input = {}, event) {
     const c = chats[id] || { id, since: now() };
     Object.assign(c, { title, cwd, folder: folderLabel(cwd), branch: branchOf(cwd) || c.branch || null, state, last: now(), lastMs: nowMs });
     if (model) c.model = model;
+    // Its context was summed up: what memory showed it may be gone from it (see memoryFor).
+    if (event === 'start' && input.source === 'compact') delete c.shown;
     if (doing) { c.doing = doing; c.doingMs = nowMs; }
     if (event === 'prompt') { c.turns = (c.turns || 0) + 1; if (doing) c.task = doing; }
     if (event === 'stop') c.doing = c.task ? `Finished: ${c.task}`.slice(0, 100) : c.doing;

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +60,19 @@ test('over HTTP: an answer and a choice change the project, words for a project 
   assert.deepEqual([long.status, long.error], [400, '太長（最多 4000 字），請分開講。']);
   assert.equal(thread().length, lines, 'nothing of it is passed on');
   assert.equal((await post('/api/say', { text: '字'.repeat(4000) })).status, 200);
+});
+
+test('nobody without the key can bring the page down', async (t) => {
+  const token = 'k'.repeat(32);
+  const srv = await startHub({ port: 0, token, host: '127.0.0.1' });
+  t.after(() => { srv.closeAllConnections?.(); srv.close(); });
+  const { port } = srv.address();
+  // As many characters as the key, in more bytes; and an address that is none.
+  const get = (path_, headers = {}) => new Promise((resolve, reject) => { http.get({ host: '127.0.0.1', port, path: path_, headers }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject); });
+  assert.equal(await get(`/?t=${encodeURIComponent('杯'.repeat(32))}`), 403);
+  assert.equal(await get('/', { 'x-war-room-token': 'é'.repeat(32) }), 403);
+  assert.equal(await get('//'), 400);
+  assert.equal(await get(`/?t=${token}`), 200);
 });
 
 // The page's own script, on just enough of a page to run.

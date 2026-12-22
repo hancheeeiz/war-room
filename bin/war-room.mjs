@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isatty } from 'node:tty';
 import { execFile } from 'node:child_process';
-import { Store, now, sign, userConfig, userDir } from '../server/store.mjs';
+import { Store, addressOf, now, sameKey, sign, userConfig, userDir } from '../server/store.mjs';
 import { addonList, approveAddon, startAddons } from '../server/addons.mjs';
 import { decideSkill, installedSkills } from '../server/skills.mjs';
 import { addBrainRule, brainRules, fromChat, switchBrainRule } from '../server/brain.mjs';
@@ -70,7 +70,7 @@ async function serve(opts = {}) {
   const keepFile = `${userDir()}/lan-link`;
   let token = (opts.keepLink ?? rest.includes('--keep-link')) && fs.existsSync(keepFile) ? fs.readFileSync(keepFile, 'utf8').trim() : crypto.randomBytes(24).toString('base64url');
   if (lan) fs.writeFileSync(keepFile, token, { mode: 0o600 });
-  const tokenOk = (got) => !lan || (typeof got === 'string' && got.length === token.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(token)));
+  const tokenOk = (got) => !lan || sameKey(got, token);
   const version = () => ['memory', 'goals', 'tasks', 'messages', 'approvals', 'runs', 'debates', 'team', 'shelf', 'progress', 'skills'].map((n) => { try { return fs.statSync(`${store.root}/${n}.json`).mtimeMs; } catch { return 0; } }).join('-')
     + (fs.existsSync(`${store.root}/log.jsonl`) ? fs.statSync(`${store.root}/log.jsonl`).mtimeMs : 0);
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
@@ -131,7 +131,8 @@ async function serve(opts = {}) {
     '/api/goal': (b) => told(() => decideGoal(store, b.goalId, b.choice, b.mark)),
   };
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://x');
+    const url = addressOf(req);
+    if (!url) { res.writeHead(400); return res.end('Bad address'); }
     if (!tokenOk(url.searchParams.get('t') || req.headers['x-war-room-token'])) { res.writeHead(403); return res.end('Forbidden'); }
     // A local page must only answer to localhost names, or a malicious site could rebind its DNS to it.
     if (!lan && !new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]).has(req.headers.host)) { res.writeHead(403); return res.end('Forbidden host'); }

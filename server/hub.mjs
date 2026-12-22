@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registered } from './engine.mjs';
 import { explainApproval, reasonsOf, shortWhat, shortWhatAll } from './explain.mjs';
-import { Store, likeness, userDir } from './store.mjs';
+import { Store, addressOf, likeness, sameKey, userDir } from './store.mjs';
 import { chatList, commanderChat, groupAsks } from './chats.mjs';
 import { attached, fileMark, isPicture, keptFile, stillKept } from './files.mjs';
 import { goalNews, newsText } from './night.mjs';
@@ -621,8 +621,6 @@ function sendFile(res, id) {
   res.end(file.data);
 }
 
-const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-
 const everything = () => ({ at: new Date().toISOString(), rooms: overview(), talk: thread(), reminders: reminders() });
 
 // Pushes the overview to every open page the moment it changes (checked every 3 seconds, one check for all pages).
@@ -657,8 +655,9 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
   const live = liveStream();
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://x');
-    if (!same(url.searchParams.get('t') || req.headers['x-war-room-token'], token)) { res.writeHead(403); return res.end('Forbidden'); }
+    const url = addressOf(req);
+    if (!url) { res.writeHead(400); return res.end('Bad address'); }
+    if (!sameKey(url.searchParams.get('t') || req.headers['x-war-room-token'], token)) { res.writeHead(403); return res.end('Forbidden'); }
     if (req.method === 'GET' && url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
         'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" });

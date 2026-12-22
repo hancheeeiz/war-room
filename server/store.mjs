@@ -53,6 +53,15 @@ export function sign(payload) {
   return crypto.createHmac('sha256', secretKey()).update(payload).digest('hex');
 }
 
+// Is this the key of the page's link? Anybody on the same Wi-Fi may ask, with anything in it. The hashes are always as long
+// as each other, whatever was sent.
+export function sameKey(got, key) {
+  const hash = (t) => crypto.createHash('sha256').update(t).digest();
+  return typeof got === 'string' && crypto.timingSafeEqual(hash(got), hash(key));
+}
+// The address asked for, or null when it is none.
+export const addressOf = (req) => { try { return new URL(req.url, 'http://x'); } catch { return null; } };
+
 export function verify(payload, sig) {
   if (typeof sig !== 'string' || !/^[0-9a-f]{64}$/.test(sig)) return false;
   return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(sign(payload)));

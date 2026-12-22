@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isatty } from 'node:tty';
 import { execFile } from 'node:child_process';
 import { Store, now, sign, userConfig, userDir } from '../server/store.mjs';
 import { addonList, approveAddon, startAddons } from '../server/addons.mjs';
@@ -24,8 +25,9 @@ import { memoryNote, rulesInForce } from '../server/memory.mjs';
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name, dflt) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : dflt; };
 const store = new Store();
-// What Claude Code passes a hook on stdin (session id, transcript, folder). Empty when run by hand.
-const hookInput = () => { try { return process.stdin.isTTY ? {} : JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { return {}; } };
+// What Claude Code passes a hook on stdin (session id, transcript, folder). Empty when run by hand. Not process.stdin: that
+// stops waiting for input, so on a busy Mac, where it comes a moment later, the hook would do nothing.
+const hookInput = () => { try { return isatty(0) ? {} : JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { return {}; } };
 
 // One stale pass: post an inbox alert to the commander for every silent claimed task (deduped).
 function checkStale(store) {

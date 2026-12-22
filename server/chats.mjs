@@ -299,7 +299,7 @@ export function groupAsks(chats) {
     const k = sameAsk(c);
     const g = groups.get(k) || { title: c.title || 'A chat', needs: c.needs || '', count: 0, lastMs: 0 };
     g.count += 1;
-    if ((c.lastMs || 0) >= g.lastMs) Object.assign(g, { title: c.title || g.title, needs: c.needs || g.needs, lastMs: c.lastMs || 0 });
+    if ((c.lastMs || 0) >= g.lastMs) Object.assign(g, { title: c.title || g.title, needs: c.needs || g.needs, doing: c.doing || g.doing, lastMs: c.lastMs || 0 });
     groups.set(k, g);
   }
   return [...groups.values()].sort((a, b) => b.lastMs - a.lastMs);

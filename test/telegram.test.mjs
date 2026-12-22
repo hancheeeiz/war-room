@@ -250,12 +250,12 @@ test('Telegram: tells you when a chat has stopped or asks, quietly at night, and
   at += 200e3; await bot.once({ wait: 0 });
   working = []; at += 30e3; await bot.once({ wait: 0 });
   at += 30e3; await bot.once({ wait: 0 });
-  assert.ok(texts().some((x) => /Builder 停低喇/.test(x) && /Editing page\.js/.test(x)));
-  assert.equal(sent.find((s) => /停低喇/.test(s.text || '')).disable_notification, true, 'silent before 8:00');
+  assert.ok(texts().some((x) => /Builder 停咗/.test(x) && /Editing page\.js/.test(x)));
+  assert.equal(sent.find((s) => /停咗/.test(s.text || '')).disable_notification, true, 'silent before 8:00');
   asks = [{ title: 'Guardian', needs: 'Approve the test', count: 1, lastMs: at }];
   await bot.once({ wait: 0 });
   await bot.once({ wait: 0 });
-  assert.equal(texts().filter((x) => /Guardian 等你答/.test(x)).length, 1, 'told once');
+  assert.equal(texts().filter((x) => /Guardian 等你/.test(x)).length, 1, 'told once');
   assert.ok(!texts().some((x) => /早晨/.test(x)), 'no brief before the brief hour');
   at = new Date(2026, 11, 22, 9, 0).getTime(); await bot.once({ wait: 0 });
   await bot.once({ wait: 0 });
@@ -295,6 +295,48 @@ test('a chat the founder sits in waits for the phone and carries on by itself', 
   const [no] = await Promise.all([run('git push origin hold-b'), answer(false)]);
   assert.equal(no.permissionDecision, 'deny');
   assert.match(no.permissionDecisionReason, /said no/);
+});
+
+test('Telegram modes: away tells you at once with details; at the laptop only what has waited 15 minutes', async (t) => {
+  const sent = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => { sent.push({ method: req.url.split('/').pop(), ...JSON.parse(body || '{}') }); res.end(JSON.stringify({ ok: true, result: req.url.endsWith('getUpdates') ? updates.splice(0) : {} })); });
+  });
+  let updates = [];
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  t.after(() => fake.close());
+  process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
+  fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7, briefHour: false }));
+  let at = new Date(2026, 11, 23, 12, 0).getTime();
+  let asks = [];
+  const bot = telegramBot({ overview: () => [{ dir: '/p', name: 'Forge', approvals: [], asks, project: { working: [], groups: { late: [] } } }], decide: () => {}, say: () => '', clock: () => at });
+  const texts = () => sent.filter((s) => s.method === 'sendMessage').map((s) => s.text);
+  const tell = async (text, id) => { updates = [{ update_id: id, message: { from: { id: 7 }, chat: { id: 7 }, text } }]; await bot.once({ wait: 0 }); };
+  await tell('喺電腦前', 40);
+  assert.ok(texts().some((x) => /15 分鐘/.test(x)));
+  await bot.once({ wait: 0 });
+  asks = [{ title: 'Reviewer', needs: 'Check the layout', doing: 'Finished: ran the checks', count: 1, lastMs: at }];
+  await bot.once({ wait: 0 });
+  at += 5 * 60e3; await bot.once({ wait: 0 });
+  assert.ok(!texts().some((x) => /Reviewer/.test(x)), 'nothing after 5 minutes at the laptop');
+  at += 11 * 60e3; await bot.once({ wait: 0 });
+  const late = texts().find((x) => /Reviewer/.test(x));
+  assert.match(late, /已等 16 分鐘/);
+  assert.match(late, /要你：Check the layout/);
+  assert.match(late, /最後做咗：ran the checks/);
+
+  asks = [{ title: 'Builder', needs: 'Pick a colour', doing: 'Editing css', count: 1, lastMs: at }];
+  await bot.once({ wait: 0 });
+  asks = [];
+  at += 20 * 60e3; await bot.once({ wait: 0 });
+  assert.ok(!texts().some((x) => /Builder/.test(x)), 'answered before 15 minutes: never sent');
+
+  await tell('出門', 41);
+  asks = [{ title: 'Shipper', needs: 'Which branch?', doing: 'Finished: built', count: 1, lastMs: at }];
+  await bot.once({ wait: 0 });
+  assert.match(texts().find((x) => /Shipper/.test(x)), /要你：Which branch\?/, 'away: at once');
 });
 
 test('a chat cannot set Telegram up or read its token', () => {

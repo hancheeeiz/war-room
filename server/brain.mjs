@@ -1,12 +1,12 @@
 // The brain: one folder per founder (in the user folder, movable) holding what is true across projects: who the
-// founder is (profile.md, written by them), facts every project should know (memory.json), which projects exist
-// (projects.json), which model does which work (models.json) and what each started run used (usage.jsonl). Projects
+// founder is (profile.md, written by them), facts every project should know (memory.json), rules every project follows
+// (rules.json), which projects exist (projects.json), which model does which work (models.json) and what each started run used (usage.jsonl). Projects
 // keep their own memory, goals and approvals; the brain only indexes them.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readShared, updateShared } from './shared.mjs';
-import { nextId, now, userDir } from './store.mjs';
+import { nextId, now, sign, userDir, verify } from './store.mjs';
 
 // The source of what the founder said themselves, word for word, on the page or in Telegram.
 export const FROM_FOUNDER = 'founder (page or Telegram)';
@@ -96,6 +96,38 @@ export function rememberEverywhere({ kind, text, source, project, replaces, tags
     // Only next to a new item, which stays: the highest number is then still in the list, and none is given twice.
     if (!same) { list.push(item); archiveOldFacts(list, item); }
     return item;
+  });
+}
+
+// ── Rules that hold for every project ────────────────
+// Only the founder makes one: with their own button (addRule in hub.mjs), or with their yes to a proposal
+// (resolveApproval, war-room confirm-rules). No tool calls addBrainRule. An item that was not signed on this computer, or
+// was changed by hand afterwards, is not a rule.
+const RULES = 'brain/rules.json';
+export const RULE_MOST = 500; // it stands in the brief of every chat
+const brainRulePayload = (r) => `brainrule|${r.id}|${r.kind}|${r.text}`;
+const confirmed = (r) => ['rule', 'never'].includes(r?.kind) && typeof r.text === 'string' && r.status === 'active' && verify(brainRulePayload(r), r.sig);
+// all: also what was switched off or replaced.
+export const brainRules = ({ all = false } = {}) => readShared(RULES, []).filter((r) => confirmed(r) || (all && typeof r?.text === 'string' && ['off', 'replaced'].includes(r.status)));
+export function addBrainRule(text, kind = 'rule', { replaces } = {}) {
+  const plain = (t) => t.trim().toLowerCase();
+  return updateShared(RULES, [], (list) => {
+    const same = list.find((r) => confirmed(r) && plain(r.text) === plain(text));
+    const rule = same || { id: nextId(list.filter(Boolean), 'r'), kind, text, date: now(), status: 'active' };
+    if (!same) { rule.sig = sign(brainRulePayload(rule)); list.push(rule); }
+    const old = replaces && list.find((r) => r?.id === replaces && r !== rule && confirmed(r));
+    if (old) { Object.assign(old, { status: 'replaced', replacedBy: rule.id }); delete old.sig; }
+    return rule;
+  });
+}
+// Off takes the signature away, so turning it back on needs the founder too. Returns the rule, or null.
+export function switchBrainRule(id, on) {
+  return updateShared(RULES, [], (list) => {
+    const r = list.find((x) => x?.id === id && (on ? x.status === 'off' : confirmed(x)));
+    if (!r) return null;
+    r.status = on ? 'active' : 'off';
+    if (on) r.sig = sign(brainRulePayload(r)); else delete r.sig;
+    return r;
   });
 }
 

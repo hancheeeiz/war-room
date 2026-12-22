@@ -16,8 +16,8 @@ details{margin-top:8px}summary{color:var(--dim);font-size:13px}code{display:bloc
 .err{color:var(--bad);font-size:13px;margin-top:6px}.row{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.row:first-child{border-top:0}.row .g{flex:1;min-width:0}.n{font-size:12px;color:var(--dim);white-space:nowrap}
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:5px}.bar b{display:block;height:100%;background:var(--acc)}.pct{font-size:20px;font-weight:600}.late{color:var(--bad);font-size:12px}
 .doing{display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-size:13px;color:var(--dim)}.doing i{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;margin-top:6px}.doing b{color:var(--ink);font-weight:500}
-.bub{max-width:86%;border-radius:14px;padding:9px 12px;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;width:fit-content}.bub.me{margin-left:auto;background:#3a2a17;color:var(--acc)}.bub.it{background:var(--card)}.bub.news{background:none;border:1px solid var(--line);font-size:13px;color:var(--dim)}.bub .proj{margin-top:2px}.talking{padding-bottom:150px}.say{position:fixed;left:0;right:0;bottom:56px;display:flex;gap:8px;max-width:560px;margin:0 auto;padding:8px 16px;background:var(--bg)}.say[hidden]{display:none}.say input{flex:1;min-width:0;font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:11px 12px}.say button{border:0;border-radius:12px;padding:0 18px;font-size:15px;font-weight:600;background:var(--acc);color:#14110f}.back{background:none;border:0;color:var(--acc);font-size:15px;padding:8px 0}.nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:0;background:#1a1613;border-top:1px solid var(--line);padding:8px 16px max(10px,env(safe-area-inset-bottom))}.nav button{flex:1;max-width:240px;background:none;border:0;color:var(--dim);font-size:13px;padding:6px}.nav button.on{color:var(--acc);font-weight:600}
-</style></head><body><div class="date" id="date"></div><h1 id="head">載入緊…</h1><div class="live" id="live"></div><div id="main"></div><div class="nav"><button data-tab="today" class="on">今日</button><button data-tab="projects">項目</button><button data-tab="talk">對話</button></div><div class="say" id="say" hidden><input id="words" placeholder="想我做乜？" autocomplete="off" enterkeyhint="send"><button id="send">傳</button></div><script>
+.bub{max-width:86%;border-radius:14px;padding:9px 12px;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;width:fit-content}.bub.me{margin-left:auto;background:#3a2a17;color:var(--acc)}.bub.it{background:var(--card)}.bub.news{background:none;border:1px solid var(--line);font-size:13px;color:var(--dim)}.bub .proj{margin-top:2px}.talking{padding-bottom:150px}.say{position:fixed;left:0;right:0;bottom:56px;display:flex;gap:8px;max-width:560px;margin:0 auto;padding:8px 16px;background:var(--bg)}.say[hidden]{display:none}.say{flex-wrap:wrap}.say .rule{flex:1 0 100%;margin:0;align-items:center}.rule[hidden],#send[hidden]{display:none}.rule span{font-size:13px;color:var(--dim)}.rule button.b{padding:11px 8px}.say input{flex:1;min-width:0;font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:11px 12px}.say button{border:0;border-radius:12px;padding:0 18px;font-size:15px;font-weight:600;background:var(--acc);color:#14110f}.back{background:none;border:0;color:var(--acc);font-size:15px;padding:8px 0}.nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:0;background:#1a1613;border-top:1px solid var(--line);padding:8px 16px max(10px,env(safe-area-inset-bottom))}.nav button{flex:1;max-width:240px;background:none;border:0;color:var(--dim);font-size:13px;padding:6px}.nav button.on{color:var(--acc);font-weight:600}
+</style></head><body><div class="date" id="date"></div><h1 id="head">載入緊…</h1><div class="live" id="live"></div><div id="main"></div><div class="nav"><button data-tab="today" class="on">今日</button><button data-tab="projects">項目</button><button data-tab="talk">對話</button></div><div class="say" id="say" hidden><div class="btns rule" id="rule" hidden></div><input id="words" placeholder="想我做乜？" autocomplete="off" enterkeyhint="send"><button id="send">傳</button></div><script>
 const T=new URLSearchParams(location.search).get('t')||'';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MOST=4000,TOO_LONG='太長（最多 4000 字），請分開講。';
 let data=null,later=[],armed=null,busy=false,ticks={},tab='today',open=null,liveOk=false,seen='';
@@ -42,7 +42,17 @@ function doingRows(list){return list.map(c=>'<div class="doing"><i></i><div><b>'
 // The Talk box: for War Room on the Talk tab, for one project on its own view. Each keeps its own half-typed words.
 function sayBox(){const room=tab==='projects'&&open!==null&&data.rooms.find(r=>r.name===open),to=tab==='talk'?'talk':room?'p:'+room.name:'',i=document.getElementById('words');
 if(to!==box){drafts['say:'+box]=i.value;i.value=drafts['say:'+to]||'';box=to}
-i.placeholder=room?'講俾 '+room.name+' 聽':'想我做乜？';document.getElementById('say').hidden=!to;document.body.classList.toggle('talking',!!to)}
+i.placeholder=room?'講俾 '+room.name+' 聽':'想我做乜？';document.getElementById('say').hidden=!to;document.body.classList.toggle('talking',!!to);ruleBar()}
+// 規矩：… in that box is a rule, not work: instead of 傳 it is saved for one project (the one whose box this is, else the
+// one they spoke of last) or for all.
+const RULE=/^\s*規矩\s*[:：]\s*(\S[\s\S]*)$/;let ruleHtml='';
+function ruleBar(){const bar=document.getElementById('rule'),rule=!!box&&RULE.test(document.getElementById('words').value),had=(data.talk||[]).filter(e=>e.kind==='say').pop();
+const room=box!=='talk'?box.slice(2):(data.rooms.find(r=>had&&r.name===had.project)||data.rooms[0]||{}).name;
+bar.hidden=!rule;document.getElementById('send').hidden=rule;
+const html=rule?'<span>邊度要跟？</span>'+(room?'<button class="b no" data-rule="one" data-room="'+esc(room)+'">淨係 '+esc(room)+'</button>':'')+'<button class="b no" data-rule="all">所有項目</button>':'';
+if(ruleHtml!==html)bar.innerHTML=ruleHtml=html}
+async function saveRule(b){const i=document.getElementById('words'),m=RULE.exec(i.value),to=box;if(!m||busy)return;busy=true;const off=x=>document.querySelectorAll('button[data-rule]').forEach(e=>{e.disabled=x});off(true);
+try{await post('/api/rule',{text:m[1],scope:b.dataset.rule,project:b.dataset.room});busy=false;if(box===to)i.value='';drafts['say:'+to]='';tab='talk';open=null;draw();load()}catch(x){busy=false;off(false);alert(x.message)}}
 function draw(){stale=false;shown={};const q=queue();document.getElementById('date').textContent=new Date(data.at).toLocaleDateString('zh-HK',{month:'long',day:'numeric',weekday:'short'})+' · 今日';setLive();
 document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
 sayBox();
@@ -53,9 +63,9 @@ const when=ms=>new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digi
 let h=t.length?t.map(e=>'<div class="bub '+(e.from==='me'?'me':e.kind==='news'?'it news':'it')+'">'+esc(e.text)+'<div class="proj">'+when(e.at)+'</div></div>').join(''):'<div class="bub it">想我做乜就打低。我會話你知交咗俾邊個，做完覆你。</div>';
 const end=t.filter(e=>e.kind!=='news').pop();if(end&&end.from==='me'&&Date.now()-end.at<95000)h+='<div class="bub it">諗緊…</div>';
 const asks=q.filter(y=>y.a),x=asks.find(y=>y.kind!=='rule')||asks[0];if(x)h+='<div class="q">要你批</div>'+card(x.r,x.a);return h}
-async function send(){const i=document.getElementById('words'),text=i.value.trim();if(!text)return;if(text.length>MOST){alert(TOO_LONG);return}const b=document.getElementById('send'),to=box;b.disabled=true;
+async function send(){const i=document.getElementById('words'),text=i.value.trim();if(!text||RULE.test(text))return;if(text.length>MOST){alert(TOO_LONG);return}const b=document.getElementById('send'),to=box;b.disabled=true;
 try{await post('/api/say',to==='talk'?{text}:{text,project:to.slice(2)});if(box===to)i.value='';drafts['say:'+to]='';if(to!=='talk'){tab='talk';open=null;draw()}load()}catch(x){alert(x.message)}b.disabled=false}
-document.getElementById('send').addEventListener('click',send);document.getElementById('words').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)send()});
+document.getElementById('send').addEventListener('click',send);document.getElementById('words').addEventListener('input',ruleBar);document.getElementById('words').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)send()});
 function today(q){const missed=data.rooms.reduce((n,r)=>n+r.missed.length,0),w=data.rooms.reduce((n,r)=>n+r.project.activity.working,0),lateN=data.rooms.reduce((n,r)=>n+r.project.groups.late.length,0);
 document.getElementById('head').textContent=(lateN?lateN+' 個里程碑落後，':'')+(q.length?'有 '+q.length+' 件事等你。':'冇嘢等你。');
 let h=w?'<div class="doing" style="margin:0"><i></i><div>'+w+' 個 chat 做緊嘢</div></div>':'';
@@ -100,6 +110,7 @@ document.addEventListener('input',e=>{const t=e.target.closest('textarea[data-w]
 // The words are out of the way: draw what came in meanwhile. A moment later, or a tap on a button would lose its button.
 document.addEventListener('focusout',()=>setTimeout(()=>{if(stale)redraw()},400));
 document.addEventListener('click',async e=>{
+const rb=e.target.closest('button[data-rule]');if(rb){saveRule(rb);return}
 const wb=e.target.closest('button[data-do]');if(wb){settle(wb);return}
 if(e.target.closest('button[data-ok]')){note=null;draw();return}
 const nav=e.target.closest('button[data-tab]');if(nav){tab=nav.dataset.tab;open=null;if(data)draw();window.scrollTo(0,0);return}

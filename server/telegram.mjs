@@ -5,13 +5,13 @@
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { goalNews, isNight, newsText, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
 import { shortAsk, shortWhatAll } from './explain.mjs';
 import { addToThread, lastProject, pickProject } from './talk.mjs';
-import { SECRET } from './tools.mjs';
+import { RULE_MOST } from './brain.mjs';
+import { SECRET, saysSecret } from './tools.mjs';
 
 const POLL_SECONDS = 25;
 const LAPTOP_WAIT = 15 * 60e3; // at the laptop: only a chat left this long is worth a message
@@ -142,7 +142,7 @@ function pieces(text) {
 }
 
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
-// addRule(dirs, text) saves a rule the founder confirmed with a button; answer({dir,kind,id,text}) and
+// addRule({text,scope,project}) saves a rule the founder confirmed with a button and returns the line; answer({dir,kind,id,text}) and
 // goal({dir,id,choice}) settle something in "waiting" and return the line the founder reads
 const none = () => { throw new Error('唔支援。'); };
 export function telegramBot({ overview, decide, say, answer = none, goal = none, idle = idleSeconds, main = () => [], addRule = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
@@ -245,12 +245,16 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     };
   }
 
-  // No name needed: see pickProject. The reply always says which project took it.
+  // No name needed: see pickProject.
+  // Without a name it is the project they spoke of last anywhere: the thread also holds what was said on the page.
+  function spokenOf(list, text) {
+    const spoke = lastProject();
+    return pickProject(list, text, list.some((p) => p.name === spoke) ? spoke : load().last);
+  }
   function route(text) {
     const list = projects();
     if (!list.length) return '未有項目。';
-    const spoke = lastProject();
-    const { project, words, sure, named } = pickProject(list, text, list.some((p) => p.name === spoke) ? spoke : load().last);
+    const { project, words, sure, named } = spokenOf(list, text);
     write(stateFile(), { ...load(), last: project.name });
     return say(project.rooms[0], words, { sure, named });
   }
@@ -626,10 +630,9 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       if (yn === 'rule') {
         const pending = load().rules?.[key];
         if (pending) {
-          // A project can live in two folders: one that fails is named, and the others still get the rule.
-          const failed = [];
-          for (const dir of pending.dirs) try { addRule([dir], pending.text); } catch (e) { failed.push(`• ${dir.replace(os.homedir(), '~')}：${e.message}`); }
-          result = !failed.length ? '✅ 記低咗，之後開嘅 chat 都會跟。' : `⚠️ ${failed.length < pending.dirs.length ? '記低咗，但係呢個資料夾未記到' : '未記到'}：\n${failed.join('\n')}`;
+          // A button sent before v0.36 says neither which projects nor the name, only the folders: it meant that project.
+          const project = pending.project || projects().find((p) => p.rooms.some((r) => pending.dirs?.includes(r.dir)))?.name;
+          try { result = addRule({ text: pending.text, scope: String(q.data).split(':')[2] === 'all' ? 'all' : 'one', project }); } catch (e) { result = why(e); }
           const rules = { ...load().rules };
           delete rules[key];
           write(stateFile(), { ...load(), rules });
@@ -664,14 +667,16 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     if (await answerReply(cfg, msg, text)) return void await wordsOnly();
     const rule = text.match(/^(?:規矩|\/rule|rule)\s*[:：]?\s+([\s\S]+)$|^規矩\s*[:：]\s*([\s\S]+)$/);
     if (rule) {
-      const body = (rule[1] || rule[2]).trim().slice(0, 500);
       const list = projects();
       if (!list.length) return void await reply(cfg, '未有項目。');
-      const target = list.find((p) => p.name === load().last) || list[0];
+      // "規矩：Shop：…" names the project; otherwise it is the one they spoke of last, here or on the page.
+      const { project, words } = spokenOf(list, (rule[1] || rule[2]).trim());
+      const body = words.trim();
+      if (body.length > RULE_MOST) return void await reply(cfg, `規矩太長（最多 ${RULE_MOST} 字），請寫短啲。`);
+      if (saysSecret(body)) return void await reply(cfg, '入面好似有密碼、key 或者卡號，所以冇記低。');
       const key = crypto.randomBytes(8).toString('hex');
-      const rules = { ...load().rules, [key]: { text: body, dirs: target.rooms.flatMap((r) => [...(r.dirs || [r.dir]), ...r.approvals.map((a) => a.dir || r.dir)]).filter((d, i, all) => all.indexOf(d) === i) } };
-      write(stateFile(), { ...load(), rules });
-      await reply(cfg, `【${target.name}】新規矩：${body}\n所有 chat 都要跟。記低？`, { reply_markup: { inline_keyboard: [[{ text: '✅ 記低', callback_data: `rule:${key}` }, { text: '❌ 唔使', callback_data: `norule:${key}` }]] } });
+      write(stateFile(), { ...load(), rules: { ...load().rules, [key]: { text: body, project: project.name } } });
+      await reply(cfg, `新規矩：${body}\n邊度嘅 chat 要跟？`, { reply_markup: { inline_keyboard: [[{ text: `淨係 ${short(project.name, 30)}`, callback_data: `rule:${key}:one` }, { text: '所有項目', callback_data: `rule:${key}:all` }], [{ text: '❌ 唔使', callback_data: `norule:${key}` }]] } });
     } else if (/^(\/away|出門|唔喺度)$/.test(text) || /^(\/laptop|喺電腦前|返工)$/.test(text) || /^(\/auto|自動)$/.test(text)) {
       const mode_ = /away|出門|唔喺度/.test(text) ? 'away' : /laptop|電腦|返工/.test(text) ? 'laptop' : 'auto';
       write(stateFile(), { ...load(), mode: mode_ });
@@ -685,7 +690,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     } else if (text === KEYS.status || text === '/status' || text === '狀態') {
       const view = statusView();
       await reply(cfg, view.text, { reply_markup: view.reply_markup });
-    } else if (text === '/rule' || text === '規矩') await reply(cfg, '咁打：規矩：你想所有 chat 跟嘅嘢');
+    } else if (text === '/rule' || text === '規矩') await reply(cfg, '咁打：規矩：你想 chat 跟嘅嘢。跟住揀淨係一個項目，定係所有項目。');
     else if (text === '/today' || text === '今日' || text === KEYS.today) { const view = todayView(); await reply(cfg, view.text, { reply_markup: view.reply_markup }); }
     else if (text === '/start') await reply(cfg, WELCOME, { reply_markup: KEYBOARD });
     else if (CLEAR.test(text) || text === '/clear') {

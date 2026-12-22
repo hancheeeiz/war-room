@@ -131,7 +131,7 @@ test('Telegram: a rule is saved only after the button, and the founder can ask f
   fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7 }));
   const saved = [];
   const room = { dir: '/main', name: 'Forge', approvals: [], project: { working: [] } };
-  const bot = telegramBot({ overview: () => [room], decide: () => {}, say: () => 'ok', addRule: (dirs, text) => saved.push([dirs, text]) });
+  const bot = telegramBot({ overview: () => [room], decide: () => {}, say: () => 'ok', addRule: (rule) => { saved.push(rule); return '✅'; } });
   updates = [{ update_id: 20, message: { from: { id: 7 }, chat: { id: 7 }, text: '規矩：用中文答我' } }, { update_id: 21, message: { from: { id: 7 }, chat: { id: 7 }, text: '今日' } }];
   await bot.once({ wait: 0 });
   assert.deepEqual(saved, []);
@@ -139,7 +139,7 @@ test('Telegram: a rule is saved only after the button, and the founder can ask f
   assert.ok(sent.some((s) => /冇嘢等你/.test(s.text || '')));
   updates = [{ update_id: 22, callback_query: { id: 'q', from: { id: 7 }, data: button, message: { message_id: 1, chat: { id: 7 }, text: 'x' } } }];
   await bot.once({ wait: 0 });
-  assert.deepEqual(saved, [[['/main'], '用中文答我']]);
+  assert.deepEqual(saved, [{ text: '用中文答我', scope: 'one', project: 'Forge' }]);
 });
 
 test('Talk: words reach the commander, and its reply comes back once, to the thread and to Telegram', async (t) => {

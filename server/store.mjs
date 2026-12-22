@@ -54,7 +54,7 @@ export function sign(payload) {
 }
 
 export function verify(payload, sig) {
-  if (typeof sig !== 'string' || sig.length !== 64) return false;
+  if (typeof sig !== 'string' || !/^[0-9a-f]{64}$/.test(sig)) return false;
   return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(sign(payload)));
 }
 

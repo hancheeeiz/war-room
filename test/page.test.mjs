@@ -168,6 +168,41 @@ test('sending an answer: what was on screen goes, the line it gets back is shown
   assert.match(p.main(), /what q2\?/);
 });
 
+test('規矩：… is not sent as work: it is saved for one project or for all, with a button', async () => {
+  let out = { error: '唔得' };
+  const p = page({ reply: () => out });
+  const [words, bar, send] = ['words', 'rule', 'send'].map((id) => p.node(id));
+  const talk = [{ id: 1, at: 1, from: 'me', kind: 'say', project: 'Blog', text: 'x' }, { id: 2, at: 2, from: 'me', kind: 'rule', project: 'War Room', text: '規矩：y' }];
+  p.take([project('Shop'), project('Blog')], talk);
+  p.run("tab='talk';draw()");
+  assert.equal(bar.hidden, true);
+  words.value = '規矩：用<b>中文';
+  p.run('ruleBar()');
+  assert.deepEqual([bar.hidden, send.hidden], [false, true]);
+  assert.match(bar.innerHTML, /data-room="Blog">淨係 Blog<[\s\S]*所有項目/, 'the project they spoke of last');
+  await p.run('send()');
+  assert.equal(p.sent.filter(([u]) => u.startsWith('/api/say')).length, 0, 'Enter does not send it as work');
+  const tap = (dataset) => p.on.click({ target: { closest: (s) => (s === 'button[data-rule]' ? { dataset } : null) } });
+  const until = async (f) => { while (!f()) await new Promise((r) => { setImmediate(r); }); };
+  tap({ rule: 'all' });
+  await until(() => p.alert);
+  assert.equal(p.alert, '唔得');
+  assert.equal(words.value, '規矩：用<b>中文', 'refused: the words stay');
+  out = { ok: true };
+  tap({ rule: 'one', room: 'Blog' });
+  await until(() => !words.value);
+  assert.deepEqual(p.sent.filter(([u]) => u.startsWith('/api/rule')).map(([, b]) => b), [{ text: '用<b>中文', scope: 'all' }, { text: '用<b>中文', scope: 'one', project: 'Blog' }]);
+  assert.deepEqual([bar.hidden, send.hidden], [true, false]);
+  // In a project's own box it is that project.
+  p.run("tab='projects';open='Shop';draw()");
+  words.value = '規矩: z';
+  p.run('ruleBar()');
+  assert.match(bar.innerHTML, /淨係 Shop/);
+  words.value = '個規矩：點改？';
+  p.run('ruleBar()');
+  assert.equal(send.hidden, false);
+});
+
 test('a project has its own box: its name goes with the words, and half a line is not carried to another', async () => {
   let ok = false;
   const p = page({ reply: () => (ok ? { ok: true } : { error: '唔得' }) });

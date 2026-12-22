@@ -17,11 +17,11 @@ import { goalNews, newsText } from './night.mjs';
 import { readShared, updateShared } from './shared.mjs';
 import { plainSize } from './deletes.mjs';
 import { pushFounder } from './push.mjs';
-import { APPROVAL_WAIT_HOURS, SECRET, callTool, expireApprovals, founderSays, resolveApproval, saysSecret } from './tools.mjs';
+import { APPROVAL_WAIT_HOURS, SECRET, callTool, expireApprovals, founderRule, founderSays, resolveApproval, saysSecret } from './tools.mjs';
 import { resumeAfterApproval } from './agents.mjs';
 import { summary } from './widget.mjs';
 import { PAGE } from './hubpage.mjs';
-import { keepLoose, knownProjects, looseThoughts, placeLoose, profile, rememberEverywhere, sharedMemory } from './brain.mjs';
+import { RULE_MOST, addBrainRule, brainRules, keepLoose, knownProjects, looseThoughts, placeLoose, profile, rememberEverywhere, sharedMemory } from './brain.mjs';
 import { allMemory } from './memory.mjs';
 import { FROM_FOUNDER, REPLACEABLE, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
 import { answerChat, answerQuestion, decideGoal, waitingFor } from './answers.mjs';
@@ -93,7 +93,8 @@ export function overview() {
 
 // The guard's own request: everything the command does. A chat's request: its own words.
 function titleOf(a, e, reasons) {
-  if (!e.fromGuard) return String(e.title).replace(/^New [^:]{0,20}rule for every chat: /, '');
+  // A rule for all projects keeps saying so: "（所有項目）：…".
+  if (!e.fromGuard) return String(e.title).replace(/^New [^:]{0,20}rule for every chat: |^新規矩(?=（所有項目）：)/, '');
   const blind = a.status === 'pending' && reasons.some((r) => r.startsWith('deleting data')) && !a.items?.length;
   return `${shortWhatAll(reasons)}${blind ? '（睇唔到刪乜，撳「睇指令」）' : ''}`;
 }
@@ -176,6 +177,34 @@ function inCopies(dir, file, id) {
   const name = storeOf(dir).config().project;
   return !mine || !name ? [] : rooms().filter((x) => x.dir !== dir).map((x) => storeOf(x.dir))
     .filter((s) => s.config().project === name && open(s) && (open(s).text || open(s).title) === (mine.text || mine.title));
+}
+
+// A rule the founder wrote themselves and confirmed with their own button, in Telegram or on this page: in force at once,
+// for one project (every folder of it) or for all of them. Returns the line they read. Nothing else may call this: what
+// a chat wants goes through "remember", which only proposes.
+export function addRule({ text, scope, project }) {
+  const rule = String(text || '').trim();
+  if (!rule) throw new Error('未打字。');
+  if (rule.length > RULE_MOST) throw new Error(`規矩太長（最多 ${RULE_MOST} 字），請寫短啲。`);
+  if (saysSecret(rule)) throw new Error('入面好似有密碼、key 或者卡號，所以冇記低。');
+  if (!['one', 'all'].includes(scope)) throw new Error('未揀邊個項目要跟。');
+  let line;
+  if (scope === 'all') {
+    addBrainRule(rule);
+    line = '✅ 記低咗（所有項目）：凡係有 War Room 嘅項目，之後開嘅 chat 都會跟。';
+  } else {
+    const room = overview().find((r) => r.name === project);
+    if (!room) throw new Error('搵唔到呢個項目，冇記低。');
+    // A project can live in two folders: one that fails is named, and the others still get the rule.
+    const dirs = room.dirs || [room.dir];
+    const failed = [];
+    for (const dir of dirs) try { founderRule(storeOf(dir), rule); } catch (e) { failed.push(`• ${dir.replace(os.homedir(), '~')}：${e.message}`); }
+    if (failed.length === dirs.length) throw new Error(`⚠️ 未記到：\n${failed.join('\n')}`);
+    line = failed.length ? `⚠️ 記低咗（淨係 ${room.name}），但係呢個資料夾未記到：\n${failed.join('\n')}` : `✅ 記低咗（淨係 ${room.name}）：呢個項目之後開嘅 chat 都會跟。`;
+  }
+  const about = scope === 'all' ? 'War Room' : project;
+  quietly(() => addToThread({ from: 'me', kind: 'rule', project: about, text: `規矩：${rule}` }, { from: 'it', kind: 'ack', project: about, text: line }));
+  return line;
 }
 
 export { pushFounder, groupAsks };
@@ -325,7 +354,7 @@ export function sayTo(room, words, { sure = false, named = sure } = {}) {
     aboutProject(mine.id, here.name);
     const history = latest(readThread().filter((e) => e.kind !== 'ack' && !(e.from === 'me' && e.id >= mine.id)), 8, 2);
     const memories = new Map(list.map((p) => { try { return [p.name, [allMemory(storeOf(p.home)).filter((m) => m.from !== 'all projects')]]; } catch { return [p.name, []]; } }));
-    const about = [profile(), ...sharedMemory().slice(-40).map((m) => `- [${m.id}] ${m.text}`)].filter((t) => t && !SECRET.test(t));
+    const about = [profile(), ...brainRules().map((r) => `- [規矩] ${r.text}`), ...sharedMemory().slice(-40).map((m) => `- [${m.id}] ${m.text}`)].filter((t) => t && !SECRET.test(t));
     return { projects: list, history, words, about, loose: looseThoughts(), last: here.name, memory: (p, search) => memoryLines(memories.get(p.name) || [], search) };
   };
   let done = null;
@@ -450,7 +479,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
     }
     if (req.method === 'GET' && url.pathname === '/api/events') return live.add(res);
     if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, { at: new Date().toISOString(), rooms: overview(), talk: thread() }); } catch (e) { return json(res, 500, { error: e.message }); } }
-    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal'].includes(url.pathname)) {
+    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/rule'].includes(url.pathname)) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'JSON only.' });
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'Cross-site request refused.' });
       let body = '';
@@ -467,6 +496,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
           }
           if (url.pathname === '/api/answer') return json(res, 200, { ok: true, line: answer(b) });
           if (url.pathname === '/api/goal') return json(res, 200, { ok: true, line: goal(b) });
+          if (url.pathname === '/api/rule') return json(res, 200, { ok: true, line: addRule(b) });
           const ap = decide(b); return json(res, 200, { ok: true, status: ap.status });
         } catch (e) { return json(res, 400, { error: e.message }); }
       });

@@ -2,7 +2,7 @@
 // same project, and what all projects share. It only reads; each folder keeps its own file.
 import fs from 'node:fs';
 import path from 'node:path';
-import { knownProjects, saidByFounder, sharedMemory } from './brain.mjs';
+import { brainRules, knownProjects, saidByFounder, sharedMemory } from './brain.mjs';
 import { Store, pairs, verify, words } from './store.mjs';
 
 export const isRule = (m) => ['rule', 'never'].includes(m.kind);
@@ -51,19 +51,25 @@ export function allMemory(store, { project, all = false } = {}) {
   const asked = project && plain(project);
   const same = nameOf(store);
   const wider = asked ? others(store).filter((p) => p.name !== same && (asked === '*' || plain(String(p.name)) === asked)) : [];
-  return once(itemsOf(store), [
+  return [...once(itemsOf(store), [
     ...twins(store).flatMap((p) => from(p, 'other folder')),
     ...sharedMemory({ all }).map((m) => ({ ...m, status: m.status || 'active', from: 'all projects' })),
     ...wider.flatMap((p) => from(p, p.name).filter((m) => ['decision', 'pref', 'fact'].includes(m.kind))),
-  ], all);
+  ], all), ...rulesForAll(all)];
 }
 export const projectNames = () => [...new Set(knownProjects().map((p) => p.name))];
 
-// The rules every chat of this project follows: confirmed here, or in another folder of the same project.
-export const rulesInForce = (store) => once(
-  itemsOf(store).filter((m) => isRule(m) && (m.status !== 'active' || ruleInForce(m))),
-  twins(store).flatMap((p) => from(p, 'other folder')).filter(isRule),
-);
+const rulesForAll = (all = false) => brainRules({ all }).map((m) => ({ ...m, from: 'all projects' }));
+// The rules every chat of this project follows: those for all projects, then what was confirmed here or in another
+// folder of the same project.
+export function rulesInForce(store) {
+  const general = rulesForAll();
+  const own = once(
+    itemsOf(store).filter((m) => isRule(m) && (m.status !== 'active' || ruleInForce(m))),
+    twins(store).flatMap((p) => from(p, 'other folder')).filter(isRule),
+  );
+  return [...general, ...own.filter((m) => !general.some((g) => plain(g.text) === plain(m.text)))];
+}
 
 export const newestFirst = (list) => list.map((m, i) => ({ m, i }))
   .sort((a, b) => String(b.m.date || '').localeCompare(String(a.m.date || '')) || b.i - a.i).map((x) => x.m);

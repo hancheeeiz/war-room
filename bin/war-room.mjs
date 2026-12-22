@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { Store, now, sign, userConfig, userDir } from '../server/store.mjs';
 import { addonList, approveAddon, startAddons } from '../server/addons.mjs';
 import { decideSkill, installedSkills } from '../server/skills.mjs';
-import { fromChat } from '../server/brain.mjs';
+import { addBrainRule, brainRules, fromChat, switchBrainRule } from '../server/brain.mjs';
 import { LABEL, installedCli, launcherPath, launcherText, pageCopy, autoFindSkills, commanderCall, keepState, enginePidFile, enginePath, engineRunning, loginItem, morningRun, vbsText, plistPath, plistText, register, registered, sweepWork, tidyInbox, unregister } from '../server/engine.mjs';
 import { resumeAfterApproval, setAccess, shellSpec, wakeCommander, wakeMember } from '../server/agents.mjs';
 import { runGuardSafely } from '../server/guard.mjs';
@@ -383,6 +383,17 @@ switch (cmd) {
   case 'rules': {
     // Built-in starter rules (on for everyone) plus the rules this project's founder confirmed.
     const id = flag('off') || flag('on');
+    if (/^r\d+$/.test(id || '')) {
+      // The founder's own rule for all projects.
+      const on = !flag('off');
+      const rule = brainRules({ all: true }).find((r) => r.id === id && r.status === (on ? 'off' : 'active'));
+      if (!rule) { console.log(`No rule ${id} for all projects that is ${on ? 'off' : 'on'}.`); process.exitCode = 1; break; }
+      console.log(`${rule.id} [${rule.kind}] ${rule.text}`);
+      if (!rest.includes('--yes')) { console.log(`Add --yes to switch it ${on ? 'on' : 'off'} for every project.`); break; }
+      switchBrainRule(id, on);
+      console.log(`It is now ${on ? 'on' : 'off'} for every project. Chats that start from now on ${on ? 'follow it' : 'no longer get it'}.`);
+      break;
+    }
     if (id) {
       if (!STARTER_RULES.some((r) => r.id === id)) { console.log(`No starter rule ${id}.`); process.exitCode = 1; break; }
       if (!rest.includes('--yes')) { console.log(`Add --yes to switch ${id} ${flag('off') ? 'off' : 'on'} on this computer.`); break; }
@@ -396,25 +407,30 @@ switch (cmd) {
     }
     console.log('Starter rules (built in):');
     for (const r of starterRules({ includeOff: true })) console.log(`  ${r.id}${r.off ? ' (off)' : ''} [${r.kind}] ${r.text}`);
-    const mine = store.exists() ? rulesInForce(store) : [];
+    const general = brainRules({ all: true }).filter((r) => r.status !== 'replaced');
+    console.log(`\nYour rules for all projects: ${general.length}`);
+    for (const r of general) console.log(`  ${r.id}${r.status === 'off' ? ' (off)' : ''} [${r.kind}] ${r.text}`);
+    const mine = store.exists() ? rulesInForce(store).filter((m) => m.from !== 'all projects') : [];
     console.log(`\nYour confirmed rules here: ${mine.length}`);
     for (const m of mine) console.log(`  ${m.id} [${m.kind}] ${m.text}`);
-    console.log('\nAdd your own rule: tell the commander "new rule: …" in chat, then tap Approve on the page.');
-    console.log('Switch a starter rule off: war-room rules --off s3 --yes · back on: --on s3 --yes');
+    console.log('\nAdd your own rule: tell the commander "new rule: …" in chat, then tap Approve on the page. Or write 規矩：… in Telegram or on the phone page.');
+    console.log('Switch a starter rule, or one for all projects, off: war-room rules --off s3 --yes · back on: --on s3 --yes');
     break;
   }
   case 'confirm-rules': {
     // The founder signs rules that came from elsewhere (an import, an older war room) so they take effect here.
     const pending = store.read('memory').filter((m) => ['rule', 'never'].includes(m.kind) && ['active', 'proposed'].includes(m.status) && !ruleInForce(m));
     if (!pending.length) { console.log('All rules are confirmed.'); break; }
-    const retires = (m, list) => m.replaces && list.find((x) => x.id === m.replaces && x.status === 'active');
-    for (const m of pending) { const old = retires(m, store.read('memory')); console.log(`  ${m.id} [${m.kind}] ${m.text}${old ? `\n     takes the place of ${old.id}: ${old.text}` : ''}`); }
+    const retires = (m, list) => m.replaces && [...list, ...(m.scope === 'all' ? brainRules() : [])].find((x) => x.id === m.replaces && x.status === 'active');
+    for (const m of pending) { const old = retires(m, store.read('memory')); console.log(`  ${m.id} [${m.kind}]${m.scope === 'all' ? ' (all projects)' : ''} ${m.text}${old ? `\n     takes the place of ${old.id}: ${old.text}` : ''}`); }
     if (!rest.includes('--yes')) { console.log(`\n${pending.length} rule(s) are not in force. Read them, then run: war-room confirm-rules --yes`); break; }
     store.update('memory', (memory) => {
       for (const m of memory) if (pending.some((p) => p.id === m.id)) {
-        Object.assign(m, { status: 'active', confirmedBy: 'founder (cli)', sig: sign(`rule|${m.id}|${m.kind}|${m.text}`) });
-        const old = retires(m, memory);
-        if (old) Object.assign(old, { status: 'replaced', replacedBy: m.id });
+        const general = m.scope === 'all' && addBrainRule(m.text, m.kind, { replaces: m.replaces });
+        if (general) Object.assign(m, { status: 'moved', movedTo: general.id });
+        else Object.assign(m, { status: 'active', confirmedBy: 'founder (cli)', sig: sign(`rule|${m.id}|${m.kind}|${m.text}`) });
+        const old = m.replaces && memory.find((x) => x.id === m.replaces && x.status === 'active');
+        if (old) Object.assign(old, { status: 'replaced', replacedBy: general?.id || m.id });
       }
     });
     store.log({ agent: 'founder (cli)', event: 'rules_confirmed', count: pending.length });
@@ -533,15 +549,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
     // The phone page: every war room on this computer, on one page. The engine runs it when `phone --on` was done.
     // Telegram runs beside the page and does nothing until the founder has set it up.
     const tg = await import('../server/telegram.mjs');
-    const { overview, decide, answer, goal, sayTo: say, thread: news, advise } = await import('../server/hub.mjs');
-    // The founder typed the rule in their own Telegram chat and pressed the button: proposed and confirmed in one go.
-    const addRule = (dirs, text) => {
-      for (const dir of dirs) {
-        const out = callTool(new Store(path.join(dir, '.warroom')), 'remember', { agent: 'founder', kind: 'rule', text });
-        if (out.error) throw new Error(out.error);
-        if (out.pendingFounder) decide({ dir, id: out.pendingFounder, yes: true });
-      }
-    };
+    const { overview, decide, answer, goal, sayTo: say, thread: news, advise, addRule } = await import('../server/hub.mjs');
     tg.telegramBot({ overview, decide, answer, goal, say, news, advise, addRule, main: () => registered().map((p) => p.dir) }).run();
     try { await startHub({ port: Number(flag('port', HUB_PORT)) }); } catch (e) { console.error(e.code === 'EADDRINUSE' ? `Port ${HUB_PORT} is busy: the phone page is probably already running.` : e.message); process.exit(1); }
     console.log(`${now()} phone page on port ${flag('port', HUB_PORT)}`);

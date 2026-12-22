@@ -1,5 +1,5 @@
 // War room tools. The MCP server and the CLI both call these, so every agent sees the same rules.
-import { FROM_FOUNDER, brainBrief, logUsage, rememberEverywhere, sharedMemory } from './brain.mjs';
+import { FROM_FOUNDER, RULE_MOST, addBrainRule, brainBrief, brainRules, logUsage, rememberEverywhere, sharedMemory } from './brain.mjs';
 import { allMemory, covers, isRule, newestFirst, projectNames, ruleInForce, rulePayload, rulesInForce, search } from './memory.mjs';
 import path from 'node:path';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
@@ -68,10 +68,28 @@ export function autoRemember(store, { kind, text, source, tags = [] }) {
   });
 }
 
+const sameText = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+// A rule the founder wrote and confirmed with their own button (addRule in hub.mjs): in force at once in this project.
+// Not a tool: no agent can do this. When a chat had proposed exactly this, that request is answered with it.
+export function founderRule(store, text) {
+  const asked = store.read('approvals').find((x) => x.status === 'pending' && x.type === 'rule' && !x.scope && !x.replaces && store.read('memory').some((m) => m.id === x.memoryId && m.status === 'proposed' && sameText(m.text, text)));
+  if (asked) return resolveApproval(store, { id: asked.id, yes: true, by: 'founder (button)' });
+  return store.update('memory', (memory) => {
+    const have = memory.find((m) => ruleInForce(m) && sameText(m.text, text));
+    if (have) return have;
+    const m = { id: nextId(memory, 'm'), kind: 'rule', text, date: now(), source: FROM_FOUNDER, tags: [], status: 'active', confirmedBy: 'founder' };
+    m.sig = sign(rulePayload(m));
+    memory.push(m);
+    store.log({ agent: 'founder', event: 'remember', id: m.id, kind: m.kind, text: m.text });
+    return m;
+  });
+}
+
 // The item "replaces" names. A rule gives way only to a new rule, which the founder confirms.
 function toReplace(memory, id, forRule = false) {
   const old = memory.find((m) => m.id === id);
-  if (!old) throw new Refused(`No memory item ${id} in this project.${/^b\d+$/.test(id) ? ' It is shared by all projects: add everywhere: true.' : id.includes('@') ? ' It is kept in another folder: store the new one here with keepBoth: true.' : ''}`);
+  if (!old) throw new Refused(`No memory item ${id} in this project.${/^r\d+$/.test(id) ? ' It is a rule for all projects: only a new rule with everywhere: true can take its place.' : /^b\d+$/.test(id) ?' It is shared by all projects: add everywhere: true.' : id.includes('@') ? ' It is kept in another folder: store the new one here with keepBoth: true.' : ''}`);
   if (forRule && old.status !== 'active') throw new Refused(`${id} is not in force ("${old.status}"), so there is nothing to replace. Leave replaces out.`);
   if (!forRule && isRule(old) && ['active', 'proposed'].includes(old.status)) throw new Refused(`${id} is a rule. Only a new rule can take its place, once the founder confirms it: kind rule or never, with replaces ${id}.`);
   return old;
@@ -93,7 +111,7 @@ function clash(list, a) {
 export const APPROVAL_TTL_MIN = 30;
 
 // The items the founder ticked are part of what is signed, so a hand-edited list cannot widen a yes.
-const apPayload = (ap) => `approval|${ap.id}|${ap.type || 'action'}|${ap.command || ''}|${ap.memoryId || ''}|${ap.status}|${ap.decidedMs}${ap.chosen ? `|${ap.chosen.join('\n')}` : ''}`;
+const apPayload = (ap) => `approval|${ap.id}|${ap.type || 'action'}|${ap.command || ''}|${ap.memoryId || ''}|${ap.status}|${ap.decidedMs}${ap.chosen ? `|${ap.chosen.join('\n')}` : ''}${ap.scope ? `|scope:${ap.scope}` : ''}`;
 export { ruleInForce };
 
 // A request nobody answered for a day is dead: the chat has moved on. It clears itself as "expired", which is never a
@@ -128,7 +146,7 @@ export function retireRequest(store, command, note) {
   });
 }
 
-export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, replaces, about, standing, perDay, items, session }) {
+export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, replaces, scope, about, standing, perDay, items, session }) {
   // A standing yes covers a whole kind of action from now on; its words come from the plugin, not from the chat.
   let extra = {};
   if (standing) {
@@ -145,7 +163,7 @@ export function requestApproval(store, { agent, action, why, command, type = 'ac
     const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId) || (extra.kind && x.type === 'standing' && x.kind === extra.kind)));
     // The same ask again is the same request, counted: the founder sees one item, not a pile.
     if (open) { open.times = (open.times || 1) + 1; open.lastAsked = now(); return open; }
-    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, ...(replaces && { replaces }), about: about ? String(about).slice(0, 300) : undefined, ...(items?.length && { items: items.slice(0, 200) }), ...(session && { session: String(session).slice(0, 80) }), status: 'pending', asked: now(), askedMs: Date.now() };
+    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, ...(replaces && { replaces }), ...(scope && { scope }), about: about ? String(about).slice(0, 300) : undefined, ...(items?.length && { items: items.slice(0, 200) }), ...(session && { session: String(session).slice(0, 80) }), status: 'pending', asked: now(), askedMs: Date.now() };
     approvals.push(ap);
     store.log({ agent, event: 'approval_requested', id: ap.id, text: action });
     return ap;
@@ -157,6 +175,7 @@ export function requestApproval(store, { agent, action, why, command, type = 'ac
 // For a delete with a list, `items` is what the founder ticked: only those may go. Ticking none is a no.
 export function resolveApproval(store, { id, yes, by = 'founder', note, items }) {
   expireApprovals(store);
+  let general; // the rule for all projects this yes made
   const ap = store.update('approvals', (approvals) => {
     const ap = approvals.find((x) => x.id === id);
     if (!ap) throw new Refused(`No approval ${id}.`);
@@ -168,6 +187,8 @@ export function resolveApproval(store, { id, yes, by = 'founder', note, items })
       if (!chosen.length) yes = false;
       else if (chosen.length === ap.items.length) chosen = undefined;
     }
+    // First: when it cannot be saved, the request goes on waiting.
+    if (yes && ap.type === 'rule' && ap.scope === 'all') general = proposedForAll(store, ap);
     Object.assign(ap, { status: yes ? 'approved' : 'denied', by, note, decided: now(), decidedMs: Date.now(), ...(chosen && { chosen }) });
     ap.sig = sign(apPayload(ap));
     if (ap.type === 'standing' && yes) {
@@ -183,14 +204,22 @@ export function resolveApproval(store, { id, yes, by = 'founder', note, items })
       const m = memory.find((x) => x.id === ap.memoryId);
       if (!m) return;
       if (yes) {
-        Object.assign(m, { status: 'active', confirmedBy: 'founder', sig: sign(rulePayload({ ...m, status: 'active' })) });
+        if (general) Object.assign(m, { status: 'moved', movedTo: general.id });
+        else Object.assign(m, { status: 'active', confirmedBy: 'founder', sig: sign(rulePayload({ ...m, status: 'active' })) });
         // Only what the request showed them (ap.replaces) goes out of force.
         const old = ap.replaces && memory.find((x) => x.id === ap.replaces && x.status === 'active');
-        if (old) Object.assign(old, { status: 'replaced', replacedBy: m.id });
+        if (old) Object.assign(old, { status: 'replaced', replacedBy: general?.id || m.id });
       } else m.status = 'rejected';
     });
   }
   return ap;
+}
+
+// A proposed rule for all projects that got its yes goes to the brain. It must be the text the request showed.
+function proposedForAll(store, ap) {
+  const m = store.read('memory').find((x) => x.id === ap.memoryId);
+  if (!m || !String(ap.action).endsWith(m.text)) throw new Refused('呢條規矩同請求寫嘅唔同，所以冇記低。叫個 chat 再提一次。');
+  return addBrainRule(m.text, m.kind, { replaces: ap.replaces });
 }
 
 // One-time use, exact command match, fresh, and signed with this computer's key. Used by the guard hook.
@@ -546,7 +575,7 @@ export const TOOLS = [
         tags: strList('2 to 4 topic words, in English and in Chinese, e.g. ["payments","付款"].'),
         replaces: str('Id of the older item this replaces.'),
         keepBoth: { type: 'boolean', description: 'Store even though similar items exist.' },
-        everywhere: { type: 'boolean', description: 'True when this is about the founder or all their projects (kind fact, pref or decision only), so chats in other projects know it too.' },
+        everywhere: { type: 'boolean', description: 'True when this is about the founder or all their projects, so chats in other projects know it too (kind fact, pref, decision, rule or never). A rule for all projects is only proposed: it holds once the founder confirms it.' },
       },
       required: ['agent', 'kind', 'text'],
     },
@@ -554,25 +583,29 @@ export const TOOLS = [
       if (a.source === FROM_FOUNDER ? SECRET.test(a.text) : agentSecret(a.text)) {
         throw new Refused('This looks like a secret (key, password or card number). The war room never stores secrets.');
       }
-      if (a.everywhere) {
-        if (!['fact', 'pref', 'decision'].includes(a.kind)) throw new Refused('Only a fact, pref or decision can be shared with every project. Rules stay per project, confirmed by the founder.');
-        const again = (m) => m.text.trim().toLowerCase() === a.text.trim().toLowerCase();
-        const older = !a.replaces && !a.keepBoth && clash(sharedMemory().filter((m) => !again(m)).map((m) => ({ ...m, status: 'active' })), a);
+      const isNewRule = ['rule', 'never'].includes(a.kind);
+      if (a.everywhere && !isNewRule) {
+        if (!['fact', 'pref', 'decision'].includes(a.kind)) throw new Refused('Only a fact, pref, decision or rule can be shared with every project.');
+        const older = !a.replaces && !a.keepBoth && clash(sharedMemory().filter((m) => !sameText(m.text, a.text)).map((m) => ({ ...m, status: 'active' })), a);
         return older || { stored: true, item: rememberEverywhere({ kind: a.kind, text: a.text, source: a.source || a.agent, project: store.config().project, replaces: a.replaces, tags: a.tags }) };
       }
       if (LOG_KINDS.includes(a.kind) && !a.replaces) return { stored: true, item: autoRemember(store, { kind: a.kind, text: a.text, source: a.source || a.agent, tags: a.tags }) };
-      if (['rule', 'never'].includes(a.kind)) {
+      if (isNewRule) {
         // A rule reaches every chat, so a chat (or text a chat read somewhere) must never be able to create one alone.
+        const scope = a.everywhere ? 'all' : undefined;
+        if (scope && a.text.length > RULE_MOST) throw new Refused(`A rule for all projects stands in the brief of every chat: at most ${RULE_MOST} characters.`);
+        const have = !a.replaces && rulesInForce(store).find((m) => sameText(m.text, a.text) && (!scope || m.from === 'all projects'));
+        if (have) return { stored: false, next: `Already a rule in force (${have.id}). Nothing to ask the founder.` };
         let old;
         const item = store.update('memory', (memory) => {
-          old = a.replaces && toReplace(memory, a.replaces, true);
-          const item = { id: nextId(memory, 'm'), kind: a.kind, text: a.text, date: now(), source: a.source || a.agent, tags: a.tags || [], status: 'proposed', replaces: a.replaces };
+          old = a.replaces && ((scope && brainRules().find((r) => r.id === a.replaces)) || toReplace(memory, a.replaces, true));
+          const item = { id: nextId(memory, 'm'), kind: a.kind, text: a.text, date: now(), source: a.source || a.agent, tags: a.tags || [], status: 'proposed', replaces: a.replaces, ...(scope && { scope }) };
           memory.push(item);
           return item;
         });
         // What it takes the place of stands in front, so it is seen where a long text is cut.
         const instead = old ? `（取代：「${old.text.replace(/\s+/g, ' ').slice(0, 120)}${old.text.length > 120 ? '…' : ''}」）` : '';
-        const ap = requestApproval(store, { agent: a.agent, type: 'rule', memoryId: item.id, replaces: old?.id, action: `New ${a.kind === 'never' ? '"never again"' : ''} rule for every chat: ${instead}${a.text}`, why: `Proposed by ${a.agent}` });
+        const ap = requestApproval(store, { agent: a.agent, type: 'rule', memoryId: item.id, replaces: old?.id, scope, action: `${scope ? '新規矩（所有項目）：' : `New ${a.kind === 'never' ? '"never again"' : ''} rule for every chat: `}${instead}${a.text}`, why: `Proposed by ${a.agent}` });
         return { stored: false, pendingFounder: ap.id, next: `Rules only take effect after the founder confirms ${ap.id} on the war-room page.` };
       }
       return store.update('memory', (memory) => {

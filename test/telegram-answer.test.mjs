@@ -18,6 +18,7 @@ const { Store } = await import('../server/store.mjs');
 const { callTool } = await import('../server/tools.mjs');
 const { registerProject } = await import('../server/brain.mjs');
 const { addGoalNews, tell } = await import('../server/night.mjs');
+const { addToThread } = await import('../server/talk.mjs');
 const { overview, decide, answer, goal, stopChat } = await import('../server/hub.mjs');
 const { goalOnStop } = await import('../server/carryon.mjs');
 const { card, telegramBot, telegramFile, waitMessage } = await import('../server/telegram.mjs');
@@ -262,7 +263,7 @@ test('what waited before is not sent one by one: it is counted, and found under 
   await p.round();
   assert.equal(p.messages.length, 1);
   const today = await p.write('☀️ 今日');
-  assert.equal(today.text, '【Before】0%（0/1）\n下一步：整付款頁 · 1 樣等你');
+  assert.equal(today.text, '【Before】G（估嘅）\n0%（0/1）\n下一步：整付款頁 · 1 樣等你');
   await p.tap(today, 'Before');
   assert.match(today.text, /之後：\n• 開店 0%（2030-01-02 到期）[\s\S]*1\. designer：Dark or light\?/);
   await p.tap(today, '🙋 1');
@@ -383,14 +384,64 @@ test('a chat that gave up is told once, not also as stopped', async (t) => {
   assert.deepEqual(p.messages.map((m) => m.text).filter((x) => x.includes('Builder')), ['⏸ 【Give】Builder 做極都未完：「加搜尋」。']);
 });
 
-test('a rule is saved in every folder of the project; one that fails is named', async (t) => {
+// Saving in every folder, and naming one that fails, is in rules.test.mjs.
+test('a rule: one project or all, the button says which, and the message shows what came of it', async (t) => {
+  fs.rmSync(path.join(process.env.WAR_ROOM_HOME, 'brain', 'thread.json'), { force: true });
   const saved = [];
-  const rooms = [{ dir: '/a', dirs: ['/a', '/b', '/c'], name: 'X', approvals: [], project: { working: [] } }];
-  const p = await phone(t, { overview: () => rooms, addRule: (dirs, text) => { if (dirs[0] === '/b') throw new Error('disk full'); saved.push([...dirs, text]); } });
+  const rooms = ['X', 'Y'].map((name) => ({ dir: `/${name}`, name, approvals: [], project: { working: [] } }));
+  const p = await phone(t, { overview: () => rooms, addRule: (rule) => { if (rule.text === '壞') throw new Error('⚠️ 未記到'); saved.push(rule); return `✅ ${rule.scope}`; } });
+  const labels = (m) => m.markup.inline_keyboard.flat().map((b) => b.text);
   const m = await p.write('規矩：用中文');
-  await p.tap(m, '記低');
-  assert.deepEqual(saved, [['/a', '用中文'], ['/c', '用中文']]);
-  assert.match(m.text, /⚠️ 記低咗，但係呢個資料夾未記到：\n• \/b：disk full/);
+  assert.deepEqual(labels(m), ['淨係 X', '所有項目', '❌ 唔使']);
+  await p.tap(m, '淨係 X');
+  assert.match(m.text, /規矩：用中文[\s\S]*✅ one$/);
+  assert.equal(m.markup, undefined);
+  // Spoken of last on the page, not here.
+  addToThread({ from: 'me', kind: 'say', project: 'Y', text: 'x' });
+  await p.tap(await p.write('規矩：唔好用紅色'), '所有項目');
+  await p.tap(await p.write('規矩：唔好用綠色'), '淨係 Y');
+  await p.tap(await p.write('規矩：X：唔好用紫色'), '淨係 X');
+  assert.deepEqual(saved, [{ text: '用中文', scope: 'one', project: 'X' }, { text: '唔好用紅色', scope: 'all', project: 'Y' }, { text: '唔好用綠色', scope: 'one', project: 'Y' }, { text: '唔好用紫色', scope: 'one', project: 'X' }]);
+  const bad = await p.write('規矩：壞');
+  await p.tap(bad, '所有項目');
+  assert.match(bad.text, /⚠️ 未記到$/);
+  await p.tap(await p.write('規矩：唔要'), '唔使');
+  assert.match((await p.write(`規矩：${'字'.repeat(501)}`)).text, /太長/);
+  assert.match((await p.write('規矩：密碼係 hunter22')).text, /冇記低/);
+  assert.equal(saved.length, 4);
+});
+
+test('what a project is: shown on its view, and written only by a reply to the bot\'s own question', async (t) => {
+  const { store } = room('Mugs');
+  const { describe } = await import('../server/hub.mjs');
+  const { writtenCard } = await import('../server/brain.mjs');
+  store.update('goals', (g) => { g.push({ id: 'g1', title: '開網店', status: 'active' }); });
+  const p = await phone(t, { overview: () => overview().filter((r) => r.name === 'Mugs'), describe });
+  await p.write('Mugs 係賣碗嘅');
+  assert.equal(writtenCard('Mugs'), null, 'said by itself it is just words to the project');
+  assert.equal(p.said.length, 1);
+  const list = await p.write('☀️ 今日');
+  assert.match(list.text, /【Mugs】開網店（估嘅）\n/);
+  await p.tap(list, 'Mugs');
+  await p.tap(list, '✏️');
+  const ask = p.last();
+  assert.match(ask.text, /【Mugs】係乜嘢項目？[\s\S]*開網店/);
+  assert.equal(ask.markup.force_reply, true);
+  assert.match((await p.write('密碼係 hunter22', ask)).text, /冇記低/);
+  assert.equal(writtenCard('Mugs'), null);
+  assert.equal((await p.write('Mugs 係賣杯嘅網店', ask)).text, '✓ 記低咗，【Mugs】：賣杯嘅網店');
+  assert.deepEqual(writtenCard('Mugs'), { what: '賣杯嘅網店', by: 'founder' });
+  assert.equal(p.said.length, 1, 'the reply went to no chat');
+  assert.match((await p.write('☀️ 今日')).text, /【Mugs】賣杯嘅網店\n/);
+});
+
+test('the button of a rule sent before the update still saves it, for that project', async (t) => {
+  const saved = [];
+  const p = await phone(t, { overview: () => [{ dir: '/b', dirs: ['/b', '/c'], name: 'X', approvals: [], project: { working: [] } }], addRule: (rule) => { saved.push(rule); return '✅'; } });
+  const file = path.join(process.env.WAR_ROOM_HOME, 'telegram-state.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), rules: { abc: { text: '用中文', dirs: ['/b', '/c'] } } }));
+  await p.press({ id: 1, text: 'x' }, 'rule:abc');
+  assert.deepEqual(saved, [{ text: '用中文', scope: 'one', project: 'X' }]);
 });
 
 test('words under a picture are heard; what cannot be looked at is said to be so, once', async (t) => {

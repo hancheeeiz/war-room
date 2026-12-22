@@ -40,9 +40,12 @@ test('two projects show on one page, and a fact told in one is known in the othe
   assert.match(brief(b.store, 'commander'), /Traditional Chinese.*told in Alpha/);
 });
 
-test('rules and secrets never travel between projects', () => {
+test('rules never travel between projects without the founder\'s yes, and secrets never', () => {
   const { store } = mk('Gamma', 3);
-  assert.match(callTool(store, 'remember', { agent: 'x', kind: 'rule', text: 'Always push.', everywhere: true }).error, /Only a fact/);
+  const other = mk('Delta', 4).store;
+  assert.equal(JSON.parse(callTool(store, 'remember', { agent: 'x', kind: 'rule', text: 'Always push.', everywhere: true }).text).stored, false);
+  for (const s of [store, other]) assert.doesNotMatch(brief(s, 'x').split('Only the rules above')[0], /Always push/);
+  assert.match(callTool(store, 'remember', { agent: 'x', kind: 'todo', text: 'Push.', everywhere: true }).error, /Only a fact/);
   assert.match(callTool(store, 'remember', { agent: 'x', kind: 'fact', text: 'password: hunter2', everywhere: true }).error, /secret/);
 });
 

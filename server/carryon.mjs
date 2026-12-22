@@ -4,7 +4,7 @@
 // or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
 import fs from 'node:fs';
 import path from 'node:path';
-import { FLOOR } from './brain.mjs';
+import { FLOOR, projectName } from './brain.mjs';
 import { busy, namesOf, workName } from './chats.mjs';
 import { allMemory, newestFirst, rulesInForce, search } from './memory.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
@@ -58,7 +58,8 @@ export function carryOn(store, chat) {
     store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].carry = { key, n, gaveUp: now() }; });
     store.log({ agent: 'war-room', event: 'carry_on_gave_up', text: `${chat.name} did not finish ${mine.map((t) => t.id).join(', ')} after ${max} pushes` });
     const what = mine.map((t) => `「${String(t.title || t.id).slice(0, 60)}」`).join('、');
-    try { tell(`⏸ 【${cfg.project}】${chat.title || chat.name} 做極都未完：${what}。\n想佢再做，喺個 chat 講「繼續」。`, { project: cfg.project, needs: true, chat: chat.id, key: `carry:${chat.id}:${key}:${now().slice(0, 10)}` }); } catch {}
+    const project = projectName(store);
+    try { tell(`⏸ 【${project}】${chat.title || chat.name} 做極都未完：${what}。\n想佢再做，喺個 chat 講「繼續」。`, { project, needs: true, chat: chat.id, key: `carry:${chat.id}:${key}:${now().slice(0, 10)}` }); } catch {}
     return null;
   }
   store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].carry = { key, n: n + 1, at: now() }; });
@@ -232,7 +233,7 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
     return SECRET.test(words) || KEYS.test(words) ? '' : words.trim().slice(0, most);
   };
   // 'silent': nothing for the founder to read; Telegram then does not say "it stopped" either.
-  const news = (kind, words = '') => { try { addGoalNews({ kind, dir: path.dirname(store.root), chat: chat.id, title: chat.title || 'chat', project: cfg.project, goal: goal.text.slice(0, 120), words, at }); } catch {} };
+  const news = (kind, words = '') => { try { addGoalNews({ kind, dir: path.dirname(store.root), chat: chat.id, title: chat.title || 'chat', project: projectName(store), goal: goal.text.slice(0, 120), words, at }); } catch {} };
   const rest = (why) => { keepGoal(store, chat.id, { ...goal, rest: why, ...(edited && { edited }) }); return null; };
   const end = (how) => { setGoal(store, chat.id, null); store.log({ agent: 'war-room', event: 'chat_goal_done', text: `${chat.title || chat.id} ${how}` }); return null; };
 

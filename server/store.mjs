@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const FILES = { memory: [], goals: [], tasks: [], messages: [], approvals: [], runs: [], debates: [], team: [], shelf: [], addons: [], duty: {}, progress: {}, skills: [], chats: {} };
+const FILES = { memory: [], 'memory-archive': [], goals: [], tasks: [], messages: [], approvals: [], runs: [], debates: [], team: [], shelf: [], addons: [], duty: {}, progress: {}, skills: [], chats: {} };
 
 export const MEMORY_KINDS = ['rule', 'never', 'decision', 'pref', 'fact', 'problem', 'idea', 'todo', 'question'];
 
@@ -54,7 +54,7 @@ export function sign(payload) {
 }
 
 export function verify(payload, sig) {
-  if (typeof sig !== 'string' || sig.length !== 64) return false;
+  if (typeof sig !== 'string' || !/^[0-9a-f]{64}$/.test(sig)) return false;
   return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(sign(payload)));
 }
 

@@ -1,9 +1,11 @@
 // Looking things up in everything the founder said, wherever they said it: this project's memory, other folders of the
-// same project, and what all projects share. It only reads; each folder keeps its own file.
+// same project, and what all projects share. Each folder keeps its own file. At the end: what the founder takes out of
+// memory, and what grew old.
 import fs from 'node:fs';
 import path from 'node:path';
-import { knownProjects, saidByFounder, sharedMemory } from './brain.mjs';
-import { Store, pairs, verify, words } from './store.mjs';
+import { brainRules, knownProjects, logBrain, projectName, saidByFounder, sharedMemory, switchBrainRule } from './brain.mjs';
+import { readShared, updateShared } from './shared.mjs';
+import { Store, now, pairs, sign, verify, words } from './store.mjs';
 
 export const isRule = (m) => ['rule', 'never'].includes(m.kind);
 // Confirmed by the founder. The signature is made with this computer's key and names no folder, so a rule confirmed in
@@ -12,58 +14,75 @@ export const rulePayload = (m) => `rule|${m.id}|${m.kind}|${m.text}`;
 export const ruleInForce = (m) => isRule(m) && m.status === 'active' && verify(rulePayload(m), m.sig);
 
 const plain = (text) => text.trim().toLowerCase();
-const itemsOf = (store) => { const list = store.read('memory'); return Array.isArray(list) ? list.filter((m) => typeof m?.text === 'string') : []; };
-const nameOf = (store) => store.config().project || path.basename(path.dirname(store.root));
+// Where memory is kept: a project's store, or 'brain' for what all projects share. Both have an archive beside it.
+const BRAIN = { read: (name) => readShared(`brain/${name}.json`, []), update: (name, fn) => updateShared(`brain/${name}.json`, [], fn) };
+const at = (where) => (where === 'brain' ? BRAIN : where);
+const statusOf = (m) => m.status || 'active';
+const itemsOf = (where, name = 'memory') => { const list = at(where).read(name); return Array.isArray(list) ? list.filter((m) => typeof m?.text === 'string') : []; };
+// What grew old (see tidy) is still found, after the rest.
+const archived = (where) => itemsOf(where, 'memory-archive').filter((m) => statusOf(m) === 'active').map((m) => ({ ...m, status: 'active', archived: true }));
+// The founder took it out, or switched it off: no chat sees it, also not as history.
+const removed = (m) => ['forgotten', 'off'].includes(m.status);
 
 // Every other project folder with a war room of its own (a linked folder has none: it uses this one).
 const others = (store) => knownProjects()
   .filter((p) => path.join(p.dir, '.warroom') !== store.root && fs.existsSync(path.join(p.dir, '.warroom', 'config.json')))
   .map((p) => ({ ...p, store: new Store(path.join(p.dir, '.warroom')) }));
 // Other folders of this same project: moved, cloned, or a second copy.
-export const twins = (store) => others(store).filter((p) => p.name === nameOf(store));
+export const twins = (store) => others(store).filter((p) => p.name === projectName(store));
 
 // An item of another folder carries that folder in its id ("m3@old/shop"), so it is never mistaken for this project's m3.
 // A rule from elsewhere comes along only when the founder confirmed it.
-const from = ({ dir, store }, label) => itemsOf(store).filter((m) => !isRule(m) || ruleInForce(m))
-  .map((m) => ({ ...m, id: `${m.id}@${dir.split(path.sep).slice(-2).join('/')}`, from: label }));
+const idIn = (dir, id) => `${id}@${dir.split(path.sep).slice(-2).join('/')}`;
+const from = ({ dir, store }, label) => [...itemsOf(store), ...archived(store)].filter((m) => !isRule(m) || ruleInForce(m))
+  .map((m) => ({ ...m, id: idIn(dir, m.id), from: label }));
 
-// Each text once, the first list first. What was replaced or turned down here does not come back through an old copy in
-// another folder, unless it was said there again later.
+// Each text once, the first list first. What was replaced, turned down or taken out here does not come back through an
+// old copy in another folder or the archive, unless it was said there again later.
 function once(own, more, all) {
   const active = (m) => m.status === 'active';
+  const show = (m) => active(m) || (all && !removed(m));
   const seen = new Map();
-  const see = (m) => { const k = plain(m.text); if (m.status !== 'proposed' && !seen.get(k)?.active) seen.set(k, { active: active(m), date: String(m.date || '') }); };
+  const see = (m) => { const k = plain(m.text); if (m.status !== 'proposed' && !seen.get(k)?.active) seen.set(k, { active: active(m), date: String(m.changed || m.date || '') }); };
   own.forEach(see);
-  const out = own.filter((m) => all || active(m));
+  const out = own.filter(show);
   for (const m of more) {
     const have = seen.get(plain(m.text));
     if (have && (have.active || !active(m) || String(m.date || '') <= have.date)) continue;
     see(m);
-    if (all || active(m)) out.push(m);
+    if (show(m)) out.push(m);
   }
   return out;
 }
 
 // What a chat of this project can know. Each item from elsewhere says so in "from".
 // project: also the decisions, preferences and facts of that project, or of every project ("*").
-// all: also what was replaced.
+// all: also what was replaced or is done.
 export function allMemory(store, { project, all = false } = {}) {
   const asked = project && plain(project);
-  const same = nameOf(store);
+  const same = projectName(store);
   const wider = asked ? others(store).filter((p) => p.name !== same && (asked === '*' || plain(String(p.name)) === asked)) : [];
-  return once(itemsOf(store), [
+  return [...once(itemsOf(store), [
     ...twins(store).flatMap((p) => from(p, 'other folder')),
     ...sharedMemory({ all }).map((m) => ({ ...m, status: m.status || 'active', from: 'all projects' })),
     ...wider.flatMap((p) => from(p, p.name).filter((m) => ['decision', 'pref', 'fact'].includes(m.kind))),
-  ], all);
+    ...archived(store),
+    ...archived('brain').map((m) => ({ ...m, from: 'all projects' })),
+  ], all), ...rulesForAll(all)];
 }
 export const projectNames = () => [...new Set(knownProjects().map((p) => p.name))];
 
-// The rules every chat of this project follows: confirmed here, or in another folder of the same project.
-export const rulesInForce = (store) => once(
-  itemsOf(store).filter((m) => isRule(m) && (m.status !== 'active' || ruleInForce(m))),
-  twins(store).flatMap((p) => from(p, 'other folder')).filter(isRule),
-);
+const rulesForAll = (all = false) => brainRules({ all }).filter((m) => !removed(m)).map((m) => ({ ...m, from: 'all projects' }));
+// The rules every chat of this project follows: those for all projects, then what was confirmed here or in another
+// folder of the same project.
+export function rulesInForce(store) {
+  const general = rulesForAll();
+  const own = once(
+    itemsOf(store).filter((m) => isRule(m) && (m.status !== 'active' || ruleInForce(m))),
+    twins(store).flatMap((p) => from(p, 'other folder')).filter(isRule),
+  );
+  return [...general, ...own.filter((m) => !general.some((g) => plain(g.text) === plain(m.text)))];
+}
 
 export const newestFirst = (list) => list.map((m, i) => ({ m, i }))
   .sort((a, b) => String(b.m.date || '').localeCompare(String(a.m.date || '')) || b.i - a.i).map((x) => x.m);
@@ -85,7 +104,8 @@ function tagHits(m, asked, said) {
 }
 
 // The items that have to do with the query, best first, and how many more there are. A word few items use counts more
-// than one they all use; what the founder decided or said counts a little more, a problem somebody logged a little less.
+// than one they all use; what the founder decided or said counts a little more, a problem somebody logged a little less,
+// and what is in the archive half.
 // min: leaves out what has too little to do with it. 2 is one of its tags, one word few items use, or two common ones.
 export function search(items, query, { limit = 12, min = 0 } = {}) {
   const asked = terms(query);
@@ -103,6 +123,7 @@ export function search(items, query, { limit = 12, min = 0 } = {}) {
     if (['decision', 'pref'].includes(m.kind)) score *= 1.3;
     if (saidByFounder(m)) score *= 1.3;
     if (m.kind === 'problem') score *= 0.8;
+    if (m.archived) score *= 0.5;
     return { m, score };
   });
   const order = new Map(newestFirst(found.map((x) => x.m)).map((m, i) => [m, i]));
@@ -158,3 +179,135 @@ export function covers(m, question) {
   const sum = (list) => list.reduce((n, t) => n + weight(t), 0);
   return sum(asked.filter((t) => have.has(t))) >= Math.max(3, sum(asked) / 2);
 }
+
+// ── Taking something out, ticking it off, and back ───
+// Nothing is erased: an item only gets another status, and everything that reads memory shows the active ones.
+const GONE = ['forgotten', 'done'];
+export const TICKED = ['todo', 'idea']; // what can be "done"
+const sameItem = (a, b) => a.kind === b.kind && plain(a.text) === plain(b.text);
+const offPayload = (m) => `off|${rulePayload(m)}`;
+
+// An archived item somebody points at goes back to the memory, in front of what is newer. First in, then out: a crash
+// between the two leaves it twice, never lost.
+export function bringBack(where, id) {
+  const has = (list) => list.some((m) => m?.id === id);
+  const old = !has(itemsOf(where)) && itemsOf(where, 'memory-archive').find((m) => m.id === id);
+  if (!old) return;
+  at(where).update('memory', (list) => { if (!has(list)) list.unshift(old); });
+  at(where).update('memory-archive', (list) => { list.splice(0, list.length, ...list.filter((m) => m?.id !== id)); });
+}
+
+function change(m, status, { by, how, ms }) {
+  // A rule loses its signature when it is switched off. offSig shows that the founder once confirmed these very words,
+  // so a rule somebody else wrote in the file as "forgotten" cannot be turned on.
+  if (isRule(m) && status === 'active') { m.sig = sign(rulePayload(m)); delete m.offSig; }
+  else if (isRule(m)) { m.offSig = sign(offPayload(m)); delete m.sig; }
+  Object.assign(m, { status, changed: now(), changedBy: by });
+  // The mark of being taken out stays after it is taken back, so a second try finds the copies that failed the first time.
+  if (status !== 'active') m.changedMs = ms;
+  if (status === 'done' && how) m.how = how; else delete m.how;
+}
+
+// Sets an item to 'forgotten', 'done' (a to-do or an idea) or back to 'active'. where: a project's store, or 'brain'.
+// The same words saved more than once go together, also in "also": the other folders of that project. Taking it back
+// brings back what went with it. Only the founder's own buttons call this (changeMemory in hub.mjs), except that a chat
+// may tick something off ("remember" with done). Returns the item; throws in the founder's language.
+export function setMemory(where, id, status, { by = 'founder', how, also = [] } = {}) {
+  const back = status === 'active';
+  if (!back && !GONE.includes(status)) throw new Error('唔識呢個做法。');
+  if (where === 'brain' && /^r\d+$/.test(id)) {
+    const rule = brainRules({ all: true }).find((r) => r.id === id);
+    if (!rule || status === 'done') throw new Error('搵唔到呢條規矩。');
+    const done = rule.status === (back ? 'active' : 'off') ? rule : switchBrainRule(id, back);
+    if (!done) throw new Error('呢條規矩已經變咗，冇改到。');
+    return done;
+  }
+  bringBack(where, id);
+  const fits = (m, x) => typeof x?.text === 'string' && sameItem(m, x) && (back
+    ? GONE.includes(x.status) && x.changedMs === m.changedMs && (!isRule(x) || verify(offPayload(x), x.offSig))
+    : statusOf(x) === 'active' && (!isRule(x) || ruleInForce(x)));
+  const apply = (place, list, m, ms) => {
+    const hit = list.filter((x) => fits(m, x));
+    for (const x of hit) change(x, status, { by, how, ms });
+    if (hit.length) (place === 'brain' ? logBrain : (e) => place.log(e))({ agent: by, event: `memory_${back ? 'restored' : status}`, id: hit.map((x) => x.id).join(', '), text: m.text });
+  };
+  const item = at(where).update('memory', (list) => {
+    const m = list.find((x) => x?.id === id && typeof x.text === 'string');
+    if (!m) throw new Error('搵唔到呢樣嘢。');
+    if (status === 'done' && !TICKED.includes(m.kind)) throw new Error('淨係待辦同諗法先可以剔「做完」。');
+    if (m.kind === 'question') throw new Error('呢樣係等緊你答嘅問題，唔喺度改。');
+    if (statusOf(m) !== status) {
+      if (!fits(m, m)) throw new Error('呢樣已經變咗，冇改到。');
+      apply(where, list, m, Date.now());
+    }
+    return { ...m };
+  });
+  if (item.changedMs) for (const s of also) s.update('memory', (list) => apply(s, list, item, item.changedMs));
+  return item;
+}
+
+// The folder an item is in, as allMemory names it: "m3" is here, "m3@old/shop" in another folder of this project.
+export function locate(store, id) {
+  if (!id.includes('@')) return { where: store, id };
+  const own = id.slice(0, id.indexOf('@'));
+  const p = twins(store).find(({ dir }) => idIn(dir, own) === id);
+  return p ? { where: p.store, id: own } : null;
+}
+
+// ── What grew old ────────────────────────────────────
+// Problems and facts that chats wrote, not touched for 90 days and not about a task that is still open, move to
+// memory-archive.json, where recall still finds them. Everything else stays: what the founder said or decided, and what
+// does not say who wrote it. Called with every daily check; an item gets old at midnight, so it moves once a day at most.
+const OLD_DAYS = 90;
+export function tidy(store, today = now().slice(0, 10)) {
+  const cut = new Date(Date.parse(today) - OLD_DAYS * 86400e3).toISOString().slice(0, 10);
+  const open = store.read('tasks').filter((t) => !['verified', 'dropped'].includes(t.status));
+  const touched = (m) => [m.date, m.last, m.changed].filter((d) => typeof d === 'string').sort().pop() || '';
+  const linked = (m) => { const named = new Set([...(m.tags || []), ...m.text.split(/[^\w-]+/)]); return open.some((t) => named.has(t.id) || (t.rules || []).includes(m.id)); };
+  const items = itemsOf(store);
+  // The highest number stays, so none is given twice.
+  const top = Math.max(0, ...items.map((m) => Number(String(m.id).slice(1)) || 0));
+  const old = items.filter((m) => ['problem', 'fact'].includes(m.kind) && m.status === 'active' && m.source && !saidByFounder(m)
+    && /^\d{4}-\d\d-\d\d/.test(touched(m)) && touched(m).slice(0, 10) < cut && m.id !== `m${top}` && !linked(m));
+  if (!old.length) return 0;
+  const was = new Map(old.map((m) => [m.id, JSON.stringify(m)]));
+  store.update('memory-archive', (list) => { list.splice(0, list.length, ...list.filter((m) => !was.has(m?.id)), ...old); });
+  // One that changed since the look above stays, and is found here first.
+  const moved = store.update('memory', (list) => {
+    const gone = list.filter((m) => was.has(m?.id) && was.get(m.id) === JSON.stringify(m));
+    list.splice(0, list.length, ...list.filter((m) => !gone.includes(m)));
+    return gone;
+  });
+  const n = (kind) => moved.filter((m) => m.kind === kind).length;
+  store.log({ agent: 'war-room', event: 'memory_tidied', text: `${n('problem')} old problem(s) and ${n('fact')} old fact(s) moved to memory-archive.json` });
+  return moved.length;
+}
+
+// ── What the founder looks at ────────────────────────
+export const KIND_NAME = { rule: '規矩', never: '規矩', decision: '決定', pref: '喜好', fact: '資料', problem: '問題', idea: '諗法', todo: '待辦' };
+
+// places: [{ dir, name, where }], where dir is 'brain' for what all projects share. What the founder said, decided or
+// prefers comes first, the newest first, and each text once per project. q: search instead, also in the archive.
+// Returns { items, more, removed }: removed is what was taken out last.
+export function memoryList(places, { q = '', most = 20 } = {}) {
+  const rows = newestFirst(places.flatMap(({ dir, name, where }) => [
+    ...(where === 'brain' ? brainRules({ all: true }) : []), ...itemsOf(where), ...(q ? archived(where) : []),
+  ].filter((m) => KIND_NAME[m.kind]).map((m) => ({ ...m, status: statusOf(m), dir, project: name, inForce: where === 'brain' || !isRule(m) || ruleInForce(m) }))));
+  const single = (list) => { const seen = new Set(); return list.filter((m) => { const k = `${m.project}|${m.kind}|${plain(m.text)}`; return !seen.has(k) && seen.add(k); }); };
+  const active = single(rows.filter((m) => m.status === 'active' && m.inForce));
+  const split = (list, first) => [...list.filter(first), ...list.filter((m) => !first(m))];
+  // The very letters they typed come first: one character is too short for search(), but not for them.
+  const typed = q.trim().toLowerCase();
+  const found = typed
+    ? [...new Set([...split(active.filter((m) => m.text.toLowerCase().includes(typed)), (m) => !m.archived), ...search(active, typed, { limit: Infinity }).hits])]
+    : split(active, (m) => isRule(m) || ['decision', 'pref'].includes(m.kind) || saidByFounder(m));
+  const gone = single(rows.filter((m) => [...GONE, 'off'].includes(m.status)).sort((a, b) => (b.changedMs || 0) - (a.changedMs || 0)))
+    .filter((m) => !active.some((x) => x.project === m.project && sameItem(x, m)));
+  return { items: found.slice(0, most), more: Math.max(0, found.length - most), removed: gone.slice(0, 10) };
+}
+// These very items, in this order, whatever became of them; null for one that is not there.
+export const memoryAt = (places, refs) => refs.map(([dir, id]) => {
+  const p = places.find((x) => x.dir === dir);
+  const m = p && [...(p.where === 'brain' ? brainRules({ all: true }) : []), ...itemsOf(p.where), ...archived(p.where)].find((x) => x.id === id);
+  return m ? { ...m, status: statusOf(m), dir, project: p.name } : null;
+});

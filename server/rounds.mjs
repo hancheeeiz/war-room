@@ -1,6 +1,7 @@
 // What War Room looks after by itself once a minute, beside the phone page ("hub" in bin/war-room.mjs). No model runs here.
 import { runStatus } from './agents.mjs';
 import { appChats } from './appchats.mjs';
+import { projectName } from './brain.mjs';
 import { whenText } from './broke.mjs';
 import { tellsBreak } from './carryon.mjs';
 import { chatReach, namesOf } from './chats.mjs';
@@ -52,7 +53,7 @@ export function chase(nowMs = Date.now()) {
       groups.set(key, { ...why, msgs: [...(groups.get(key)?.msgs || []), m] });
     }
     for (const { boss, got, title, msgs } of groups.values()) {
-      const { project } = store.config();
+      const project = projectName(store);
       const said = msgs.slice(0, 5).map((m) => `「${String(m.words || m.text).replace(/\s+/g, ' ').slice(0, 60)}」`).join('、') + (msgs.length > 5 ? `，仲有 ${msgs.length - 5} 句` : '');
       const who = title ? `「${title}」` : boss ? '大佬' : `「${msgs[0].to}」`;
       const what = got ? `${who}收咗你講嗰樣，但好似停咗，未覆你：${said}` : msgs[0].answer ? `${who}未收到你嘅答覆：${said}` : `你講嗰樣未有人接：${said}`;
@@ -71,7 +72,7 @@ export function broken(nowMs = Date.now()) {
   if (isNight(nowMs)) return;
   const all = rooms().flatMap(({ dir }) => {
     const store = storeOf(dir);
-    return Object.values(store.read('chats')).filter((c) => c.broke && !c.broke.told && nowMs - c.broke.at < TOO_OLD && tellsBreak(store, c)).map((c) => ({ dir, store, c, project: store.config().project, title: c.title || c.name || '一個 chat' }));
+    return Object.values(store.read('chats')).filter((c) => c.broke && !c.broke.told && nowMs - c.broke.at < TOO_OLD && tellsBreak(store, c)).map((c) => ({ dir, store, c, project: projectName(store), title: c.title || c.name || '一個 chat' }));
   });
   const told = ({ store, c }) => store.update('chats', (chats) => {
     const x = chats[c.id];

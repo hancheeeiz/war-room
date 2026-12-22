@@ -1,12 +1,12 @@
 // The brain: one folder per founder (in the user folder, movable) holding what is true across projects: who the
-// founder is (profile.md, written by them), facts every project should know (memory.json), which projects exist
-// (projects.json), which model does which work (models.json) and what each started run used (usage.jsonl). Projects
+// founder is (profile.md, written by them), facts every project should know (memory.json), rules every project follows
+// (rules.json), which projects exist (projects.json), which model does which work (models.json) and what each started run used (usage.jsonl). Projects
 // keep their own memory, goals and approvals; the brain only indexes them.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readShared, updateShared } from './shared.mjs';
-import { nextId, now, userDir } from './store.mjs';
+import { nextId, now, sign, userDir, verify } from './store.mjs';
 
 // The source of what the founder said themselves, word for word, on the page or in Telegram.
 export const FROM_FOUNDER = 'founder (page or Telegram)';
@@ -33,8 +33,22 @@ const putAway = (name, items) => items.length && updateShared(name, [], (kept) =
   kept.push(...items.filter((x) => !have.has(x.id)));
 });
 
-export function profile() {
-  try { return fs.readFileSync(file('profile.md'), 'utf8').trim().slice(0, PROFILE_CAP); } catch { return ''; }
+// whole: also what is over the cap, for the box the founder edits it in.
+export function profile({ whole = false } = {}) {
+  try { return fs.readFileSync(file('profile.md'), 'utf8').trim().slice(0, whole ? undefined : PROFILE_CAP); } catch { return ''; }
+}
+// Only from the founder's own box (aboutMe in hub.mjs). What stood there before is kept beside it.
+export function writeProfile(text) {
+  const old = profile({ whole: true });
+  if (old === text) return;
+  if (old) fs.copyFileSync(file('profile.md'), file('profile.md.bak'));
+  const tmp = file(`profile.md.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, `${text}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, file('profile.md'));
+}
+// What changed in the brain itself. A project has a log of its own.
+export function logBrain(entry) {
+  try { fs.appendFileSync(file('log.jsonl'), `${JSON.stringify({ at: now(), ...entry })}\n`, { mode: 0o600 }); } catch {}
 }
 
 // ── Projects ─────────────────────────────────────────
@@ -51,10 +65,27 @@ export function registerProject(store) {
   const dir = path.dirname(store.root);
   const key = toStored(dir);
   const have = readShared(PROJECTS, []).find((p) => p?.path === key);
-  const name = store.config().project || path.basename(dir);
+  const name = projectName(store);
   if (have && have.name === name && Date.now() - Date.parse(have.seen || 0) < 3600e3) return;
   updateShared(PROJECTS, [], (list) => {
     list.splice(0, list.length, ...list.filter((p) => p?.path !== key), { path: key, name, seen: new Date().toISOString() });
+  });
+}
+
+// What each project is, in one line, by its name: two folders of one project share it. What the founder wrote stays, also
+// when a chat says something else later. (cardOf in projectview.mjs says what is shown when nobody wrote one.)
+const CARDS = 'brain/cards.json';
+export const CARD_MOST = 200;
+export const projectName = (store) => store.config().project || path.basename(path.dirname(store.root));
+export function writtenCard(name) {
+  const c = readShared(CARDS, {})[name];
+  return typeof c?.what === 'string' && c.what ? { what: c.what, by: c.by } : null;
+}
+// Returns the card as it is now: a chat's words are not taken over the founder's.
+export function writeCard(name, what, by) {
+  return updateShared(CARDS, {}, (cards) => {
+    if (by !== 'founder' && cards[name]?.by === 'founder') return cards[name];
+    return (cards[name] = { what: what.replace(/\s+/g, ' ').trim(), by, at: now() });
   });
 }
 
@@ -66,6 +97,7 @@ export const sharedMemory = ({ all = false } = {}) => readShared(MEMORY, []).fil
 
 // Above this many in force, the oldest facts written by chats go to the archive. A preference, a decision and anything
 // the founder said ("founder in chat" too) always stay.
+// A chat still finds what is in the archive (see allMemory).
 const MEMORY_CAP = 500;
 export const saidByFounder = (m) => /\bfounder\b/i.test(String(m.source));
 function archiveOldFacts(list, added) {
@@ -96,6 +128,41 @@ export function rememberEverywhere({ kind, text, source, project, replaces, tags
     // Only next to a new item, which stays: the highest number is then still in the list, and none is given twice.
     if (!same) { list.push(item); archiveOldFacts(list, item); }
     return item;
+  });
+}
+
+// ── Rules that hold for every project ────────────────
+// Only the founder makes one: with their own button (addRule in hub.mjs), or with their yes to a proposal
+// (resolveApproval, war-room confirm-rules). No tool calls addBrainRule. An item that was not signed on this computer, or
+// was changed by hand afterwards, is not a rule.
+const RULES = 'brain/rules.json';
+export const RULE_MOST = 500; // it stands in the brief of every chat
+const brainRulePayload = (r) => `brainrule|${r.id}|${r.kind}|${r.text}`;
+const confirmed = (r) => ['rule', 'never'].includes(r?.kind) && typeof r.text === 'string' && r.status === 'active' && verify(brainRulePayload(r), r.sig);
+// all: also what was switched off or replaced.
+export const brainRules = ({ all = false } = {}) => readShared(RULES, []).filter((r) => confirmed(r) || (all && typeof r?.text === 'string' && ['off', 'replaced'].includes(r.status)));
+export function addBrainRule(text, kind = 'rule', { replaces } = {}) {
+  const plain = (t) => t.trim().toLowerCase();
+  return updateShared(RULES, [], (list) => {
+    const same = list.find((r) => confirmed(r) && plain(r.text) === plain(text));
+    const rule = same || { id: nextId(list.filter(Boolean), 'r'), kind, text, date: now(), status: 'active' };
+    if (!same) { rule.sig = sign(brainRulePayload(rule)); list.push(rule); }
+    const old = replaces && list.find((r) => r?.id === replaces && r !== rule && confirmed(r));
+    if (old) { Object.assign(old, { status: 'replaced', replacedBy: rule.id }); delete old.sig; }
+    return rule;
+  });
+}
+// Off takes the signature away, so turning it back on needs the founder too. offSig shows that they once confirmed
+// these very words: a rule somebody else wrote in the file as "off" cannot be turned on. Returns the rule, or null.
+export function switchBrainRule(id, on) {
+  return updateShared(RULES, [], (list) => {
+    const r = list.find((x) => x?.id === id && (on ? x.status === 'off' && verify(`off|${brainRulePayload(x)}`, x.offSig) : confirmed(x)));
+    if (!r) return null;
+    r.status = on ? 'active' : 'off';
+    r.changed = now();
+    if (on) { r.sig = sign(brainRulePayload(r)); delete r.offSig; } else { r.offSig = sign(`off|${brainRulePayload(r)}`); r.changedMs = Date.now(); delete r.sig; }
+    logBrain({ agent: 'founder', event: on ? 'rule_on' : 'rule_off', id, text: r.text });
+    return r;
   });
 }
 

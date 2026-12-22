@@ -2,11 +2,10 @@
 // got done waits for one message in the morning. Also the list of how each 做到完 goal ended, which that message uses.
 import fs from 'node:fs';
 import path from 'node:path';
-import { readShared, updateShared } from './shared.mjs';
+import { addGoalNews, goalNews } from './news.mjs';
 import { userDir } from './store.mjs';
 import { SECRET } from './tools.mjs';
 
-const NEWS = 'goal-news.json';
 const file = () => path.join(userDir(), 'night.json');
 const read = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return dflt; } };
 const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(v), { mode: 0o600 }); fs.renameSync(tmp, f); };
@@ -31,24 +30,7 @@ export function isNight(ms = Date.now()) {
 }
 
 // ── What War Room says by itself ─────────────────────
-// One list, read by Telegram and by the Talk thread. kind: done | waiting | paused (how a 做到完 ended), line (words that
-// are sent as they are), or silent (it stopped, but there is nothing to tell: the founder has the answer already, or it
-// waits for another chat).
-const SAID_FOR = 14 * 86400e3;
-
-// Returns false when an entry with this key was added within 14 days: then nothing is added.
-export function addGoalNews(entry) {
-  return updateShared(NEWS, [], (list) => {
-    const recent = (x) => x.key && Date.now() - (x.at || 0) < SAID_FOR;
-    if (entry.key && list.some((x) => recent(x) && x.key === entry.key)) return false;
-    const id = list.reduce((n, x) => Math.max(n, x.id || 0), 0) + 1;
-    list.push({ id, at: Date.now(), ...entry });
-    // The newest 100, and those whose key must still be known.
-    list.splice(0, list.length, ...list.filter((x, i) => i >= list.length - 100 || recent(x)).slice(-500));
-    return true;
-  });
-}
-export const goalNews = () => readShared(NEWS, []);
+export { addGoalNews, goalNews };
 
 // The way to tell the founder something. needs: it waits on them, so it is sent at night too (without a sound) and is
 // not held back by the hourly limit. key: the same thing is not told twice within 14 days. chat: the one that stopped

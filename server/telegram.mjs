@@ -5,13 +5,13 @@
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { goalNews, isNight, newsText, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
 import { shortAsk, shortWhatAll } from './explain.mjs';
 import { addToThread, lastProject, pickProject } from './talk.mjs';
-import { SECRET } from './tools.mjs';
+import { RULE_MOST } from './brain.mjs';
+import { SECRET, saysSecret } from './tools.mjs';
 
 const POLL_SECONDS = 25;
 const LAPTOP_WAIT = 15 * 60e3; // at the laptop: only a chat left this long is worth a message
@@ -115,17 +115,17 @@ export function waitMessage(name, w, waited = '') {
   };
 }
 
-// One project in two lines: how far, what is late, what comes next, and how much waits for the founder.
+// One project in a few lines: what it is, how far, what is late, what comes next, and how much waits for the founder.
 const waitsIn = (rooms) => rooms.reduce((n, r) => n + r.approvals.length + (r.waiting || []).length, 0);
 const mainOf = (rooms) => (rooms.find((r) => r.project.goal) || rooms[0]).project;
 export function card({ name, rooms }) {
-  const { goal, groups, next } = mainOf(rooms);
-  const late = (groups?.late || []).map((m) => short(m.title, 40));
+  const { goal, groups, next, late: lateAll = groups?.late || [], card: about } = mainOf(rooms);
+  const late = lateAll.map((m) => short(m.title, 40));
   const n = waitsIn(rooms);
   const head = goal
     ? `${goal.pct}%（${goal.done}/${goal.total}）${late.length ? ` · 落後：${late.slice(0, 3).join('、')}${late.length > 3 ? `，仲有 ${late.length - 3} 個` : ''}` : ''}`
     : `未有目標 · ${rooms.flatMap((r) => r.project.working).length} 個 chat 做緊`;
-  return `【${name}】${head}\n${[next && `下一步：${short(next, 100)}`, n ? `${n} 樣等你` : '冇嘢等你'].filter(Boolean).join(' · ')}`;
+  return `【${name}】${about ? `${short(about.what, 100)}${about.guess ? '（估嘅）' : ''}\n` : ''}${head}\n${[next && `下一步：${short(next, 100)}`, n ? `${n} 樣等你` : '冇嘢等你'].filter(Boolean).join(' · ')}`;
 }
 
 // What a message holds that cannot be looked at here.
@@ -134,7 +134,7 @@ const unseen = (m) => (m.voice || m.audio || m.video_note || m.video ? '聽唔�
 
 // The buttons that stay under the typing box, so nothing has to be typed or remembered.
 const KEYS = { list: '📋 等我批', status: '👀 做緊乜', today: '☀️ 今日', mode: '🔔 提醒' };
-const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」\n有 chat 問你嘢會送嚟呢度：撳掣，或者回覆嗰條訊息，就係答佢。';
+const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」\n睇記住咗啲乜：「記憶」\n有 chat 問你嘢會送嚟呢度：撳掣，或者回覆嗰條訊息，就係答佢。';
 const KEYBOARD = { keyboard: [[{ text: KEYS.list }, { text: KEYS.status }], [{ text: KEYS.today }, { text: KEYS.mode }]], resize_keyboard: true, is_persistent: true };
 
 // Half of an emoji at a cut makes Telegram refuse the whole message.
@@ -152,11 +152,12 @@ function pieces(text) {
 }
 
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
-// addRule(dirs, text) saves a rule the founder confirmed with a button; answer({dir,kind,id,text}) and
-// goal({dir,id,choice}) settle something in "waiting", stop({dir,id}) ends a chat's 做到完; they return the line the
-// founder reads
+// addRule({text,scope,project}) saves a rule the founder confirmed with a button; describe({project,text}) saves what a
+// project is; answer({dir,kind,id,text}) and goal({dir,id,choice}) settle something in "waiting"; stop({dir,id}) ends a
+// chat's 做到完; changeMemory({dir,id,status}) takes something out of memory or back. These six return the line the founder
+// reads. remembered({project,q,most,refs}) gives what is remembered
 const none = () => { throw new Error('唔支援。'); };
-export function telegramBot({ overview, decide, say, answer = none, goal = none, stop = none, idle = idleSeconds, main = () => [], addRule = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
+export function telegramBot({ overview, decide, say, answer = none, goal = none, stop = none, idle = idleSeconds, main = () => [], addRule = none, describe = none, remembered = none, changeMemory = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: whole(text.slice(0, 4000)), ...extra });
 
@@ -241,27 +242,40 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   // One project under Today: its milestones, its chats, and what waits, each with a button that brings it up again.
   const MILESTONES = { working: '做緊', late: '落後', next: '之後' };
   function projectText(p) {
-    const { groups } = mainOf(p.rooms);
+    const { groups, late = [] } = mainOf(p.rooms);
+    const others = late.filter((m) => m.other);
     const part = (head, list, most = 6) => (list.length ? `${head}：\n${[...list.slice(0, most), ...(list.length > most ? [`…仲有 ${list.length - most} 個`] : [])].join('\n')}` : null);
     const waits = p.rooms.flatMap((r) => r.waiting || []).slice(0, PAGE);
     const approvals = p.rooms.reduce((n, r) => n + r.approvals.length, 0);
     return {
       text: [card(p),
         ...Object.entries(MILESTONES).map(([g, head]) => part(head, (groups?.[g] || []).map((m) => `• ${short(m.title)} ${m.pct}%${m.due ? `（${m.due} 到期）` : ''}`))),
+        part('其他目標落後', others.map((m) => `• ${short(m.title)}（${m.due} 到期）`)),
         groups?.done?.length ? `已完成：${groups.done.length} 個` : null,
         part('做緊嘢嘅 chat', p.rooms.flatMap((r) => r.project.working).map((c) => `• ${short(c.title)}${c.doing ? `：${short(c.doing)}` : ''}`)),
         part('等你答或者揀（撳數字睇）', waits.map((w, i) => `${i + 1}. ${{ goal: '新目標', task: '卡住' }[w.kind] || short(w.who, 40)}：${short(clean(w.text))}`), PAGE),
         approvals ? `等你批：${approvals} 樣（撳「${KEYS.list}」）` : null].filter(Boolean).join('\n\n'),
-      reply_markup: { inline_keyboard: [...rowsOf(waits.map((w, i) => ({ text: `${{ goal: '🎯', task: '🛑' }[w.kind] || '🙋'} ${i + 1}`, callback_data: `w:${w.key}:show` })), 4), [{ text: '⬅️ 返回', callback_data: 'today' }]] },
+      reply_markup: { inline_keyboard: [...rowsOf(waits.map((w, i) => ({ text: `${{ goal: '🎯', task: '🛑' }[w.kind] || '🙋'} ${i + 1}`, callback_data: `w:${w.key}:show` })), 4), [{ text: '✏️ 改介紹', callback_data: `c:${markOfProject(p.name)}` }, { text: '⬅️ 返回', callback_data: 'today' }]] },
     };
   }
+  // What this project is, in the founder's words: they write it as a reply to this message, and only then is it taken.
+  function askCard(cfg, mark) {
+    const p = projects().find((x) => markOfProject(x.name) === mark);
+    if (!p) return reply(cfg, '搵唔到呢個項目。');
+    const now = mainOf(p.rooms).card;
+    return reply(cfg, `【${p.name}】係乜嘢項目？覆呢條訊息，一句講晒。${now ? `\n而家寫住${now.guess ? '（估嘅）' : ''}：${short(now.what, 200)}` : ''}`, { reply_markup: { force_reply: true } }, { card: p.name });
+  }
 
-  // No name needed: see pickProject. The reply always says which project took it.
+  // No name needed: see pickProject.
+  // Without a name it is the project they spoke of last anywhere: the thread also holds what was said on the page.
+  function spokenOf(list, text) {
+    const spoke = lastProject();
+    return pickProject(list, text, list.some((p) => p.name === spoke) ? spoke : load().last);
+  }
   function route(text) {
     const list = projects();
     if (!list.length) return '未有項目。';
-    const spoke = lastProject();
-    const { project, words, sure, named } = pickProject(list, text, list.some((p) => p.name === spoke) ? spoke : load().last);
+    const { project, words, sure, named } = spokenOf(list, text);
     write(stateFile(), { ...load(), last: project.name });
     return say(project.rooms[0], words, { sure, named });
   }
@@ -320,7 +334,13 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   // is not such a reply.
   async function answerReply(cfg, msg, text) {
     const to = load().replyTo?.[msg.reply_to_message?.message_id];
-    if (!to || Object.values(KEYS).includes(text) || /^\/[a-z]+$/.test(text)) return false;
+    if (!to || to.mem || Object.values(KEYS).includes(text) || /^\/[a-z]+$/.test(text)) return false;
+    if (to.card) {
+      let line;
+      try { line = describe({ project: to.card, text }); } catch (e) { line = why(e); }
+      await reply(cfg, line);
+      return true;
+    }
     if (to.project) {
       const room = projects().find((p) => p.name === to.project)?.rooms[0];
       if (!room) return false;
@@ -348,6 +368,35 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       }
     } catch (e) { await reply(cfg, why(e)); }
     return true;
+  }
+
+  // ── What it remembers ──
+  // "記憶", "記憶 Shop", "記憶 付款", "記憶 Shop 付款". Each message keeps which items it shows (replyTo: { mem }), so its
+  // buttons always mean what stands next to them.
+  const MEMORY = /^(?:記憶|\/memory)(?:\s*[:：]\s*|\s+|$)([\s\S]*)$/;
+  const memoryLines = (items) => ({
+    lines: items.map((m, i) => (m ? `${i + 1}. ${m.removed ? `〔${m.removed}〕` : ''}【${m.project}】${m.kind}：${short(m.text, 200)}${m.date ? `（${m.date}）` : ''}` : `${i + 1}. （搵唔返）`)),
+    reply_markup: { inline_keyboard: rowsOf(items.map((m, i) => m && (m.removed ? m.back && { text: `↩️ ${i + 1} 復原`, callback_data: `m:${i}:active` } : { text: `🗑 ${i + 1}`, callback_data: `m:${i}:forgotten` })).filter(Boolean), 4) },
+  });
+  async function showMemory(cfg, asked) {
+    const named = projects().find(({ name }) => asked.toLowerCase() === name.toLowerCase() || asked.toLowerCase().startsWith(`${name.toLowerCase()} `));
+    const q = named ? asked.slice(named.name.length).trim() : asked;
+    const { items, more } = remembered({ project: named ? named.name : '*', q, most: PAGE });
+    if (!items.length) return reply(cfg, q ? `記憶入面搵唔到「${short(q, 60)}」。` : '未記住任何嘢。');
+    const { lines, reply_markup } = memoryLines(items);
+    return reply(cfg, [`🧠 記住咗${named ? `（${named.name}）` : ''}${q ? `，同「${short(q, 60)}」有關` : ''}：`, ...lines, more ? `…仲有 ${more} 樣。打「記憶 」加個字搵。` : '', '撳 🗑 就唔再記住，之後可以復原。'].filter(Boolean).join('\n'), { reply_markup }, { mem: items.map((m) => [m.dir, m.id]) });
+  }
+  async function pressMemory(cfg, q, msg) {
+    const [, i, status] = String(q.data).split(':');
+    const refs = load().replyTo?.[msg.message_id]?.mem;
+    const toast = (text) => api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id, ...(text && { text: short(text, 150) }) }).catch(() => {});
+    if (!refs?.[i]) { await toast(); return reply(cfg, '呢張清單太舊。打「記憶」睇新嘅。'); }
+    let line;
+    try { line = changeMemory({ dir: refs[i][0], id: refs[i][1], status }); } catch (e) { await toast(); return reply(cfg, why(e)); }
+    await toast(line);
+    const { lines, reply_markup } = memoryLines(remembered({ project: '*', refs }));
+    const text = [`🧠 記憶：`, ...lines, line].join('\n');
+    return api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, text: whole(text.slice(0, 4000)), reply_markup }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
   }
 
   // Tell the founder what changed without being asked: a chat that worked a while has stopped, a chat is asking
@@ -654,6 +703,11 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       const show = (view) => api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, ...view, text: view.text.slice(0, 4000) }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
       const [yn, key] = String(q.data || '').split(':');
       if (yn === 'w') return void await pressWaiting(cfg, q, msg);
+      if (yn === 'm') return void await pressMemory(cfg, q, msg);
+      if (yn === 'c') {
+        await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
+        return void await askCard(cfg, key);
+      }
       if (yn === 'open') { // from the list: the request gets a message of its own to choose in
         const ap = findAsk(key);
         await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
@@ -672,10 +726,9 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       if (yn === 'rule') {
         const pending = load().rules?.[key];
         if (pending) {
-          // A project can live in two folders: one that fails is named, and the others still get the rule.
-          const failed = [];
-          for (const dir of pending.dirs) try { addRule([dir], pending.text); } catch (e) { failed.push(`• ${dir.replace(os.homedir(), '~')}：${e.message}`); }
-          result = !failed.length ? '✅ 記低咗，之後開嘅 chat 都會跟。' : `⚠️ ${failed.length < pending.dirs.length ? '記低咗，但係呢個資料夾未記到' : '未記到'}：\n${failed.join('\n')}`;
+          // A button sent before v0.36 says neither which projects nor the name, only the folders: it meant that project.
+          const project = pending.project || projects().find((p) => p.rooms.some((r) => pending.dirs?.includes(r.dir)))?.name;
+          try { result = addRule({ text: pending.text, scope: String(q.data).split(':')[2] === 'all' ? 'all' : 'one', project }); } catch (e) { result = why(e); }
           const rules = { ...load().rules };
           delete rules[key];
           write(stateFile(), { ...load(), rules });
@@ -710,14 +763,16 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     if (await answerReply(cfg, msg, text)) return void await wordsOnly();
     const rule = text.match(/^(?:規矩|\/rule|rule)\s*[:：]?\s+([\s\S]+)$|^規矩\s*[:：]\s*([\s\S]+)$/);
     if (rule) {
-      const body = (rule[1] || rule[2]).trim().slice(0, 500);
       const list = projects();
       if (!list.length) return void await reply(cfg, '未有項目。');
-      const target = list.find((p) => p.name === load().last) || list[0];
+      // "規矩：Shop：…" names the project; otherwise it is the one they spoke of last, here or on the page.
+      const { project, words } = spokenOf(list, (rule[1] || rule[2]).trim());
+      const body = words.trim();
+      if (body.length > RULE_MOST) return void await reply(cfg, `規矩太長（最多 ${RULE_MOST} 字），請寫短啲。`);
+      if (saysSecret(body)) return void await reply(cfg, '入面好似有密碼、key 或者卡號，所以冇記低。');
       const key = crypto.randomBytes(8).toString('hex');
-      const rules = { ...load().rules, [key]: { text: body, dirs: target.rooms.flatMap((r) => [...(r.dirs || [r.dir]), ...r.approvals.map((a) => a.dir || r.dir)]).filter((d, i, all) => all.indexOf(d) === i) } };
-      write(stateFile(), { ...load(), rules });
-      await reply(cfg, `【${target.name}】新規矩：${body}\n所有 chat 都要跟。記低？`, { reply_markup: { inline_keyboard: [[{ text: '✅ 記低', callback_data: `rule:${key}` }, { text: '❌ 唔使', callback_data: `norule:${key}` }]] } });
+      write(stateFile(), { ...load(), rules: { ...load().rules, [key]: { text: body, project: project.name } } });
+      await reply(cfg, `新規矩：${body}\n邊度嘅 chat 要跟？`, { reply_markup: { inline_keyboard: [[{ text: `淨係 ${short(project.name, 30)}`, callback_data: `rule:${key}:one` }, { text: '所有項目', callback_data: `rule:${key}:all` }], [{ text: '❌ 唔使', callback_data: `norule:${key}` }]] } });
     } else if (/^(\/away|出門|唔喺度)$/.test(text) || /^(\/laptop|喺電腦前|返工)$/.test(text) || /^(\/auto|自動)$/.test(text)) {
       const mode_ = /away|出門|唔喺度/.test(text) ? 'away' : /laptop|電腦|返工/.test(text) ? 'laptop' : 'auto';
       write(stateFile(), { ...load(), mode: mode_ });
@@ -731,7 +786,8 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     } else if (text === KEYS.status || text === '/status' || text === '狀態') {
       const view = statusView();
       await reply(cfg, view.text, { reply_markup: view.reply_markup });
-    } else if (text === '/rule' || text === '規矩') await reply(cfg, '咁打：規矩：你想所有 chat 跟嘅嘢');
+    } else if (text === '/rule' || text === '規矩') await reply(cfg, '咁打：規矩：你想 chat 跟嘅嘢。跟住揀淨係一個項目，定係所有項目。');
+    else if (MEMORY.test(text)) await showMemory(cfg, text.match(MEMORY)[1].trim());
     else if (text === '/today' || text === '今日' || text === KEYS.today) { const view = todayView(); await reply(cfg, view.text, { reply_markup: view.reply_markup }); }
     else if (text === '/start') await reply(cfg, WELCOME, { reply_markup: KEYBOARD });
     else if (CLEAR.test(text) || text === '/clear') {
@@ -774,7 +830,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   async function menu() {
     const cfg = telegramConfig();
     if (!cfg) return;
-    await api(cfg.token, 'setMyCommands', { commands: [{ command: 'list', description: '等我批：揀邊樣准' }, { command: 'today', description: '今日重點' }, { command: 'status', description: '邊個 chat 做緊乜' }, { command: 'clear', description: '清走舊請求' }, { command: 'rule', description: '加一條規矩' }, { command: 'away', description: '出門：即時提我' }, { command: 'laptop', description: '喺電腦前：擺咗 15 分鐘先提' }, { command: 'auto', description: '自動判斷' }] }).catch((e) => console.error(e.message));
+    await api(cfg.token, 'setMyCommands', { commands: [{ command: 'list', description: '等我批：揀邊樣准' }, { command: 'today', description: '今日重點' }, { command: 'status', description: '邊個 chat 做緊乜' }, { command: 'memory', description: '記住咗啲乜，同埋唔要邊樣' }, { command: 'clear', description: '清走舊請求' }, { command: 'rule', description: '加一條規矩' }, { command: 'away', description: '出門：即時提我' }, { command: 'laptop', description: '喺電腦前：擺咗 15 分鐘先提' }, { command: 'auto', description: '自動判斷' }] }).catch((e) => console.error(e.message));
     // The buttons only appear with a message, so that message is sent once.
     if (load().keyboard === 1) return;
     try { await send(cfg, WELCOME, { reply_markup: KEYBOARD, disable_notification: isNight(clock()) }); write(stateFile(), { ...load(), keyboard: 1 }); } catch (e) { console.error(e.message); }

@@ -16,7 +16,8 @@ Object.assign(process.env, { HOME: path.join(base, 'home'), WAR_ROOM_HOME: path.
 delete process.env.WAR_ROOM_AGENT;
 
 const { Store } = await import('../server/store.mjs');
-const { pickModel } = await import('../server/brain.mjs');
+const { addBrainRule, pickModel } = await import('../server/brain.mjs');
+const { setMemory } = await import('../server/memory.mjs');
 const { brief, callTool } = await import('../server/tools.mjs');
 const { commanderNeeds, sweepWork } = await import('../server/engine.mjs');
 const { goalNews, tell } = await import('../server/night.mjs');
@@ -136,8 +137,18 @@ test('what memory settles starts it again without an answer; a goal put away ask
   assert.equal(waiting(), 1);
   s.update('goals', (all) => { all[0].status = 'later'; });
   assert.equal(waiting(), 0);
-  s.update('memory', (all) => { all.push({ id: 'm1', kind: 'decision', status: 'active', text: 'A dead button: use a link', date: '2026-12-01' }); });
-  assert.ok(!call(s, 'reassign_task', { taskId: 't1', assignTo: 'other', reason: 'm1 says to use a link' }).error);
+  const again = (reason) => call(s, 'reassign_task', { taskId: 't1', assignTo: 'other', reason }).error;
+  assert.equal(s.read('memory').find((m) => m.id === 'm1').kind, 'problem');
+  assert.match(again('m1 says so'), /founder was asked/, 'the note of the failure itself settles nothing');
+  s.update('memory', (all) => { all.push({ id: 'm50', kind: 'decision', status: 'active', text: 'A dead button: use a link', date: '2026-12-01' }); });
+  setMemory(s, 'm50', 'forgotten');
+  assert.match(again('m50 says to use a link'), /founder was asked/, 'nor does what the founder took out');
+  setMemory(s, 'm50', 'active');
+  assert.ok(!again('m50 says to use a link'));
+  for (let i = 0; i < 3; i += 1) fail(s);
+  assert.match(again('r1 says so'), /founder was asked/);
+  addBrainRule('A dead button becomes a link');
+  assert.ok(!again('r1 says so'), 'a rule for all projects counts too');
 });
 
 test('a task taken again starts the count of its chat from zero', () => {

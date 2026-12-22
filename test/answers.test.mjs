@@ -57,7 +57,7 @@ function appChat(id, { title, needs, cwd, at = Date.now() - 1000 }) {
 }
 
 test('each server file loads on its own', () => {
-  for (const f of ['answers', 'chats', 'relay', 'wake', 'tools', 'hub', 'agents', 'secretary', 'engine', 'carryon', 'appchats', 'rounds', 'talk', 'night', 'projectview', 'telegram', 'broke', 'jobs']) {
+  for (const f of ['answers', 'chats', 'relay', 'wake', 'tools', 'hub', 'agents', 'secretary', 'engine', 'carryon', 'appchats', 'rounds', 'projectview', 'memory', 'guard', 'telegram', 'sort', 'night', 'news', 'shared', 'brain', 'talk', 'broke', 'jobs']) {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'server', `${f}.mjs`)], { encoding: 'utf8', env: process.env });
     assert.equal(r.status, 0, `${f}: ${r.stderr}`);
   }

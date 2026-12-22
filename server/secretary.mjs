@@ -21,7 +21,7 @@ const SYSTEM = `你係 War Room 嘅秘書，幫創辦人睇住佢啲項目。用
 - kind "idea"：啱啱諗到嘅新諗法，未叫人做。
 - kind "remember"：佢嘅喜好、決定、做嘢方式，以後都要記住。佢改咗主意先寫 "replaces"：記憶入面俾今次嗰句推翻咗嗰一樣嘅編號（同一個項目嘅 "m12"，所有項目嘅 "b3"）。冇推翻、或者唔肯定，就唔好寫。
 - words：由創辦人今次講嘅嘢原文照抄嗰一段，一個字都唔好改、唔好譯、唔好撮寫；連埋「唔好」「先唔使」呢啲字。
-- project：「而家情況」入面嗰個項目名。睇記憶同目標判斷。清楚講緊第二樣嘢（例如未開嘅遊戲）就寫嗰樣嘢嘅短名；唔知就 null（"do" 嘅話系統會交俾佢上次講緊嗰個項目，所以唔好話唔知交俾邊個）。唔好夾硬塞。講緊佢自己、所有項目都啱嘅 remember（例如點樣同佢講嘢）→ "*"。
+- project：「而家情況」入面嗰個項目名。睇佢第一行（講嗰個項目係乜）、記憶同目標判斷。清楚講緊第二樣嘢（例如未開嘅遊戲）就寫嗰樣嘢嘅短名；唔知就 null（"do" 嘅話系統會交俾佢上次講緊嗰個項目，所以唔好話唔知交俾邊個）。唔好夾硬塞。講緊佢自己、所有項目都啱嘅 remember（例如點樣同佢講嘢）→ "*"。
 同一件事唔好分開幾份。淨係問嘢（你答得到）、打招呼、閒聊、口頭禪 → 唔使放入 parts。
 「未分類」係佢之前講過、唔知放邊嘅嘢。佢今次講明某樣屬於邊個項目，先放入 move。
 問嘢要用記憶答；記憶多數係英文，而家見到嘅只係一部分。要搵多啲先答得到，look 寫 3 至 8 個關鍵字，英文同中文都要有（會再俾你答多次），reply 就先講而家知嘅，唔好淨係話搵緊；唔使搵就 []。
@@ -65,9 +65,10 @@ async function answerText(prompt) {
 export function snapshot(projects, memory = () => []) {
   return projects.map((p) => {
     const w = p.project.working;
-    const late = p.project.groups?.late || [];
+    const late = p.project.late || p.project.groups?.late || [];
+    const card = p.project.card;
     return [
-      `【${p.name}】${p.approvals.length} 樣等創辦人批 · ${w.length} 個 chat 做緊`,
+      `【${p.name}】${card ? `${card.what}${card.guess ? '（估嘅）' : ''}\n- ` : ''}${p.approvals.length} 樣等創辦人批 · ${w.length} 個 chat 做緊`,
       ...w.slice(0, 8).map((c) => `- 做緊：${c.title}${c.doing ? `（${String(c.doing).slice(0, 60)}）` : ''}`),
       ...p.approvals.slice(0, 5).map((a) => `- 等批：${String(a.title).slice(0, 100)}`),
       ...(p.asks || []).slice(0, 5).map((a) => `- chat「${a.title}」問緊：${String(a.needs).slice(0, 140)}`),

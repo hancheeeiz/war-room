@@ -2,7 +2,7 @@
 // same project, and what all projects share. It only reads; each folder keeps its own file.
 import fs from 'node:fs';
 import path from 'node:path';
-import { brainRules, knownProjects, saidByFounder, sharedMemory } from './brain.mjs';
+import { brainRules, knownProjects, projectName, saidByFounder, sharedMemory } from './brain.mjs';
 import { Store, pairs, verify, words } from './store.mjs';
 
 export const isRule = (m) => ['rule', 'never'].includes(m.kind);
@@ -13,14 +13,13 @@ export const ruleInForce = (m) => isRule(m) && m.status === 'active' && verify(r
 
 const plain = (text) => text.trim().toLowerCase();
 const itemsOf = (store) => { const list = store.read('memory'); return Array.isArray(list) ? list.filter((m) => typeof m?.text === 'string') : []; };
-const nameOf = (store) => store.config().project || path.basename(path.dirname(store.root));
 
 // Every other project folder with a war room of its own (a linked folder has none: it uses this one).
 const others = (store) => knownProjects()
   .filter((p) => path.join(p.dir, '.warroom') !== store.root && fs.existsSync(path.join(p.dir, '.warroom', 'config.json')))
   .map((p) => ({ ...p, store: new Store(path.join(p.dir, '.warroom')) }));
 // Other folders of this same project: moved, cloned, or a second copy.
-export const twins = (store) => others(store).filter((p) => p.name === nameOf(store));
+export const twins = (store) => others(store).filter((p) => p.name === projectName(store));
 
 // An item of another folder carries that folder in its id ("m3@old/shop"), so it is never mistaken for this project's m3.
 // A rule from elsewhere comes along only when the founder confirmed it.
@@ -49,7 +48,7 @@ function once(own, more, all) {
 // all: also what was replaced.
 export function allMemory(store, { project, all = false } = {}) {
   const asked = project && plain(project);
-  const same = nameOf(store);
+  const same = projectName(store);
   const wider = asked ? others(store).filter((p) => p.name !== same && (asked === '*' || plain(String(p.name)) === asked)) : [];
   return [...once(itemsOf(store), [
     ...twins(store).flatMap((p) => from(p, 'other folder')),

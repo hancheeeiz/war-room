@@ -203,6 +203,40 @@ test('規矩：… is not sent as work: it is saved for one project or for all, 
   assert.equal(send.hidden, false);
 });
 
+test('what a project is stands under its name, and the founder can write it there', async () => {
+  let out = { error: '太長' };
+  const p = page({ reply: () => out });
+  const shop = (card, more) => { const r = project('Shop'); return { ...r, project: { ...r.project, card, ...more } }; };
+  const tap = (how, card) => p.on.click({ target: { closest: (s) => (s === 'button[data-card]' ? { dataset: { card: how }, closest: () => card } : null) } });
+  const until = async (f) => { while (!f()) await new Promise((r) => { setImmediate(r); }); };
+  p.take([shop({ what: '<b>杯', guess: true }, { late: [{ id: 'm1', title: 'Two', due: '2026-01-02', other: true }] }), project('Old')]);
+  assert.match(p.head(), /^1 個里程碑落後/, 'a late date of any goal counts');
+  p.run("tab='projects';draw()");
+  assert.match(p.main(), /<b>Shop<\/b><div class="proj">&lt;b&gt;杯 <span class="n">（估嘅）/);
+  p.run("open='Shop';draw()");
+  assert.match(p.main(), /&lt;b&gt;杯[\s\S]*其他目標落後 · 1[\s\S]*Two/);
+  tap('edit');
+  assert.match(p.main(), /<textarea rows="3" data-w="card:Shop">&lt;b&gt;杯<\/textarea>/);
+  const err = { textContent: '' };
+  const box = { querySelector: (s) => (s === 'textarea' ? { value: ' 賣杯 ' } : err) };
+  tap('save', box);
+  await until(() => err.textContent);
+  assert.equal(err.textContent, '太長');
+  assert.match(p.main(), /textarea/);
+  out = { ok: true };
+  p.data.rooms[0].project.card = { what: '賣杯', by: 'founder' };
+  tap('save', box);
+  await until(() => !p.main().includes('textarea'));
+  assert.deepEqual(p.sent.filter(([u]) => u.startsWith('/api/card')).map(([, b]) => b), [{ project: 'Shop', text: '賣杯' }, { project: 'Shop', text: '賣杯' }]);
+  assert.match(p.main(), />賣杯</);
+  tap('edit');
+  p.run("tab='today';open=null;draw();tab='projects';open='Shop';draw()");
+  assert.doesNotMatch(p.main(), /textarea/, 'left and came back: closed');
+  // A guess that only repeats the goal right below is not said twice.
+  p.take([shop({ what: 'G', guess: true }, { goal: { title: 'G', pct: 0, done: 0, total: 0 } })]);
+  assert.match(p.main(), /未有介紹/);
+});
+
 test('a project has its own box: its name goes with the words, and half a line is not carried to another', async () => {
   let ok = false;
   const p = page({ reply: () => (ok ? { ok: true } : { error: '唔得' }) });

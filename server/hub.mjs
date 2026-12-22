@@ -21,7 +21,7 @@ import { APPROVAL_WAIT_HOURS, SECRET, callTool, expireApprovals, founderRule, fo
 import { resumeAfterApproval } from './agents.mjs';
 import { summary } from './widget.mjs';
 import { PAGE } from './hubpage.mjs';
-import { RULE_MOST, addBrainRule, brainRules, keepLoose, knownProjects, looseThoughts, placeLoose, profile, rememberEverywhere, sharedMemory } from './brain.mjs';
+import { CARD_MOST, RULE_MOST, addBrainRule, brainRules, keepLoose, knownProjects, looseThoughts, placeLoose, profile, projectName, rememberEverywhere, sharedMemory, writeCard } from './brain.mjs';
 import { allMemory } from './memory.mjs';
 import { FROM_FOUNDER, REPLACEABLE, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
 import { answerChat, answerQuestion, decideGoal, waitingFor } from './answers.mjs';
@@ -86,7 +86,7 @@ export function overview() {
     return {
       ...base, dir: same_[0].dir, dirs: same_.map((r) => r.dir), approvals: all((r) => r.approvals), missed: all((r) => r.missed),
       asks: all((r) => r.asks).sort((a, b) => b.lastMs - a.lastMs).slice(0, 8), waiting,
-      project: { ...base.project, next: base.project.next || all((r) => r.project.next || [])[0] || null, said: Object.assign({}, ...all((r) => r.project.said || [])), working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
+      project: { ...base.project, card: base.project.card || all((r) => r.project.card || [])[0] || null, next: base.project.next || all((r) => r.project.next || [])[0] || null, said: Object.assign({}, ...all((r) => r.project.said || [])), working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
     };
   });
 }
@@ -104,7 +104,7 @@ function perFolder() {
     const store = storeOf(p.dir);
     try { expireApprovals(store); } catch {}
     const s = summary(store);
-    const name = store.config().project || path.basename(p.dir);
+    const name = projectName(store);
     const limit = (Number(store.config().approvalExpireHours) || APPROVAL_WAIT_HOURS) * 3600e3;
     const all = store.read('approvals');
     const approvals = all.filter((a) => a.status === 'pending').map((a) => {
@@ -121,7 +121,7 @@ function perFolder() {
     const missed = all.filter((a) => a.status === 'expired' && a.type !== 'rule' && Date.parse(a.expired || 0) >= cut && !a.note).map((a) => ({ id: a.id, who: a.agent, title: titleOf(a, explainApproval(a), reasonsOf(a, p.dir)) }));
     let asks = [];
     let waiting = [];
-    let project = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity: { working: 0, today: 0, total: 0 }, working: [], next: null, said: {} };
+    let project = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity: { working: 0, today: 0, total: 0 }, working: [], next: null, said: {}, card: null, late: [], soon: [] };
     try {
       const chats = chatList(store, { days: 14 });
       const w = waitingFor(store, { chats, project: name });
@@ -205,6 +205,20 @@ export function addRule({ text, scope, project }) {
   const about = scope === 'all' ? 'War Room' : project;
   quietly(() => addToThread({ from: 'me', kind: 'rule', project: about, text: `規矩：${rule}` }, { from: 'it', kind: 'ack', project: about, text: line }));
   return line;
+}
+
+// What a project is, in the founder's own words. Returns the line they read.
+export function describe({ project, text }) {
+  if (!rooms().some((p) => projectName(storeOf(p.dir)) === project)) throw new Error('搵唔到呢個項目，冇記低。');
+  const said = String(text || '').trim();
+  // "Shop 係賣杯嘅網店": the name in front says nothing new.
+  const rest = said.toLowerCase().startsWith(project.toLowerCase()) ? said.slice(project.length).match(/^\s*(?:係|[:：]|is\b)\s*([\s\S]+)$/i)?.[1] : null;
+  const what = (rest || said).trim();
+  if (!what) throw new Error('未打字。');
+  if (what.length > CARD_MOST) throw new Error(`太長（最多 ${CARD_MOST} 字），請寫短啲。`);
+  if (saysSecret(what)) throw new Error('入面好似有密碼、key 或者卡號，所以冇記低。');
+  writeCard(project, what, 'founder');
+  return `✓ 記低咗，【${project}】：${what}`;
 }
 
 export { pushFounder, groupAsks };
@@ -479,7 +493,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
     }
     if (req.method === 'GET' && url.pathname === '/api/events') return live.add(res);
     if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, { at: new Date().toISOString(), rooms: overview(), talk: thread() }); } catch (e) { return json(res, 500, { error: e.message }); } }
-    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/rule'].includes(url.pathname)) {
+    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/rule', '/api/card'].includes(url.pathname)) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'JSON only.' });
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'Cross-site request refused.' });
       let body = '';
@@ -497,6 +511,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
           if (url.pathname === '/api/answer') return json(res, 200, { ok: true, line: answer(b) });
           if (url.pathname === '/api/goal') return json(res, 200, { ok: true, line: goal(b) });
           if (url.pathname === '/api/rule') return json(res, 200, { ok: true, line: addRule(b) });
+          if (url.pathname === '/api/card') return json(res, 200, { ok: true, line: describe(b) });
           const ap = decide(b); return json(res, 200, { ok: true, status: ap.status });
         } catch (e) { return json(res, 400, { error: e.message }); }
       });

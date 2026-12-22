@@ -105,17 +105,17 @@ export function waitMessage(name, w, waited = '') {
   };
 }
 
-// One project in two lines: how far, what is late, what comes next, and how much waits for the founder.
+// One project in a few lines: what it is, how far, what is late, what comes next, and how much waits for the founder.
 const waitsIn = (rooms) => rooms.reduce((n, r) => n + r.approvals.length + (r.waiting || []).length, 0);
 const mainOf = (rooms) => (rooms.find((r) => r.project.goal) || rooms[0]).project;
 export function card({ name, rooms }) {
-  const { goal, groups, next } = mainOf(rooms);
-  const late = (groups?.late || []).map((m) => short(m.title, 40));
+  const { goal, groups, next, late: lateAll = groups?.late || [], card: about } = mainOf(rooms);
+  const late = lateAll.map((m) => short(m.title, 40));
   const n = waitsIn(rooms);
   const head = goal
     ? `${goal.pct}%（${goal.done}/${goal.total}）${late.length ? ` · 落後：${late.slice(0, 3).join('、')}${late.length > 3 ? `，仲有 ${late.length - 3} 個` : ''}` : ''}`
     : `未有目標 · ${rooms.flatMap((r) => r.project.working).length} 個 chat 做緊`;
-  return `【${name}】${head}\n${[next && `下一步：${short(next, 100)}`, n ? `${n} 樣等你` : '冇嘢等你'].filter(Boolean).join(' · ')}`;
+  return `【${name}】${about ? `${short(about.what, 100)}${about.guess ? '（估嘅）' : ''}\n` : ''}${head}\n${[next && `下一步：${short(next, 100)}`, n ? `${n} 樣等你` : '冇嘢等你'].filter(Boolean).join(' · ')}`;
 }
 
 // What a message holds that cannot be looked at here.
@@ -142,10 +142,11 @@ function pieces(text) {
 }
 
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
-// addRule({text,scope,project}) saves a rule the founder confirmed with a button and returns the line; answer({dir,kind,id,text}) and
-// goal({dir,id,choice}) settle something in "waiting" and return the line the founder reads
+// addRule({text,scope,project}) saves a rule the founder confirmed with a button; describe({project,text}) saves what a
+// project is; answer({dir,kind,id,text}) and goal({dir,id,choice}) settle something in "waiting". These four return the
+// line the founder reads
 const none = () => { throw new Error('唔支援。'); };
-export function telegramBot({ overview, decide, say, answer = none, goal = none, idle = idleSeconds, main = () => [], addRule = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
+export function telegramBot({ overview, decide, say, answer = none, goal = none, idle = idleSeconds, main = () => [], addRule = none, describe = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: whole(text.slice(0, 4000)), ...extra });
 
@@ -230,19 +231,28 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   // One project under Today: its milestones, its chats, and what waits, each with a button that brings it up again.
   const MILESTONES = { working: '做緊', late: '落後', next: '之後' };
   function projectText(p) {
-    const { groups } = mainOf(p.rooms);
+    const { groups, late = [] } = mainOf(p.rooms);
+    const others = late.filter((m) => m.other);
     const part = (head, list, most = 6) => (list.length ? `${head}：\n${[...list.slice(0, most), ...(list.length > most ? [`…仲有 ${list.length - most} 個`] : [])].join('\n')}` : null);
     const waits = p.rooms.flatMap((r) => r.waiting || []).slice(0, PAGE);
     const approvals = p.rooms.reduce((n, r) => n + r.approvals.length, 0);
     return {
       text: [card(p),
         ...Object.entries(MILESTONES).map(([g, head]) => part(head, (groups?.[g] || []).map((m) => `• ${short(m.title)} ${m.pct}%${m.due ? `（${m.due} 到期）` : ''}`))),
+        part('其他目標落後', others.map((m) => `• ${short(m.title)}（${m.due} 到期）`)),
         groups?.done?.length ? `已完成：${groups.done.length} 個` : null,
         part('做緊嘢嘅 chat', p.rooms.flatMap((r) => r.project.working).map((c) => `• ${short(c.title)}${c.doing ? `：${short(c.doing)}` : ''}`)),
         part('等你答或者揀（撳數字睇）', waits.map((w, i) => `${i + 1}. ${w.kind === 'goal' ? '新目標' : short(w.who, 40)}：${short(clean(w.text))}`), PAGE),
         approvals ? `等你批：${approvals} 樣（撳「${KEYS.list}」）` : null].filter(Boolean).join('\n\n'),
-      reply_markup: { inline_keyboard: [...rowsOf(waits.map((w, i) => ({ text: `${w.kind === 'goal' ? '🎯' : '🙋'} ${i + 1}`, callback_data: `w:${w.key}:show` })), 4), [{ text: '⬅️ 返回', callback_data: 'today' }]] },
+      reply_markup: { inline_keyboard: [...rowsOf(waits.map((w, i) => ({ text: `${w.kind === 'goal' ? '🎯' : '🙋'} ${i + 1}`, callback_data: `w:${w.key}:show` })), 4), [{ text: '✏️ 改介紹', callback_data: `c:${markOfProject(p.name)}` }, { text: '⬅️ 返回', callback_data: 'today' }]] },
     };
+  }
+  // What this project is, in the founder's words: they write it as a reply to this message, and only then is it taken.
+  function askCard(cfg, mark) {
+    const p = projects().find((x) => markOfProject(x.name) === mark);
+    if (!p) return reply(cfg, '搵唔到呢個項目。');
+    const now = mainOf(p.rooms).card;
+    return reply(cfg, `【${p.name}】係乜嘢項目？覆呢條訊息，一句講晒。${now ? `\n而家寫住${now.guess ? '（估嘅）' : ''}：${short(now.what, 200)}` : ''}`, { reply_markup: { force_reply: true } }, { card: p.name });
   }
 
   // No name needed: see pickProject.
@@ -313,6 +323,12 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   async function answerReply(cfg, msg, text) {
     const to = load().replyTo?.[msg.reply_to_message?.message_id];
     if (!to || Object.values(KEYS).includes(text) || /^\/[a-z]+$/.test(text)) return false;
+    if (to.card) {
+      let line;
+      try { line = describe({ project: to.card, text }); } catch (e) { line = why(e); }
+      await reply(cfg, line);
+      return true;
+    }
     if (to.project) {
       const room = projects().find((p) => p.name === to.project)?.rooms[0];
       if (!room) return false;
@@ -612,6 +628,10 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       const show = (view) => api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, ...view, text: view.text.slice(0, 4000) }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
       const [yn, key] = String(q.data || '').split(':');
       if (yn === 'w') return void await pressWaiting(cfg, q, msg);
+      if (yn === 'c') {
+        await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
+        return void await askCard(cfg, key);
+      }
       if (yn === 'open') { // from the list: the request gets a message of its own to choose in
         const ap = findAsk(key);
         await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});

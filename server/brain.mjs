@@ -51,10 +51,27 @@ export function registerProject(store) {
   const dir = path.dirname(store.root);
   const key = toStored(dir);
   const have = readShared(PROJECTS, []).find((p) => p?.path === key);
-  const name = store.config().project || path.basename(dir);
+  const name = projectName(store);
   if (have && have.name === name && Date.now() - Date.parse(have.seen || 0) < 3600e3) return;
   updateShared(PROJECTS, [], (list) => {
     list.splice(0, list.length, ...list.filter((p) => p?.path !== key), { path: key, name, seen: new Date().toISOString() });
+  });
+}
+
+// What each project is, in one line, by its name: two folders of one project share it. What the founder wrote stays, also
+// when a chat says something else later. (cardOf in projectview.mjs says what is shown when nobody wrote one.)
+const CARDS = 'brain/cards.json';
+export const CARD_MOST = 200;
+export const projectName = (store) => store.config().project || path.basename(path.dirname(store.root));
+export function writtenCard(name) {
+  const c = readShared(CARDS, {})[name];
+  return typeof c?.what === 'string' && c.what ? { what: c.what, by: c.by } : null;
+}
+// Returns the card as it is now: a chat's words are not taken over the founder's.
+export function writeCard(name, what, by) {
+  return updateShared(CARDS, {}, (cards) => {
+    if (by !== 'founder' && cards[name]?.by === 'founder') return cards[name];
+    return (cards[name] = { what: what.replace(/\s+/g, ' ').trim(), by, at: now() });
   });
 }
 

@@ -226,7 +226,7 @@ test('what waited before is not sent one by one: it is counted, and found under 
   await p.round();
   assert.equal(p.messages.length, 1);
   const today = await p.write('☀️ 今日');
-  assert.equal(today.text, '【Before】0%（0/1）\n下一步：整付款頁 · 1 樣等你');
+  assert.equal(today.text, '【Before】G（估嘅）\n0%（0/1）\n下一步：整付款頁 · 1 樣等你');
   await p.tap(today, 'Before');
   assert.match(today.text, /之後：\n• 開店 0%（2030-01-02 到期）[\s\S]*1\. designer：Dark or light\?/);
   await p.tap(today, '🙋 1');
@@ -304,6 +304,30 @@ test('a rule: one project or all, the button says which, and the message shows w
   assert.match((await p.write(`規矩：${'字'.repeat(501)}`)).text, /太長/);
   assert.match((await p.write('規矩：密碼係 hunter22')).text, /冇記低/);
   assert.equal(saved.length, 4);
+});
+
+test('what a project is: shown on its view, and written only by a reply to the bot\'s own question', async (t) => {
+  const { store } = room('Mugs');
+  const { describe } = await import('../server/hub.mjs');
+  const { writtenCard } = await import('../server/brain.mjs');
+  store.update('goals', (g) => { g.push({ id: 'g1', title: '開網店', status: 'active' }); });
+  const p = await phone(t, { overview: () => overview().filter((r) => r.name === 'Mugs'), describe });
+  await p.write('Mugs 係賣碗嘅');
+  assert.equal(writtenCard('Mugs'), null, 'said by itself it is just words to the project');
+  assert.equal(p.said.length, 1);
+  const list = await p.write('☀️ 今日');
+  assert.match(list.text, /【Mugs】開網店（估嘅）\n/);
+  await p.tap(list, 'Mugs');
+  await p.tap(list, '✏️');
+  const ask = p.last();
+  assert.match(ask.text, /【Mugs】係乜嘢項目？[\s\S]*開網店/);
+  assert.equal(ask.markup.force_reply, true);
+  assert.match((await p.write('密碼係 hunter22', ask)).text, /冇記低/);
+  assert.equal(writtenCard('Mugs'), null);
+  assert.equal((await p.write('Mugs 係賣杯嘅網店', ask)).text, '✓ 記低咗，【Mugs】：賣杯嘅網店');
+  assert.deepEqual(writtenCard('Mugs'), { what: '賣杯嘅網店', by: 'founder' });
+  assert.equal(p.said.length, 1, 'the reply went to no chat');
+  assert.match((await p.write('☀️ 今日')).text, /【Mugs】賣杯嘅網店\n/);
 });
 
 test('the button of a rule sent before the update still saves it, for that project', async (t) => {

@@ -128,7 +128,7 @@ async function serve(opts = {}) {
     '/api/skill': (b) => {
       try { decideSkill(store, { id: String(b.id), approve: b.approve === true }); return { text: 'ok' }; } catch (e) { return { error: e.message }; }
     },
-    '/api/goal': (b) => told(() => decideGoal(store, b.goalId, b.choice)),
+    '/api/goal': (b) => told(() => decideGoal(store, b.goalId, b.choice, b.mark)),
   };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');

@@ -183,12 +183,12 @@ export function answer({ dir, kind, id, text }, files = []) {
   return said;
 }
 
-// Their choice on a new goal: keep, improve, later or drop.
-export function goal({ dir, id, choice }) {
+// Their choice on a new goal: keep, improve, later or drop. mark: which version of it they saw (goalMark in answers.mjs).
+export function goal({ dir, id, choice, mark }) {
   const p = rooms().find((x) => x.dir === dir);
   if (!p) throw new Error('呢部機搵唔到呢個項目。');
   const same = inCopies(p.dir, 'goals', id);
-  const said = decideGoal(storeOf(p.dir), String(id), choice);
+  const said = decideGoal(storeOf(p.dir), String(id), choice, mark);
   for (const s of same) callTool(s, 'decide_goal', { agent: s.config().commander, goalId: String(id), choice: String(choice), founderWords: `chose "${choice}" with a button` });
   return said;
 }
@@ -219,8 +219,9 @@ function inCopies(dir, file, id) {
   const open = (s) => s.read(file).find((x) => x.id === String(id) && ['active', 'judged', 'stuck'].includes(x.status) && !x.answered);
   const mine = open(storeOf(dir));
   const name = storeOf(dir).config().project;
+  const same = (x) => [x.text || x.title, file === 'goals' && x.verdict?.strongerVersion].join('\n');
   return !mine || !name ? [] : rooms().filter((x) => x.dir !== dir).map((x) => storeOf(x.dir))
-    .filter((s) => s.config().project === name && open(s) && (open(s).text || open(s).title) === (mine.text || mine.title));
+    .filter((s) => s.config().project === name && open(s) && same(open(s)) === same(mine));
 }
 
 // A rule the founder wrote themselves and confirmed with their own button, in Telegram or on this page: in force at once,

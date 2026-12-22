@@ -135,12 +135,16 @@ export function answerStuck(store, id, text, { start = true, tell = true, note =
 
 // ── A new goal ───────────────────────────────────────
 export const CHOICES = ['keep', 'improve', 'later', 'drop'];
+// What they choose on: other words or another better version make it another choice.
+export const goalMark = (g) => keyOf(g.id, g.title, g.verdict?.strongerVersion, g.verdict?.recommendation);
 
-export function decideGoal(store, id, choice) {
+// mark: of the goal as they saw it (goalMark). One that was judged again since is not decided on unseen.
+export function decideGoal(store, id, choice, mark) {
   const c = String(choice);
   if (!CHOICES.includes(c)) throw new Error('唔識呢個選擇。');
   const goal = store.read('goals').find((g) => g.id === String(id));
   if (!goal) throw new Error('搵唔到呢個目標。');
+  if (mark && mark !== goalMark(goal)) throw new Error('呢個目標啱啱改咗，未揀到。睇多次先。');
   const out = callTool(store, 'decide_goal', { agent: store.config().commander, goalId: goal.id, choice: c, founderWords: `chose "${c}" with a button` });
   if (out.error) throw new Error(goal.decision ? '呢個目標已經揀咗。' : out.error);
   // A kept goal needs a plan next: the commander carries on without the founder opening a chat. Nothing is started for
@@ -178,7 +182,7 @@ export function waitingFor(store, { chats, project = '' }) {
     ...store.read('tasks').filter((t) => t.status === 'stuck' && !t.answered && !over.has(t.goalId)).map((t) => ({ kind: 'task', key: keyOf('task', project, t.id, t.lastFail?.date || ''), id: t.id, chat: commanderChat, who: t.agent, title: saysSecret(t.title) ? '' : t.title, text: `${stuckText(saysSecret(t.lastFail?.why) ? { ...t, lastFail: { why: '（入面有似密碼嘅嘢，冇顯示）' } } : t)}\n想點做？`, suggested: '', recommendation: '', atMs: time(t.lastFail?.date), told: stuckKey(store, t) })),
     ...store.read('goals').filter((g) => g.status === 'judged').map((g) => {
       const v = g.verdict || {};
-      return { kind: 'goal', key: keyOf('goal', project, g.id, plain(g.title)), id: g.id, who: '', text: g.title, suggested: v.strongerVersion && v.strongerVersion !== 'none' ? v.strongerVersion : '', recommendation: v.recommendation || '', reason: v.reason || '', atMs: time(v.date) };
+      return { kind: 'goal', key: keyOf('goal', project, goalMark(g)), mark: goalMark(g), id: g.id, who: '', text: g.title, suggested: v.strongerVersion && v.strongerVersion !== 'none' ? v.strongerVersion : '', recommendation: v.recommendation || '', reason: v.reason || '', atMs: time(v.date) };
     }),
   ].sort((a, b) => b.atMs - a.atMs);
   return { asks, waiting: waiting.filter((w) => w.kind !== 'chat' || !askedBefore(waiting, w.id, w.text)) };

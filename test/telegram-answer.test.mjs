@@ -287,7 +287,35 @@ test('the card of a project: with a goal, without one, and in two folders', () =
 test('a question with a key in it is not shown, and cannot be agreed to unseen', () => {
   const m = waitMessage('X', { kind: 'question', key: 'k', who: 'a', text: 'Use it?', suggested: 'password: hunter2222' });
   assert.ok(!m.text.includes('hunter'));
+  const g = waitMessage('X', { kind: 'goal', key: 'k', text: 'Sell', suggested: 'password: hunter2222', recommendation: 'improve' });
+  assert.deepEqual(g.reply_markup.inline_keyboard.flat().map((b) => b.text), ['照做', '遲啲', '唔做']);
   assert.deepEqual(m.reply_markup.inline_keyboard.flat().map((b) => b.text), ['✍️ 自己答']);
+});
+
+test('a goal that was judged again is shown again, and the old message agrees to nothing', async (t) => {
+  const { dir, store } = room('Again');
+  const p = await phone(t);
+  const id = ((g) => (g.goal || g).id)(tool(store, 'propose_goal', { agent: 'commander', title: 'Sell pens', founderWords: 'x', what: 'x', forWhom: 'x', byWhen: 'x', doneLooksLike: 'x', mustNever: 'x' }));
+  const judge = (strongerVersion) => tool(store, 'judge_goal', { agent: 'commander', goalId: id, fit: 'x', cost: 'x', risks: 'x', strongerVersion, learn: [], recommendation: 'improve', reason: '好啲' });
+  judge('Sell 10 pens');
+  await p.round();
+  const old = p.find('Sell 10 pens');
+  const seen = overview().find((r) => r.name === 'Again').waiting[0];
+  judge('Sell 5000 pens, paid by card');
+  const now_ = () => store.read('goals').find((g) => g.id === id);
+  // Between the look and the press, and on a page that still shows the old one.
+  assert.throws(() => goal({ dir, id, choice: 'improve', mark: seen.mark }), /改咗/);
+  await p.tap(old, '做改良版');
+  assert.equal(now_().status, 'judged');
+  assert.equal(now_().improved, undefined);
+  assert.equal(p.toasts.at(-1), '呢樣已經處理咗，或者改咗。');
+  const fresh = p.find('5000');
+  assert.match(fresh.text, /改良版：Sell 5000 pens, paid by card/);
+  await p.write('做改良版', old);
+  assert.equal(now_().status, 'judged');
+  assert.match(p.last().text, /改咗.*冇交/);
+  await p.tap(fresh, '做改良版');
+  assert.equal(now_().improved, 'Sell 5000 pens, paid by card');
 });
 
 test('an answer to "stopped after three tries" goes to that project, not to the one spoken of last', async (t) => {

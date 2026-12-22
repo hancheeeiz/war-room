@@ -154,7 +154,7 @@ return '<div class="card next"><span class="tag t-'+x.kind+'">'+kindName(x.kind)
 async function settle(b){const k=b.dataset.w,w=shown[k],how=b.dataset.do,card=b.closest('.card'),area=card.querySelector('textarea'),err=card.querySelector('.err'),goal=w.kind==='goal',text=goal?'':how==='sug'?w.suggested:area.value.trim();
 err.textContent=goal||text?text.length>MOST?TOO_LONG:'':'未打字。';if(err.textContent)return;
 const off=x=>card.querySelectorAll('button').forEach(e=>{e.disabled=x});busy=true;off(true);
-try{const j=await (goal?post('/api/goal',{dir:w.dir,id:w.id,choice:how}):post('/api/answer',{dir:w.dir,kind:w.kind,id:w.id,text}));busy=false;delete drafts[k];
+try{const j=await (goal?post('/api/goal',{dir:w.dir,id:w.id,choice:how,mark:w.mark}):post('/api/answer',{dir:w.dir,kind:w.kind,id:w.id,text}));busy=false;delete drafts[k];
 data.rooms.forEach(r=>{r.waiting=(r.waiting||[]).filter(x=>x.key+x.dir!==k)});
 // A short line goes by itself; one that asks something of the founder stays until they have read it.
 const mine=note={line:j.line||'交咗。',stays:String(j.line).length>20};if(!mine.stays)setTimeout(()=>{if(note===mine){note=null;redraw()}},2500);draw();load()}catch(x){busy=false;off(false);err.textContent=x.message}}

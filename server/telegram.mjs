@@ -129,7 +129,7 @@ const CHOICE = { keep: '照做', improve: '做改良版', later: '遲啲', drop:
 export function waitMessage(name, w, waited = '') {
   const button = (text, act) => ({ text, callback_data: `w:${w.key}:${act}` });
   if (w.kind === 'goal') {
-    const choices = Object.keys(CHOICE).filter((c) => c !== 'improve' || w.suggested || w.recommendation === 'improve');
+    const choices = Object.keys(CHOICE).filter((c) => c !== 'improve' || (w.suggested ? !SECRET.test(w.suggested) : w.recommendation === 'improve'));
     return {
       text: [`🎯 【${name}】新目標${waited}：${clean(w.text)}`, w.suggested && `改良版：${clean(w.suggested)}`, CHOICE[w.recommendation] && `建議：${CHOICE[w.recommendation]}${w.reason ? `，因為 ${clean(w.reason)}` : ''}`].filter(Boolean).join('\n'),
       reply_markup: { inline_keyboard: rowsOf(choices.map((c) => button(CHOICE[c], c)), 2) },
@@ -340,6 +340,8 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     } catch (e) { console.error(e.message); }
     await api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: id, text: whole(`${text.slice(0, 3400)}\n\n${said}`) }).catch((e) => console.error(e.message));
   }
+  // A goal that was judged again is another choice, with a message of its own.
+  const gone = (msg) => `呢樣已經處理咗${/^🎯/.test(msg?.text) ? '，或者改咗' : ''}。`;
   const textOf = (w) => pieces(w.shown || waitMessage(w.room.name, w).text).at(-1);
 
   async function pressWaiting(cfg, q, msg) {
@@ -347,9 +349,10 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const toast = (text) => api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id, ...(text && { text }) }).then(() => true, () => false);
     const w = findWaiting(key);
     if (!w) {
-      const seen = await toast('呢樣已經處理咗。');
+      const over = gone(msg);
+      const seen = await toast(over);
       if (act !== 'show') await api(cfg.token, 'editMessageReplyMarkup', { chat_id: cfg.chatId, message_id: msg.message_id }).catch(() => {});
-      return seen || void await reply(cfg, '呢樣已經處理咗。');
+      return seen || void await reply(cfg, over);
     }
     if (act === 'show') {
       await toast();
@@ -362,7 +365,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     }
     let line;
     try {
-      if (w.kind === 'goal') line = goal({ dir: w.dir, id: w.id, choice: act });
+      if (w.kind === 'goal') line = goal({ dir: w.dir, id: w.id, choice: act, mark: w.mark });
       else if (act === 'sug' && w.suggested) line = answer({ dir: w.dir, kind: w.kind, id: w.id, text: w.suggested });
       else if (act === 'stop') line = stop({ dir: w.dir, id: w.id });
       else throw new Error('呢個掣用唔到。');
@@ -393,7 +396,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       return true;
     }
     const w = findWaiting(to.key);
-    if (!w) { await reply(cfg, '呢樣已經處理咗，所以你呢句冇交俾任何人。'); return true; }
+    if (!w) { await reply(cfg, `${gone(msg.reply_to_message)}你呢句冇交俾任何人。`); return true; }
     const at = to.at || msg.reply_to_message.message_id;
     const shown = (!to.at && msg.reply_to_message.text) || textOf(w);
     try {
@@ -405,7 +408,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
         return true;
       }
       const choice = !files.length && Object.keys(CHOICE).find((c) => CHOICE[c] === text);
-      if (choice) await settled(cfg, w, at, shown, `✓ 你揀咗：${CHOICE[choice]}\n${goal({ dir: w.dir, id: w.id, choice })}`);
+      if (choice) await settled(cfg, w, at, shown, `✓ 你揀咗：${CHOICE[choice]}\n${goal({ dir: w.dir, id: w.id, choice, mark: w.mark })}`);
       else {
         // Not one of the choices: the project hears what they think of it, and the goal goes on waiting.
         const line = say(w.room, text, { sure: true, named: true, re: short(`新目標：${w.text}`, 200), ...(files.length && { files }) });

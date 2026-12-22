@@ -1,5 +1,6 @@
 // War room page rendered from the store. Main tab = what matters today; Details tab = everything else.
 // Works as a plain file (answers become copyable commands) or through `war-room serve` (answers save instantly).
+import { goalMark } from './answers.mjs';
 import { starterRules } from './starter-rules.mjs';
 import { now } from './store.mjs';
 import { recipes, runStatus, stoppedWorkers } from './agents.mjs';
@@ -284,7 +285,7 @@ export function renderDashboard(store, { live = false } = {}) {
     ...judged.map((g) => `<div class="ap">
       <div class="ap-main"><div class="qt">Goal: ${esc(g.title)}</div>
       <div class="note" style="margin:2px 0 0">Commander recommends <b>${esc(g.verdict?.recommendation)}</b> — ${esc(g.verdict?.reason || '')}${g.verdict?.strongerVersion && g.verdict.strongerVersion !== 'none' ? `. Improved version: ${esc(g.verdict.strongerVersion)}` : ''}</div></div>
-      <div class="ap-btns">${['keep', 'improve', 'later', 'drop'].map((c) => `<button class="${c === g.verdict?.recommendation ? 'send' : 'ghost'}" type="button" data-goal="${esc(g.id)}" data-choice="${c}">${c === 'improve' ? 'Improved' : c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div>
+      <div class="ap-btns">${['keep', 'improve', 'later', 'drop'].map((c) => `<button class="${c === g.verdict?.recommendation ? 'send' : 'ghost'}" type="button" data-goal="${esc(g.id)}" data-mark="${goalMark(g)}" data-choice="${c}">${c === 'improve' ? 'Improved' : c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div>
       <span class="note out"></span></div>`),
   ].join('');
   const approveCard = toApprove ? `<section class="card approve"><div class="card-h"><h2>Approve</h2><span class="pill warn">${toApprove}</span></div>${approvalCards}
@@ -576,7 +577,7 @@ document.querySelectorAll('[data-approve]').forEach(b=>b.onclick=async()=>{const
 document.querySelectorAll('[data-tick]').forEach(b=>b.onclick=async()=>{const out=document.getElementById('tickOut'),done=b.dataset.done!=='1';b.disabled=true;
   if(await post('/api/today',{goalId:b.dataset.goal,index:Number(b.dataset.tick),text:b.dataset.text,done},out,'war-room tick --goal '+b.dataset.goal+' --item '+(Number(b.dataset.tick)+1)+(done?'':' --undo')))setTimeout(()=>location.reload(),600);else b.disabled=false});
 document.querySelectorAll('[data-goal]:not([data-tick])').forEach(b=>b.onclick=async()=>{const box=b.closest('.ap'),out=box.querySelector('.out');box.querySelectorAll('button').forEach(x=>x.disabled=true);
-  if(await post('/api/goal',{goalId:b.dataset.goal,choice:b.dataset.choice},out,'war-room call decide_goal '+shq(JSON.stringify({agent:'commander',goalId:b.dataset.goal,choice:b.dataset.choice,founderWords:'chose on the page'}))))setTimeout(()=>location.reload(),900);else box.querySelectorAll('button').forEach(x=>x.disabled=false)});
+  if(await post('/api/goal',{goalId:b.dataset.goal,choice:b.dataset.choice,mark:b.dataset.mark},out,'war-room call decide_goal '+shq(JSON.stringify({agent:'commander',goalId:b.dataset.goal,choice:b.dataset.choice,founderWords:'chose on the page'}))))setTimeout(()=>location.reload(),900);else box.querySelectorAll('button').forEach(x=>x.disabled=false)});
 if(LIVE)setInterval(async()=>{try{const r=await fetch('/api/version',{headers:{'x-war-room-token':TOKEN}});const v=await r.text();if(window.__v&&v!==window.__v&&!armed&&!document.activeElement.matches('textarea')&&!document.querySelector('.book:not([hidden])'))location.reload();window.__v=v}catch{}},5000);
 </script></body></html>`;
 }

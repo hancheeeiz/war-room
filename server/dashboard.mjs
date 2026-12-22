@@ -237,7 +237,7 @@ export function renderDashboard(store, { live = false } = {}) {
     <div class="to-row"><span class="to-k">To</span><span id="toLabel" class="to-v">Commander</span><button type="button" class="link small" id="toReset" hidden>back to commander</button></div>
     <textarea id="say" placeholder="Anything in your own words: a goal, an idea, a change of mind, a worry."></textarea>
     <div class="row"><button class="send" type="button" id="sayBtn">Send</button><span class="note out" id="sayOut"></span></div>
-    <p class="why">${cmdC ? `It reaches your chat “${esc(cmdC.title || 'commander')}” at its next turn: straight away when it is working, otherwise the next time you open it.${appLink(cmdC) ? ` <a href="${esc(appLink(cmdC))}">Open it</a>` : ''}` : 'It starts working on it in the background right away — you do not need to open a chat.'}</p></section>`;
+    <p class="why">${cmdC ? `It reaches your chat “${esc(cmdC.title || 'commander')}” by itself: when it finishes what it is doing, or at once if it is idle and open in the Claude app. If it is closed, the next time you open it.${appLink(cmdC) ? ` <a href="${esc(appLink(cmdC))}">Open it</a>` : ''}` : 'It starts working on it in the background right away — you do not need to open a chat.'}</p></section>`;
 
   const recent = log.slice(0, 5).map((e) => `<div class="item"><div class="plain">${esc(eventText(e))}</div><div class="meta">${esc(e.at)} · ${esc(e.agent || 'war room')}</div></div>`).join('');
   // ── Your tools: add-ons the commander built for this founder; each needs the founder's approval first ──
@@ -555,7 +555,7 @@ document.querySelectorAll('[data-to]').forEach(n=>n.onclick=()=>{const to=n.data
 document.getElementById('sayBtn').onclick=async e=>{const text=say.value.trim();if(!text){sayOut.className='note out bad';sayOut.textContent='Type something first.';return}
   e.target.disabled=true;const body={text,...target};
   const fallback=target.answer?'war-room answer --question '+target.answer+' --text '+shq(text):'war-room call post_message '+shq(JSON.stringify({agent:'founder',to:target.to||'commander',kind:'info',text}));
-  if(await post('/api/say',body,sayOut,fallback)){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+'. It starts on it in the background.':target.answer?'Answer saved. The commander carries on.':CMD_CHAT?'Sent to '+CMD_CHAT+'. It reads it at its next turn.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
+  if(await post('/api/say',body,sayOut,fallback)){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+'. It starts on it in the background.':target.answer?'Answer saved. The commander carries on.':CMD_CHAT?'Sent to '+CMD_CHAT+'. It starts by itself if that chat is open in the Claude app; otherwise when you open it.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
   e.target.disabled=false};
 // No browser pop-ups: the app's built-in browser and some phone browsers block confirm() silently, so the tap did
 // nothing. Approve asks on the page instead: the first tap arms the button, a second tap within 5 seconds sends.

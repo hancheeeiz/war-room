@@ -56,6 +56,8 @@ test('a running engine sees a newer version installed and steps aside for it', a
   const hand = spawn(process.execPath, [CLI, 'engine', 'run'], { env });
   const said = [];
   hand.stdout.on('data', (d) => said.push(String(d)));
+  // A busy computer needs longer to start it; after it has spoken, it must still be there a moment later.
+  for (let i = 0; i < 200 && !/engine install/.test(said.join('')); i += 1) await new Promise((r) => setTimeout(r, 100));
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(hand.exitCode, null);
   hand.kill();

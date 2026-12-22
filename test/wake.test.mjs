@@ -15,7 +15,7 @@ delete process.env.WAR_ROOM_AGENT;
 fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 
 const { Store } = await import('../server/store.mjs');
-const { requestApproval, resolveApproval, consumeApproval } = await import('../server/tools.mjs');
+const { callTool, requestApproval, resolveApproval, consumeApproval } = await import('../server/tools.mjs');
 const { waitForYes } = await import('../server/wake.mjs');
 const { runGuard } = await import('../server/guard.mjs');
 
@@ -142,4 +142,21 @@ test('live: a real chat that stopped wakes up and finishes', { skip: !process.en
   const pushed = await until(() => heads() !== '', 70);
   child.stdin.end(); child.kill();
   assert.ok(pushed, `woken and pushed\n${out.slice(-3000)}`);
+});
+
+test('a yes to what the commander asked with request_approval wakes its chat, unless it has seen the yes', async (t) => {
+  let up = true;
+  t.after(() => { up = false; });
+  const { store } = room('role', { commanderChat: ID });
+  const tool = (name, args) => JSON.parse(callTool(store, name, args).text);
+  const ask = (action) => tool('request_approval', { agent: 'commander', action, why: 'x' }).approval;
+  const a = ask('Send the newsletter');
+  const waiting = waitForYes(store, { id: ID, title: 'Cooking' }, { ...fast, words: true, alive: () => up });
+  resolveApproval(store, { id: a.id, yes: true });
+  assert.match(await waiting, /Send the newsletter/);
+  const b = ask('Send another one');
+  resolveApproval(store, { id: b.id, yes: true });
+  assert.equal(await waitForYes(store, { id: OTHER, title: 'Other' }, fast), null, 'not another chat');
+  assert.equal(tool('check_approval', { id: b.id }).status, 'approved');
+  assert.equal(await waitForYes(store, { id: ID, title: 'Cooking' }, fast), null, 'it knows already');
 });

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { sharedMemory } from './brain.mjs';
 import { addGoalNews, isNight } from './night.mjs';
 import { now, overlap } from './store.mjs';
+import { SECRET as KEYS } from './tools.mjs';
 
 const DEFAULT_MAX = 8;
 
@@ -106,7 +107,7 @@ export function goalOnStop(store, chat, said, changedSinceRun = false, at = Date
   // How it ended, for the founder's phone: the part of the chat's own words that says so.
   const tell = (kind, mark) => {
     const words = mark ? text.slice(text.search(mark)).replace(/^\W*(目標完成|等你決定)\s*[:：]\s*/, '') : '';
-    try { addGoalNews({ kind, chat: chat.id, title: chat.title || 'chat', project: store.config().project, goal: goal.text.slice(0, 120), words: SECRET.test(words) ? '' : words.trim().slice(0, 300), at }); } catch {}
+    try { addGoalNews({ kind, chat: chat.id, title: chat.title || 'chat', project: store.config().project, goal: goal.text.slice(0, 120), words: SECRET.test(words) || KEYS.test(words) ? '' : words.trim().slice(0, 300), at }); } catch {}
   };
   if (WAITING.test(text)) { tell('waiting', WAITING); return null; }
   const max = Number.isFinite(store.config().goalTurns) ? store.config().goalTurns : night ? GOAL_MAX_NIGHT : GOAL_MAX;

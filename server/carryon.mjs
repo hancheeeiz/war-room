@@ -52,7 +52,8 @@ const HOW = [
   'Do not ask which option, whether to go on, or for a review along the way. Decide the way the founder would, in this order: (1) what they said in this chat; (2) the war room\'s memory: before each real choice use recall, more than once and with English words too, since most of it is written in English (kinds decision, pref, rule and never); the newest decision wins; (3) nothing recorded: what they chose, approved or turned down in similar cases before. The safest or quickest option is not the answer just because it is safe or quick.',
   'At the end list the choices that mattered, each with what it follows (a memory id, or their words), and mark the ones you had to guess. When the founder corrects one, save it with remember (kind pref), so it is known next time.',
   'If one part is blocked, finish every other part first.',
-  'Run it and see it work before you hand it over. Then end your reply with a line "目標完成：" and the evidence.',
+  'Done means tested. After your last change run the project\'s own checks (tests, type check, build, whatever it has) and use the thing itself the way the founder would. If anything fails, including something your own fix broke, find the cause, fix it and run everything again, round after round, until it all passes. Never delete, skip or loosen a test to make it pass. A failure that was there before you started and has nothing to do with the goal: say so, with proof.',
+  'Then end your reply with a line "目標完成：" and the evidence: which checks ran after the last change, and their result.',
   'Only when nothing else is left to do without the founder (a login, a password, money, an approval the war room or Claude requires, or something that cannot be undone), end with a line "等你決定：" and that one thing.',
   'The goal gives no new permissions: approvals work as always, and never go around one.',
 ].join(' ');
@@ -92,14 +93,16 @@ export function goalFromPrompt(store, chat, prompt) {
 }
 
 // The chat means to stop. Returns what sends it on, or null to let it stop.
-export function goalOnStop(store, chat, said) {
+export function goalOnStop(store, chat, said, changedSinceRun = false) {
   const goal = store.read('chats')[chat.id]?.goal;
   if (!goal || store.config().carryOn === false) return null;
   const text = String(said || '');
   if (WAITING.test(text)) return null;
   const max = Number.isFinite(store.config().goalTurns) ? store.config().goalTurns : GOAL_MAX;
   const done = DONE.test(text);
-  if (done && goal.checked) {
+  // "Done" does not count while files were changed after the last command it ran: nothing has tested them.
+  const untested = done && changedSinceRun;
+  if (done && goal.checked && !untested) {
     setGoal(store, chat.id, null);
     store.log({ agent: 'war-room', event: 'chat_goal_done', text: `${chat.title || chat.id} after ${goal.n} pushes` });
     return null;
@@ -110,26 +113,45 @@ export function goalOnStop(store, chat, said) {
   }
   setGoal(store, chat.id, { ...goal, n: goal.n + 1, checked: done });
   const what = goal.text ? `The founder's goal for this chat: "${goal.text.slice(0, 600)}".` : 'The founder asked for the work under way here to be finished.';
+  if (untested) return `War room: ${what} You said it is done, but files were changed after the last command you ran, so nothing has tested them. Run the project's checks and try the result now, fix whatever fails, and run them again until all pass. ${HOW} (${goal.n + 1} of ${max})`;
   return done
     ? `War room: ${what} You said it is done. Check that once now: go through each part and look at real evidence (run it, test it, open it). Fix what is missing, and check your choices against memory (recall). ${HOW}`
     : `War room: ${what} It is not finished yet. Carry on with the next step. ${HOW} (${goal.n + 1} of ${max})`;
 }
 
-// What the chat last said: from the hook when it gives it, else from the end of the chat's own record.
+// The end of the chat's own record, newest entry first.
+function recordBackwards(file, bytes) {
+  try {
+    const size = fs.statSync(file).size;
+    const len = Math.min(size, bytes);
+    const buf = Buffer.alloc(len);
+    const fd = fs.openSync(file, 'r');
+    try { fs.readSync(fd, buf, 0, len, size - len); } finally { fs.closeSync(fd); }
+    return buf.toString('utf8').split('\n').reverse().flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+  } catch { return []; }
+}
+const parts = (r) => (r.type === 'assistant' && Array.isArray(r.message?.content) ? r.message.content : []);
+
+// What the chat last said: from the hook when it gives it, else from its record.
 export function lastSaid(input = {}) {
   if (typeof input.last_assistant_message === 'string') return input.last_assistant_message;
-  try {
-    const size = fs.statSync(input.transcript_path).size;
-    const len = Math.min(size, 400e3);
-    const buf = Buffer.alloc(len);
-    const fd = fs.openSync(input.transcript_path, 'r');
-    try { fs.readSync(fd, buf, 0, len, size - len); } finally { fs.closeSync(fd); }
-    for (const line of buf.toString('utf8').split('\n').reverse()) {
-      let r; try { r = JSON.parse(line); } catch { continue; }
-      if (r.type !== 'assistant' || !Array.isArray(r.message?.content)) continue;
-      const t = r.message.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-      if (t) return t;
-    }
-  } catch {}
+  for (const r of recordBackwards(input.transcript_path, 400e3)) {
+    const t = parts(r).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+    if (t) return t;
+  }
   return '';
+}
+
+// Were project files changed with the edit tools after the last command, browser or simulator step? Notes do not count.
+const EDITS = /^(Edit|Write|MultiEdit|NotebookEdit)$/;
+const RUNS = /^Bash$|browser|chrome|simulator|computer-use|terminal/i;
+export function changedSinceRun(input = {}) {
+  for (const r of recordBackwards(input.transcript_path, 4e6)) {
+    for (const c of [...parts(r)].reverse()) {
+      if (c.type !== 'tool_use') continue;
+      if (RUNS.test(c.name)) return false;
+      if (EDITS.test(c.name) && !/\.(md|txt)$/i.test(String(c.input?.file_path || c.input?.notebook_path || ''))) return true;
+    }
+  }
+  return false;
 }

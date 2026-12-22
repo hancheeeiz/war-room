@@ -572,7 +572,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       if (wait && t - g.at < wait && !night && !g.onTime) { goalsLater.push(g); continue; }
       if (g.kind === 'file') { files.push(...g.files.map((file, i) => ({ text: i ? '' : newsText(g), file, to: { project: g.project, about: g.text }, later: true }))); continue; }
       // About a chat whose turn broke off: not when it works again by now.
-      if (g.kind === 'line' && g.dir && !broke[g.chat]) continue;
+      if (String(g.key).startsWith('broke:') && !broke[g.chat]) continue;
       // A task that failed too often stands in "waiting" too: one message for both, or none once it is answered.
       const task = stuck.get(g.key);
       if (!task && String(g.key).startsWith('stuck:')) continue;

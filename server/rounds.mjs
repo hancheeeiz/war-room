@@ -3,7 +3,7 @@ import { runStatus } from './agents.mjs';
 import { appChats } from './appchats.mjs';
 import { projectName } from './brain.mjs';
 import { whenText } from './broke.mjs';
-import { tellsBreak } from './carryon.mjs';
+import { goalSince, tellsBreak } from './carryon.mjs';
 import { chatReach, namesOf } from './chats.mjs';
 import { tidyFiles } from './files.mjs';
 import { failing, overview, pickUpLost, reminders, rooms, storeOf } from './hub.mjs';
@@ -33,13 +33,14 @@ function left(store, m, nowMs) {
   const run = store.read('runs').filter((r) => r.name === m.to).pop();
   if ((run && runStatus(run) === 'running') || dutyOf(store, m.to)) return null;
   const reach = boss ? commanderReach(store) : chat && chatReach(store, chat.id);
-  if (['working', 'listening', 'limit'].includes(reach)) return null;
+  const got = !!m.deliveredTo?.length;
+  // One that listens is woken for what it has not had yet. For what it had and never answered, nothing wakes it again.
+  if (['working', 'limit'].includes(reach) || (reach === 'listening' && !got)) return null;
   // Its turn broke off, and that was told (broken, below).
   if (chat?.broke?.told) return null;
-  const got = !!m.deliveredTo?.length;
   // It has it: then only work or a question from the phone still owes a reply, unless the founder has already been told
-  // what the chat needs from them.
-  if (got && (!m.goal || ['founder', 'paused'].includes(chat?.goal?.rest))) return null;
+  // what the chat needs from them, or it waits for others (stalled, below).
+  if (got && (!m.goal || chat?.goal?.rest)) return null;
   // A chat seen a short while ago may be in one long step.
   if (chat && (got || reach === 'unsure') && nowMs - (chat.lastMs || 0) < LATE) return null;
   return { boss, got, title: (reach && (chat?.title || chat?.name)) || '' };
@@ -68,6 +69,21 @@ export function chase(nowMs = Date.now()) {
       tell(`⏳ 【${project}】${what}。\n${now}`, { project, needs: true, key: `chase:${dir}:${msgs.map((m) => m.id).join(',')}`, at: nowMs });
       store.update('messages', (all) => { for (const m of all) if (msgs.some((x) => x.id === m.id)) m.chased = true; });
     }
+  }
+}
+
+// A 做到完 that waits for other chats (rest 'others' in carryon.mjs) while nobody in that project has done anything for a
+// while: nothing will move it any more, so it is said, once.
+export function stalled(nowMs = Date.now()) {
+  if (isNight(nowMs)) return;
+  for (const { dir } of rooms()) {
+    const store = storeOf(dir);
+    const chats = Object.values(store.read('chats'));
+    const waiting = chats.filter((c) => c.goal?.rest === 'others' && !c.background && !c.broke && nowMs - (c.lastMs || 0) < TOO_OLD);
+    if (!waiting.length || chats.some((c) => nowMs - (c.lastMs || 0) < LATE)) continue;
+    if (store.read('runs').some((r) => runStatus(r) === 'running') || Object.keys(store.read('duty')).some((name) => dutyOf(store, name)?.working)) continue;
+    const project = projectName(store);
+    for (const c of waiting) tell(`⏳ 【${project}】「${c.title || c.name || '一個 chat'}」等緊其他 chat，但已經好一陣冇人做嘢。\n想佢自己做落去，覆「繼續」佢，或者喺電腦開返佢講。`, { project, needs: true, chat: c.id, dir, key: `stalled:${dir}:${c.id}:${goalSince(c.goal)}`, at: nowMs });
   }
 }
 
@@ -161,7 +177,7 @@ function tidy(nowMs) {
 
 // One that fails never holds up the others.
 export function round(nowMs = Date.now()) {
-  for (const job of [pickUpLost, remind, broken, jobs, chase, morning, tidy]) try { job(nowMs); } catch (e) { console.error(e.message); }
+  for (const job of [pickUpLost, remind, broken, jobs, chase, stalled, morning, tidy]) try { job(nowMs); } catch (e) { console.error(e.message); }
 }
 
 export function startRounds({ every = MIN, clock = () => Date.now() } = {}) {

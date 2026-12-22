@@ -211,6 +211,52 @@ test('the answer gives a running 做到完 fresh turns', () => {
   assert.equal(takeMessages(store, cooking, [2]).length, 0);
 });
 
+test('what War Room wakes a chat with is not the founder: a goal at rest stays at rest, and keeps its count', () => {
+  const { dir, store } = room('NotTyped');
+  const hook = (event, extra) => execFileSync(process.execPath, [path.join(ROOT, 'bin/war-room.mjs'), 'hook-chat', event], { cwd: dir, encoding: 'utf8', env: { ...process.env, WAR_ROOM_DIR: dir }, input: JSON.stringify({ session_id: ID, cwd: dir, ...extra }) });
+  for (const woke of ['<task-notification>\nWar room: your team wrote to you', 'Stop hook feedback: War room: your team wrote to you']) {
+    for (const rest of ['paused', 'founder', 'others']) {
+      const goal = { text: 'dinner', n: 7, checked: false, since: '2026-12-22 10:00', rest };
+      set(store, { goal });
+      hook('prompt', { prompt: woke });
+      assert.deepEqual(store.read('chats')[ID].goal, goal, `${rest}: ${woke}`);
+      if (rest !== 'others') {
+        assert.equal(hook('stop', { last_assistant_message: '睇咗。' }), '', 'it may lie still again');
+        assert.equal(store.read('chats')[ID].goal.rest, rest);
+      }
+    }
+  }
+  hook('prompt', { prompt: '繼續' });
+  assert.deepEqual([store.read('chats')[ID].goal.n, store.read('chats')[ID].goal.rest], [0, undefined]);
+});
+
+test('a yes sends on the goal that waited for it', async () => {
+  const { store } = room('YesGoal');
+  set(store, { goal: { text: 'dinner', n: 3, since: '2026-12-22 10:00', rest: 'founder' } });
+  const ap = ask(store, 'git push origin main');
+  const waiting = waitForYes(store, cooking, fast);
+  resolveApproval(store, { id: ap.id, yes: true });
+  assert.match(await waiting, /said yes/);
+  assert.deepEqual([store.read('chats')[ID].goal.n, store.read('chats')[ID].goal.rest], [3, undefined]);
+});
+
+test('a yes during a usage limit is kept until the chat can use it, or told as run out', async () => {
+  for (const minutes of [10, 90]) {
+    const { store } = room(`Limit${minutes}`);
+    const ap = ask(store, 'git push origin main');
+    const from = Date.now();
+    let clock = from;
+    set(store, { broke: { at: from, kind: 'limit', resetAt: from + minutes * 60e3 } });
+    const waiting = waitForYes(store, cooking, { ...fast, clock: () => clock });
+    resolveApproval(store, { id: ap.id, yes: true });
+    assert.deepEqual(await quiet(waiting), ['waiting']);
+    assert.ok(!store.read('approvals')[0].woke, 'not spent on a turn that cannot run');
+    clock = from + minutes * 60e3 + 1000;
+    assert.match(await waiting, minutes === 10 ? /Run this exact command again now/ : /while your usage limit lasted[\s\S]*ask again/);
+    assert.equal(await waitForYes(store, cooking, { ...fast, clock: () => clock }), null, 'once');
+  }
+});
+
 test('the real hook: a chat that ended on a question is woken by the answer', async () => {
   const { dir, store } = room('HookAsk');
   const child = spawn(process.execPath, [path.join(ROOT, 'bin/war-room.mjs'), 'hook-wake'], { cwd: dir, env: { ...process.env, WAR_ROOM_DIR: dir } });

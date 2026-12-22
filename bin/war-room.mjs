@@ -40,7 +40,8 @@ function checkStale(store) {
   store.update('messages', (messages) => {
     for (const t of stale) {
       const tag = `stale ${t.id} claimed ${t.claimed}`;
-      if (messages.some((m) => m.open && m.text.startsWith(tag))) continue;
+      // Once for each time it was taken: the commander has closed it because it knows, not to be told again in an hour.
+      if (messages.some((m) => m.text.startsWith(tag))) continue;
       messages.push({ id: messages.length + 1, from: 'war-room-watch', to: commander, kind: 'conflict', text: `${tag}: "${t.title}" claimed by ${t.agent}, no report for over ${hours}h. Nudge it or reassign_task.`, date: now(), open: true });
       posted += 1;
     }
@@ -965,7 +966,8 @@ If macOS asks to let it use your project folder, choose Allow.`);
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
       } else {
         // Sent on: it is still at work, so nothing beside it takes it for idle.
-        const sendOn = (reason) => { process.stdout.write(JSON.stringify({ decision: 'block', reason })); goesOn(room, chat.id); };
+        const row = ending.inARow(input, room.read('chats')[chat.id]);
+        const sendOn = (reason) => { process.stdout.write(JSON.stringify({ decision: 'block', reason })); goesOn(room, chat.id, row + 1); };
         // The founder's own words keep a chat going after it meant to stop, also in the middle of a goal. Each message
         // is handed over once, so this ends by itself.
         const got = takeMessages(room, chat, undelivered(room, chat, { founderOnly: true }).map((m) => m.id));
@@ -973,7 +975,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
         if (got.length) { sendOn([deliveryText(got, { stopping: true }), goalFromMessages(room, chat, got)].filter(Boolean).join('\n\n')); break; }
         // So does the founder's 做到完, or a task it took and has not reported (each has its own limit).
         const { goal } = room.read('chats')[chat.id] || {};
-        const reason = goal ? goalOnStop(room, chat, said, workSince(input, goal)) : carryOn(room, chat);
+        const reason = goal ? goalOnStop(room, chat, said, { ...workSince(input, goal), row }) : carryOn(room, chat, { row });
         if (reason) sendOn(reason); else if (!goal) handedIn(room, chat);
       }
     } catch {}

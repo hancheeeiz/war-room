@@ -73,6 +73,28 @@ test('read from the record: only what came after the last change counts', () => 
   assert.equal(look().checked, true, 'a note after it does not count as a change');
 });
 
+test('a change from before the goal is not held against it', () => {
+  const { edit, stop, told } = room();
+  edit('/x/old.js', Date.now() - 86400e3);
+  assert.match(stop(), /Check that once now/, 'not: nothing has tested them');
+  assert.equal(stop(), null);
+  assert.deepEqual(told(), ['搜尋用得']);
+});
+
+test('the chat hears of the helper with the goal, so its first "done" can count', () => {
+  const note = (cfg) => { const { store } = room(cfg); return goalFromPrompt(store, me, '做到完：加個搜尋'); };
+  assert.match(note(), /before you say it is done: one fresh helper with the Agent tool[\s\S]*PASS[\s\S]*目標完成/);
+  assert.doesNotMatch(note({ secondCheck: false }), /Agent tool/);
+  assert.ok(note().length < 9000);
+});
+
+test('only a line that begins with the words ends it, and "nothing for you to decide" is not a wait', () => {
+  const after = (said) => { const r = room(); r.stop(said); return [r.state()?.rest, r.state()?.checked]; };
+  for (const said of ['目標完成：得', '**目標完成：** 得', '**目標完成**：得', '✅ 目標完成: 得', '- 目標完成：得', '做好晒。\n\n> 目標完成：得', '目標完成：得\n等你決定：冇', '目標完成：得\n等你決定：要唔要上線？']) assert.deepEqual(after(said), [undefined, true], said);
+  for (const said of ['仲未到目標完成：差個測試', '我會喺尾寫「目標完成：」', '「目標完成：」呢行遲啲先寫', '等我做完再寫目標完成：', '等你決定：冇', '等你決定：無嘢。', '等你決定：冇，全部自己揀咗','**等你決定：** none', '唔會叫等你決定：自己揀咗']) assert.deepEqual(after(said), [undefined, false], said);
+  for (const said of ['等你決定：用邊隻色？', '**等你決定：**\n用邊隻色？', '🙋 等你決定：無線定有線？'])assert.equal(after(said)[0], 'founder', said);
+});
+
 test('changed files: a helper has to try it, then it is done; one run is enough', () => {
   const { store, edit, bash, helper, stop, state, told } = room();
   edit();

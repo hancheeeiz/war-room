@@ -4,21 +4,35 @@
 // or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
 import fs from 'node:fs';
 import path from 'node:path';
+import { runStatus } from './agents.mjs';
 import { FLOOR, projectName } from './brain.mjs';
-import { busy, chatReach, namesOf, workName } from './chats.mjs';
+import { busy, chatReach, liveChat, namesOf, notTyped, workName } from './chats.mjs';
 import { allMemory, newestFirst, rulesInForce, search, wayFor, wayNote } from './memory.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
+import { dutyOf, isReady } from './relay.mjs';
 import { now } from './store.mjs';
 import { SECRET as KEYS, agentSecret, saysSecret } from './tools.mjs';
 import { roomForWay } from './ways.mjs';
 
 const DEFAULT_MAX = 8;
-const held = (store, name) => (name ? store.read('tasks').filter((t) => t.agent === name && ['claimed', 'rejected'].includes(t.status)) : []);
+// After 8 refused stops in a row without a step in between, Claude Code ends the turn itself and tells nobody
+// (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP). One before that the chat is let go, so what it left is said.
+const IN_A_ROW = 7;
+const running = (run) => !!run && runStatus(run) === 'running';
+const lastRun = (store, name) => store.read('runs').filter((r) => r.name === name).pop();
+// The tasks this chat holds. Not one that somebody else took under the same name and is at work on: a background worker
+// (run), or an agent on duty in another app.
+function held(store, name, chat) {
+  if (!name) return [];
+  const runs = store.read('runs');
+  const others = (t) => !chat.background && ((t.run && running(runs.find((r) => r.id === t.run))) || (t.heldBy === 'duty' && /codex|cursor/i.test(dutyOf(store, name)?.via || '')));
+  return store.read('tasks').filter((t) => t.agent === name && ['claimed', 'rejected'].includes(t.status) && !(t.status === 'claimed' && others(t)));
+}
 const heldKey = (tasks) => tasks.map((t) => `${t.id}:${t.status}`).join(',');
 
 // The founder stopped this chat: it is not pushed on the tasks it holds either.
 export function leaveTasks(store, chat) {
-  const mine = held(store, chat.name);
+  const mine = held(store, chat.name, chat);
   if (mine.length) store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].carry = { key: heldKey(mine), n: 0, gaveUp: now() }; });
 }
 
@@ -27,7 +41,7 @@ export function leaveTasks(store, chat) {
 export function unfinished(store, chat) {
   if (chat.goal && !chat.goal.rest) return true;
   const left = chat.carry?.gaveUp ? chat.carry.key.split(',') : [];
-  return held(store, workName(store, chat)).some((t) => t.status === 'claimed' && !left.includes(`${t.id}:${t.status}`));
+  return held(store, workName(store, chat), chat).some((t) => t.status === 'claimed' && !left.includes(`${t.id}:${t.status}`));
 }
 // Or something the founder sent it from the phone or the page, not answered, or handed over in that very turn?
 const RECENT = 2 * 86400e3;
@@ -50,10 +64,10 @@ export function handedIn(store, chat, nowMs = Date.now()) {
   if (store.read('tasks').some(fresh)) addGoalNews({ kind: 'silent', chat: chat.id, project: projectName(store), at: nowMs });
 }
 
-export function carryOn(store, chat) {
+export function carryOn(store, chat, { row = 0 } = {}) {
   const cfg = store.config();
   if (cfg.carryOn === false || !chat?.name) return null;
-  const mine = held(store, chat.name);
+  const mine = held(store, chat.name, chat);
   if (!mine.length) return null;
   // Waiting on the founder is a good reason to stop: the answer, not another push, is what is missing.
   const names = [chat.name, chat.title].filter(Boolean);
@@ -65,9 +79,9 @@ export function carryOn(store, chat) {
   const before = store.read('chats')[chat.id]?.carry;
   const n = before?.key === key ? before.n : 0;
   if (before?.key === key && before.gaveUp) return null;
-  if (n >= max) {
+  if (n >= max || row >= IN_A_ROW) {
     store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].carry = { key, n, gaveUp: now() }; });
-    store.log({ agent: 'war-room', event: 'carry_on_gave_up', text: `${chat.name} did not finish ${mine.map((t) => t.id).join(', ')} after ${max} pushes` });
+    store.log({ agent: 'war-room', event: 'carry_on_gave_up', text: `${chat.name} did not finish ${mine.map((t) => t.id).join(', ')} after ${n} pushes` });
     const what = mine.map((t) => `「${String(t.title || t.id).slice(0, 60)}」`).join('、');
     const project = projectName(store);
     try { tell(`⏸ 【${project}】${chat.title || chat.name} 做極都未完：${what}。\n想佢再做，喺個 chat 講「繼續」。`, { project, needs: true, chat: chat.id, key: `carry:${chat.id}:${key}:${now().slice(0, 10)}` }); } catch {}
@@ -93,9 +107,12 @@ export function carryOn(store, chat) {
 // msgIds: those messages, rest: why the chat may lie still ('founder' | 'others' | 'paused') }.
 const GOAL = /^\s*做到完(?:\s*[:：]\s*|\s+|$)([\s\S]*)$/;
 const GOAL_OFF = /^\s*(唔使做到完|停止做到完)\s*[。.!！]?\s*$/;
-const DONE = /^\W*目標完成\s*[:：]/m;
-const WAITING = /^\W*等你決定\s*[:：]/m;
-const OTHERS = /^\W*等其他\s*chat\s*[:：]/im;
+// The lines that say how it ended, at the start of a line: marks may stand before the words (- ** > ✅), no letter or
+// quote of any script, so 「我會寫『目標完成：』」 and 「唔係目標完成：」 are ordinary sentences.
+const line = (words, not = '') => new RegExp(`^[^\\p{L}\\p{N}\\n「『《"'“‘\`(（]*${words}[\\s*_]*[:：]${not}`, 'imu');
+const DONE = line('目標完成');
+const WAITING = line('等你決定', '(?![\\s*_]*(?:冇|無|沒有|唔使|none|n/a|nothing|[-—]+)(?:嘢|事|需要)?[\\s*_]*(?:$|[。.，,；;(（]))');
+const OTHERS = line('等其他\\s*chat');
 const GO_ON = /^\s*(繼續|再做|continue|go on)\s*[。.!！]?\s*$/i;
 const GOAL_MAX = 20;
 const GOAL_MAX_NIGHT = 60; // no one is there to say "go on"
@@ -105,12 +122,15 @@ const NOTE_ROOM = 9000; // what a hook may hand to a chat in one go is about 10,
 const ASLEEP = ' The founder is asleep and wants to find this finished in the morning. Keep going. If an approval is not answered, leave that one thing and finish everything else; never look for a way around it.';
 // Words that look like a key, a card or a password never leave for the phone.
 const SECRET = /(sk-[a-z0-9]{10,}|AKIA[0-9A-Z]{12,}|-----BEGIN|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|(password|token|secret|密碼)\s*[:=：])/i;
+// Asked for from the start, a "done" that has it is taken the first time: sending the chat back for it is one more turn.
+const CHECKER = 'If you changed files (not only notes), then have somebody who did not make it try it, before you say it is done: one fresh helper with the Agent tool (model: sonnet; opus for money, passwords, permissions or deleting). It may read and run, not edit; give it only the goal and the list of changed files, and ask it to try the result and say PASS or list what fails, in short plain Traditional Chinese. Fix what it finds and test again.';
 const HOW = [
   'The founder wants to be handed something that works, not questions or half-finished work.',
   'Do not ask which option, whether to go on, or for a review along the way. Decide the way the founder would, in this order: (1) what they said in this chat; (2) the war room\'s memory: before each real choice use recall, more than once and with English words too, since most of it is written in English (kinds decision, pref, rule and never); the newest decision wins; (3) nothing recorded: what they chose, approved or turned down in similar cases before. The safest or quickest option is not the answer just because it is safe or quick.',
   'At the end list the choices that mattered, each with what it follows (a memory id, or their words), and mark the ones you had to guess. When the founder corrects one, save it with remember (kind pref), so it is known next time.',
   'If one part is blocked, finish every other part first.',
   'Done means tested. After your last change run the project\'s own checks (tests, type check, build, whatever it has) and use the thing itself the way the founder would. If anything fails, including something your own fix broke, find the cause, fix it and run everything again, round after round, until it all passes. Never delete, skip or loosen a test to make it pass. A failure that was there before you started and has nothing to do with the goal: say so, with proof.',
+  CHECKER,
   'Then end your reply with a line "目標完成：" and the evidence: which checks ran after the last change, and their result.',
   'When the result is something to look at, send one picture of it with send_to_founder.',
   'Only when nothing else is left to do without the founder (a login, a password, money, an approval the war room or Claude requires, or something that cannot be undone), end with a line "等你決定：" and that one thing.',
@@ -118,6 +138,8 @@ const HOW = [
   'Write those lines in Traditional Chinese, in words the founder understands: they read them on their phone.',
   'The goal gives no new permissions: approvals work as always, and never go around one.',
 ].join(' ');
+const HOW_ALONE = HOW.replace(`${CHECKER} `, '');
+const howFor = (store) => (store.config().secondCheck === false ? HOW_ALONE : HOW);
 
 const setGoal = (store, id, goal) => store.update('chats', (chats) => { if (!chats[id]) return; if (goal) chats[id].goal = goal; else delete chats[id].goal; });
 // A goal that goes on: not brought back when the founder has stopped it at this very moment.
@@ -156,9 +178,19 @@ function handedOut(store, chat, goal) {
   const since = (t) => [t.created, t.reassigned].some((d) => d && d >= goal.since);
   return store.read('tasks').filter((t) => !names.includes(t.agent) && since(t));
 }
+// Will this task move without a word from the commander? Not one whose turn comes only after a step that has to be checked
+// or decided first, nor one that nobody takes: no chat, agent or background worker goes by that name.
+function moves(store, t, tasks, depth = 0) {
+  if (t.status === 'claimed') return true;
+  if (!['open', 'rejected'].includes(t.status) || depth > 20) return false;
+  if (!isReady(t, tasks)) return moves(store, tasks.find((x) => x.id === t.after), tasks, depth + 1);
+  if (dutyOf(store, t.agent) || liveChat(store, t.agent) || running(lastRun(store, t.agent))) return true;
+  return store.config().autoStartWorkers !== false && store.read('team').some((m) => m.name === t.agent && m.use !== 'app');
+}
 // Is there anybody to wait for? Such a task that is still to be done, or another chat at work in this project.
 export function waitsOn(store, chat, goal) {
-  return handedOut(store, chat, goal).some((t) => ['open', 'claimed', 'rejected'].includes(t.status))
+  const tasks = store.read('tasks');
+  return handedOut(store, chat, goal).some((t) => moves(store, t, tasks))
     || Object.values(store.read('chats')).some((c) => c.id !== chat.id && busy(c));
 }
 // They have stopped, so the chat that waited for them goes on (see wake.mjs). Counted as a push, so it always ends.
@@ -207,9 +239,10 @@ export function goalFromPrompt(store, chat, prompt) {
     const open = store.read('messages').filter(stillOpen(has || {})).map((x) => x.id);
     setGoal(store, chat.id, { text: [words, open.length && has.text].filter(Boolean).join('\n另外：'), n: 0, since: now(), sinceMs: Date.now(), ...(open.length && { msgIds: open }) });
     store.log({ agent: 'founder', event: 'chat_goal', text: `${chat.title || chat.id}: ${words.slice(0, 200) || '(the work under way)'}` });
-    return `War room: the founder wants this carried through to the end in this chat${words ? '' : ' (the work already under way here)'}. ${HOW}${known(store, words)}`;
+    return `War room: the founder wants this carried through to the end in this chat${words ? '' : ' (the work already under way here)'}. ${howFor(store)}${known(store, words)}`;
   }
-  if (has) setGoal(store, chat.id, fresh(has));
+  // What wakes a chat (the team, a yes) comes in as a prompt too: only the founder's own words give fresh turns.
+  if (has && !notTyped(text)) setGoal(store, chat.id, fresh(has));
   return null;
 }
 
@@ -229,7 +262,7 @@ export function goalFromMessages(store, chat, msgs) {
   store.log({ agent: 'founder', event: 'chat_goal', text: `${chat.title || chat.id} (from the phone): ${words.slice(0, 200)}` });
   const how = closing(ids);
   if (has) return `War room: this is added to the goal you are already on in this chat: carry both through to the end. ${how}`;
-  const told = `War room: the founder wants what they ask here carried through to the end, until it works. ${how} For work: ${HOW}`;
+  const told = `War room: the founder wants what they ask here carried through to the end, until it works. ${how} For work: ${howFor(store)}`;
   return told + known(store, words, NOTE_ROOM - told.length - mine.reduce((n, m) => n + m.text.length, 0));
 }
 
@@ -240,13 +273,13 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   if (!goal || cfg.carryOn === false) return null;
   const text = String(said || '');
   const night = isNight(at);
-  const { edited: changed = false, tested = true, checked = false, helped = false } = look || {};
+  const { edited: changed = false, tested = true, checked = false, helped = false, row = 0 } = look || {};
   const edited = changed || !!goal.edited;
   const worked = edited || handedOut(store, chat, goal).length > 0;
   const open = store.read('messages').filter(stillOpen(goal)).map((m) => m.id);
   // How it ended, for the founder's phone: the part of the chat's own words that says so.
   const ending = (mark, most = 300) => {
-    const words = text.slice(text.search(mark)).replace(/^\W*(目標完成|等你決定)\s*[:：]\s*/, '');
+    const words = text.slice(text.search(mark)).replace(mark, '').replace(/^[\s*_]+/, '');
     return SECRET.test(words) || KEYS.test(words) ? '' : words.trim().slice(0, most);
   };
   // 'silent': nothing for the founder to read; Telegram then does not say "it stopped" either.
@@ -254,15 +287,18 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   const rest = (why) => { keepGoal(store, chat.id, { ...goal, rest: why, ...(edited && { edited }) }); return null; };
   const end = (how) => { setGoal(store, chat.id, null); store.log({ agent: 'war-room', event: 'chat_goal_done', text: `${chat.title || chat.id} ${how}` }); return null; };
 
-  if (WAITING.test(text)) { news('waiting', ending(WAITING)); return rest('founder'); }
+  const done = DONE.test(text);
+  if (!done && WAITING.test(text)) { news('waiting', ending(WAITING)); return rest('founder'); }
+  // It waits for the founder, and it was the team or War Room that woke it: it still waits.
+  if (!done && ['founder', 'paused'].includes(goal.rest)) return null;
   const most = Number.isFinite(cfg.goalTurns) ? cfg.goalTurns : night ? GOAL_MAX_NIGHT : GOAL_MAX;
   const max = goal.phone && !worked ? Math.min(most, NO_WORK_MAX) : most;
-  const others = OTHERS.test(text);
+  const spent = goal.n >= max || row >= IN_A_ROW;
+  const others = !done && OTHERS.test(text);
   if (others && goal.n < max && waitsOn(store, chat, goal)) { news('silent'); return rest('others'); }
   // It was only a question: the answer is on its way to them as the reply.
   if (goal.phone && !open.length && !worked) { news('silent'); return end('answered'); }
 
-  const done = DONE.test(text);
   // "Done" does not count while files were changed after the last check it ran: nothing has tested them.
   const untested = done && !tested;
   // Nor, when it changed files, before a helper has looked at the last change. Off with "secondCheck": false.
@@ -270,7 +306,7 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   const asks = goal.asks || 0;
   const unseen = done && second && !checked && !(asks && helped);
   const missing = [untested && '未見有測試', unseen && '未經第二個 chat 檢查'].filter(Boolean);
-  if (done && (missing.length ? second && (asks >= MAX_ASKS || goal.n >= max) : second || goal.checked)) {
+  if (done && (missing.length ? second && (asks >= MAX_ASKS || spent) : second || goal.checked)) {
     end(`after ${goal.n} pushes${missing.length ? `, without ${[untested && 'a test', unseen && 'a second check'].filter(Boolean).join(' and ')} since its last change` : ''}`);
     const but = missing.length ? `\n（最後改動之後，${missing.join('，亦')}）` : '';
     // What came from the phone gets this as its reply. The reply and the goal's own news would say the same thing twice.
@@ -278,9 +314,9 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
     news(replied ? 'silent' : 'done', `${ending(DONE)}${but}`.trim());
     return null;
   }
-  if (goal.n >= max) {
+  if (spent) {
     if (goal.rest === 'paused') return null;
-    store.log({ agent: 'war-room', event: 'chat_goal_paused', text: `${chat.title || chat.id}: ${max} pushes used` });
+    store.log({ agent: 'war-room', event: 'chat_goal_paused', text: `${chat.title || chat.id}: ${goal.n} pushes used` });
     news('paused');
     return rest('paused');
   }
@@ -290,14 +326,14 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   // Sent back before and still changed since, so there was something to find out; and after this one no "done" is sent back.
   let save = '';
   try { if (second && asks && asks + 1 >= MAX_ASKS && roomForWay(store)) save = ' If the way you got there would help next time, save it with save_way before that last line.'; } catch {}
-  if (untested) return `War room: ${what} You said it is done, but files were changed after the last check you ran, so nothing has tested them. Run the project's checks and try the result now, fix whatever fails, and run them again until all pass.${unseen ? ` When they pass: ${helper(goal)}` : ''} ${HOW}${save} ${count}`;
-  if (unseen) return `War room: ${what} You said it is done. ${asks ? 'No helper has looked at it since your last change.' : 'Before the founder hears that, somebody who did not make it has to try it.'} ${helper(goal)} ${HOW}${save} ${count}`;
-  if (done) return `War room: ${what} You said it is done. Check that once now: go through each part and look at real evidence (run it, test it, open it). Fix what is missing, and check your choices against memory (recall). ${HOW}`;
+  if (untested) return `War room: ${what} You said it is done, but files were changed after the last check you ran, so nothing has tested them. Run the project's checks and try the result now, fix whatever fails, and run them again until all pass.${unseen ? ` When they pass: ${helper(goal)}` : ''} ${HOW_ALONE}${save} ${count}`;
+  if (unseen) return `War room: ${what} You said it is done. ${asks ? 'No helper has looked at it since your last change.' : 'Before the founder hears that, somebody who did not make it has to try it.'} ${helper(goal)} ${HOW_ALONE}${save} ${count}`;
+  if (done) return `War room: ${what} You said it is done. Check that once now: go through each part and look at real evidence (run it, test it, open it). Fix what is missing, and check your choices against memory (recall). ${HOW_ALONE}`;
   return [
     `War room: ${what} It is not finished yet.`,
     others ? 'No other chat is at work on it now, so there is nobody to wait for: carry on yourself.' : 'Carry on with the next step.',
     ...(open.length ? [closing(open)] : []),
-    `${HOW}${night ? ASLEEP : ''} ${count}`,
+    `${howFor(store)}${night ? ASLEEP : ''} ${count}`,
   ].join(' ');
 }
 
@@ -313,6 +349,13 @@ function recordBackwards(file, bytes) {
   } catch { return []; }
 }
 const parts = (r) => (r.type === 'assistant' && Array.isArray(r.message?.content) ? r.message.content : []);
+
+// How many times in a row it was sent on without having done anything since (row and rowMs: see goesOn in chats.mjs).
+export function inARow(input = {}, { row = 0, rowMs = 0 } = {}) {
+  if (!row) return 0;
+  const step = (r) => Array.isArray(r.message?.content) && r.message.content.some((c) => ['tool_use', 'tool_result'].includes(c.type));
+  return recordBackwards(input.transcript_path, 1e6).some((r) => step(r) && Date.parse(r.timestamp) > rowMs) ? 0 : row;
+}
 
 // What the chat last said: from the hook when it gives it, else from its record.
 export function lastSaid(input = {}) {
@@ -358,7 +401,11 @@ export function workSince(input = {}, goal = {}) {
       if (c.type !== 'tool_use') continue;
       if (c.name === 'Bash' ? isCheck(c.input?.command) : RUNS.test(c.name)) seen.tested = true;
       if (HELPER.test(c.name)) { seen.helped = true; if (/\bPASS\b/.test(c.input?.prompt || '')) seen.checked = true; }
-      if (EDITS.test(c.name) && !/\.(md|txt)$/i.test(String(c.input?.file_path || c.input?.notebook_path || ''))) return { edited: !r.timestamp || Date.parse(r.timestamp) >= from, ...seen };
+      if (EDITS.test(c.name) && !/\.(md|txt)$/i.test(String(c.input?.file_path || c.input?.notebook_path || ''))) {
+        // A change from before the goal began is not this goal's to test.
+        const edited = !r.timestamp || Date.parse(r.timestamp) >= from;
+        return { edited, ...seen, tested: seen.tested || !edited };
+      }
     }
   }
   return { edited: false, ...seen, tested: true };

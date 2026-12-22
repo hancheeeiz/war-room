@@ -192,7 +192,7 @@ const oneLine = (t, n = 90) => String(t || '').replace(/\s+/g, ' ').trim().slice
 const callsItself = (input, event) => (event === 'tool' && /^mcp__.*war-room/.test(String(input.tool_name)) && typeof input.tool_input?.agent === 'string' ? oneLine(input.tool_input.agent, 60) : '');
 
 // What Claude Code or the war room put in, not the founder.
-const notTyped = (prompt) => /^\s*<|\bWar room: /.test(String(prompt || ''));
+export const notTyped = (prompt) => /^\s*<|\bWar room: /.test(String(prompt || ''));
 
 // Called from the hooks. event: start | prompt | tool | stop | broke | end. Returns the chat's record (or null).
 export function seeChat(store, input = {}, event) {
@@ -233,7 +233,7 @@ export function seeChat(store, input = {}, event) {
     // Its context was summed up: what memory showed it may be gone from it (see memoryFor).
     if (event === 'start' && input.source === 'compact') delete c.shown;
     if (doing) { c.doing = doing; c.doingMs = nowMs; }
-    if (event === 'prompt') { c.turns = (c.turns || 0) + 1; if (doing) c.task = doing; }
+    if (event === 'prompt') { c.turns = (c.turns || 0) + 1; delete c.row; if (doing) c.task = doing; }
     if (event === 'stop') c.doing = c.task ? `Finished: ${c.task}`.slice(0, 100) : c.doing;
     // Its last words (input.said, already without secrets: see publicWords) hold until it works again.
     if (event === 'stop' && input.said) c.said = input.said;
@@ -253,12 +253,13 @@ export function seeChat(store, input = {}, event) {
   return rec;
 }
 
-// It meant to stop and was sent on in the same turn.
-export function goesOn(store, id) {
+// It meant to stop and was sent on in the same turn. row: how many times in a row by now, without a step in between (see
+// inARow in carryon.mjs).
+export function goesOn(store, id, row = 0) {
   store.update('chats', (chats) => {
     const c = chats[id];
     if (!c) return;
-    Object.assign(c, { state: 'working', lastMs: Date.now(), ...(c.task && { doing: c.task }) });
+    Object.assign(c, { state: 'working', lastMs: Date.now(), row, rowMs: Date.now(), ...(c.task && { doing: c.task }) });
     delete c.said;
   });
 }

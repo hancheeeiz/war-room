@@ -173,6 +173,8 @@ test('watch pieces: hourly stale alert is deduped; founder answer lands instantl
   assert.match(run(), /No stale tasks|0 stale/, 'second pass must not duplicate the alert');
   const inbox = (await c.call('read_messages', { agent: 'commander' })).json;
   assert.equal(inbox.filter((m) => m.from === 'war-room-watch').length, 1);
+  await c.call('read_messages', { agent: 'commander', close: [inbox.find((m) => m.from === 'war-room-watch').id], reply: 'it is one long task' });
+  assert.match(run(), /No stale tasks|0 stale/, 'the commander knows: not said again an hour later');
   // Founder answer from the CLI: instant decision, question closed, no polling loop anywhere.
   await c.call('ask_founder', { agent: 'w1', question: 'Should the banner be violet or green?', suggested: 'violet' });
   const q = (await c.call('recall', { query: 'banner violet green', kinds: ['question'] })).json[0];

@@ -74,6 +74,15 @@ test('a report wakes the idle commander once; news that needs nothing does not',
   await sleeps(beside(store, CMD, t));
 });
 
+test('that a task is silent takes no call away from the team', async (t) => {
+  const store = room();
+  const day = now().slice(0, 10);
+  set(store, CMD, { teamWake: { day, n: 5, lastMs: Date.now() - 60 * 60e3 } });
+  store.update('messages', (all) => { all.push({ id: all.length + 1, from: 'war-room-watch', to: 'commander', kind: 'conflict', text: 'stale t1 claimed 2026-12-22 08:00', date: now(), open: true }); });
+  assert.match(await beside(store, CMD, t), /stale t1/);
+  assert.equal(store.read('chats')[CMD].teamWake.n, 5);
+});
+
 test('the team is limited, the founder is not', async (t) => {
   const store = room();
   says(store, 'conflict', 'two of us edit the header');

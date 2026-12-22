@@ -41,6 +41,11 @@ export function wakeText(ap) {
 Some time may have passed since you asked (${ap.asked}): first check that it still makes sense (process numbers, files, the branch). If it must change, the changed command needs a new yes; if it is no longer needed, skip it. Then carry on with the work it was holding up, to the end, without waiting for the founder to write.`;
 }
 
+// They said yes while the usage limit lasted, and by the time it was over the yes no longer held.
+export function lateText(ap) {
+  return `War room: the founder said yes to ${ap.id} (${String(ap.action).slice(0, 600)}) while your usage limit lasted. A yes holds ${APPROVAL_TTL_MIN} minutes, so it is over now. If it is still needed, ask again the same way, and say in one line that the first yes ran out during the limit; if not, skip it. Then carry on with the work it was holding up.`;
+}
+
 const isCommander = (store, chat) => store.config().commanderChat === chat.id;
 
 // Can the founder's words reach the commander's chat by themselves? See chatReach; null: there is no commander chat.
@@ -104,7 +109,9 @@ function teamWork(store, chat) {
     if (!got.length) return null;
     // The morning look over the plan rides on the first of these after morningAt: no background commander does it here.
     const morning = cfg.morningRun !== false && before.morning !== day && now().slice(11) >= morningAt(cfg);
-    tries(() => store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].teamWake = { day, n: n + 1, lastMs: Date.now(), morning: morning ? day : before.morning }; }));
+    // War Room's own word that a task is silent does not use up a call the team may need.
+    const team = got.some((m) => m.from !== 'war-room-watch');
+    tries(() => store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].teamWake = { day, n: n + (team ? 1 : 0), lastMs: Date.now(), morning: morning ? day : before.morning }; }));
     return { id: ids(got).join(', '), why: 'the team', text: teamText(got, morning) };
   } };
 }
@@ -170,6 +177,9 @@ export async function waitForYes(store, chat, { words = false, asked = false, no
   const leaves = (change) => store.update('chats', (chats) => { const c = chats[chat.id]; if (c?.waiter === token) { Object.assign(c, change); delete c.waiter; delete c.waiterPid; delete c.waiterMs; if (change) delete c.said; } });
   // It is about to be woken: nobody waits any more, and it counts as at work from now on.
   const starts = () => tries(() => leaves({ state: 'working', lastMs: Date.now() }));
+  // The founder's yes is what a goal at rest on "等你決定" waited for.
+  const goesOn = () => { tries(() => store.update('chats', (chats) => { const g = chats[chat.id]?.goal; if (g?.rest === 'founder') delete g.rest; })); starts(); };
+  let kept = null; // a yes that came while the usage limit lasted
   for (;;) {
     const now_ = store.read('chats')[chat.id];
     if (!alive() || now_?.waiter !== token) return null;
@@ -177,10 +187,23 @@ export async function waitForYes(store, chat, { words = false, asked = false, no
     if (now_.turns > (turns || 0)) { hears = false; look = false; }
     if (look && Date.now() - from >= noteMs) { look = false; hears = !isCommander(store, chat) && note(chat.id)?.status === 'blocked'; }
     const list = store.read('approvals').filter((a) => mine(a, me()) && open(a, clock()));
-    if (!list.length && !listening()) { leaves(); return null; }
+    // A turn begun before a usage limit is over breaks off too, and the yes would be spent on it.
+    const limited = atLimit(now_, clock());
+    if (!list.length && !listening() && !kept) { leaves(); return null; }
     if (Date.now() - beat > BEAT) tries(() => store.update('chats', (chats) => { beat = Date.now(); if (chats[chat.id]?.waiter === token) chats[chat.id].waiterMs = beat; }));
     const yes = list.find((a) => a.status === 'approved');
-    if (yes) {
+    if (limited) kept = yes?.id || kept;
+    else if (kept && !yes) {
+      const over = tries(() => store.update('approvals', (all) => {
+        const a = all.find((x) => x.id === kept);
+        if (!a || a.status !== 'approved' || a.used || a.woke || a.usedItems?.length) return { gone: true };
+        a.woke = true;
+        return { ...a };
+      }));
+      if (over?.gone) kept = null;
+      else if (over) { goesOn(); return lateText(over); }
+    }
+    if (yes && !limited) {
       await nap(settleMs);
       if (!alive()) return null;
       const woken = tries(() => store.update('approvals', (all) => {
@@ -191,7 +214,7 @@ export async function waitForYes(store, chat, { words = false, asked = false, no
       }));
       if (woken) {
         store.log({ agent: 'war-room', event: 'woke_chat', id: woken.id, text: chat.title || chat.name || chat.id });
-        starts();
+        goesOn();
         return wakeText(woken);
       }
     }

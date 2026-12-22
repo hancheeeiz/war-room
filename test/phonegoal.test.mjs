@@ -167,6 +167,80 @@ test('waiting for another chat: only when there is one, and it goes on when that
   assert.equal(rec(store).goal.rest, 'paused', 'waiting again and again uses up its turns too');
 });
 
+test('a chat does not wait for itself, nor for a task nobody takes', () => {
+  const { store } = room('Itself');
+  say('Itself: 改個 logo');
+  take(store);
+  const wait = () => { set(store, CMD, { goal: { ...rec(store).goal, n: 0, rest: undefined } }); return stops(store, '等其他 chat：designer 畫緊') === null; };
+  const task = (id, x) => ({ id, agent: 'designer', title: id, status: 'open', created: now(), ...x });
+  const tasks = (...list) => store.update('tasks', (t) => { t.splice(0, t.length, ...list); });
+  tasks(task('t1'));
+  assert.equal(wait(), false, 'nobody goes by that name');
+  store.update('team', (t) => { t.push({ name: 'designer', role: 'x' }); });
+  assert.equal(wait(), true, 'a worker is started for it');
+  tasks(task('t1', { status: 'reported' }), task('t2', { after: 't1' }));
+  assert.equal(wait(), false, 't2 comes after t1, and only the commander can check t1');
+  tasks(task('t1', { status: 'reported' }), task('t2', { after: 't1', review: true }), task('t3', { after: 't2' }));
+  assert.equal(wait(), true, 'a review starts by itself on a report');
+  tasks(task('t1', { status: 'stuck' }), task('t2', { after: 't1' }), task('t3', { after: 't2' }));
+  assert.equal(wait(), false, 'a stuck one is the founder\'s');
+  tasks(task('t1', { status: 'claimed' }), task('t2', { after: 't1' }));
+  assert.equal(wait(), true);
+  store.update('team', (t) => { t[0].use = 'app'; });
+  tasks(task('t1'));
+  assert.equal(wait(), false, 'only its own app takes it, and that is not there');
+  set(store, B, { name: 'designer', waiterPid: process.pid, waiterMs: Date.now() });
+  assert.equal(wait(), true, 'its chat is woken for it');
+});
+
+test('it waits for others and nobody does anything any more: said once', () => {
+  const { dir, store } = room('Stalled');
+  const lines = () => goalNews().filter((x) => x.project === 'Stalled' && x.kind === 'line');
+  const ago = (id, minutes) => set(store, id, { lastMs: NOON - minutes * 60e3 });
+  set(store, CMD, { goal: { text: 'x', n: 1, since: '2026-12-22 08:00', rest: 'others' }, waiterPid: process.pid, waiterMs: Date.now() });
+  ago(CMD, 60);
+  ago(B, 44);
+  round(NOON);
+  assert.equal(lines().length, 0, 'somebody was at work a moment ago');
+  ago(B, 46);
+  round(new Date(2026, 11, 22, 3, 0).getTime());
+  assert.equal(lines().length, 0, 'not at night');
+  round(NOON);
+  round(NOON);
+  assert.deepEqual(lines().map((x) => [x.text.split('\n')[0], x.chat, x.dir, x.needs]), [['⏳ 【Stalled】「Boss」等緊其他 chat，但已經好一陣冇人做嘢。', CMD, dir, true]]);
+});
+
+test('Claude Code ends a turn after 8 refused stops in a row: the goal is let go before that, and the founder hears it', () => {
+  const { dir, store } = room('Row');
+  const record = path.join(dir, 'record.jsonl');
+  fs.writeFileSync(record, '');
+  const stop = () => spawnSync(process.execPath, [path.join(ROOT, 'bin/war-room.mjs'), 'hook-chat', 'stop'], { cwd: dir, input: JSON.stringify({ session_id: CMD, cwd: dir, transcript_path: record, last_assistant_message: '寫緊' }), encoding: 'utf8', env: { ...process.env, WAR_ROOM_DIR: dir } }).stdout;
+  set(store, CMD, { goal: { text: 'the shop', n: 0, since: now() } });
+  for (let i = 0; i < 4; i += 1) assert.ok(stop());
+  // It did something: the count starts again.
+  fs.appendFileSync(record, `${JSON.stringify({ type: 'assistant', timestamp: new Date(Date.now() + 1).toISOString(), message: { content: [{ type: 'tool_use', name: 'Read', input: {} }] } })}\n`);
+  for (let i = 0; i < 7; i += 1) assert.ok(stop(), `refused ${i + 1}`);
+  assert.equal(stop(), '');
+  assert.deepEqual([rec(store).goal.rest, rec(store).goal.n], ['paused', 11]);
+  assert.deepEqual(news('Row'), ['paused']);
+  // The same for a task it holds.
+  set(store, CMD, { goal: undefined });
+  store.update('tasks', (t) => { t.push({ id: 't1', agent: 'site', title: 'Site', status: 'claimed' }); });
+  set(store, B, { name: 'site' });
+  assert.equal(carryOn(store, rec(store, B), { row: 7 }), null);
+  assert.ok(rec(store, B).carry.gaveUp);
+});
+
+test('a task that a background worker of the same name is doing is not pushed on the chat', () => {
+  const { store } = room('Twice');
+  set(store, B, { name: 'site' });
+  store.update('tasks', (t) => { t.push({ id: 't1', agent: 'site', title: 'Site', status: 'claimed', run: 'r1' }); });
+  store.update('runs', (r) => { r.push({ id: 'r1', name: 'site', pid: process.pid }); });
+  assert.equal(carryOn(store, rec(store, B)), null);
+  store.update('runs', (r) => { r[0].pid = 999999999; });
+  assert.match(carryOn(store, rec(store, B)), /you still hold t1/, 'that one has ended');
+});
+
 test('⏹: the goal ends; a chat at work is told once, one that lies still is not called', () => {
   const { dir, store } = room('Stop');
   const working = () => overview().find((r) => r.name === 'Stop').project.working.map((c) => [c.id, c.stop]);
@@ -273,6 +347,12 @@ test('nobody picks it up: said once after 45 minutes, not at night, not when som
   set(store, CMD, { goal: { ...rec(store).goal, rest: undefined } });
   round(NOON);
   assert.match(lines()[1], /「Boss」收咗你講嗰樣，但好似停咗，未覆你：「改個 footer」/);
+  // One that listens has it too: nothing wakes it for that again.
+  store.update('messages', (all) => { delete all.at(-1).chased; });
+  set(store, CMD, { waiterPid: process.pid, waiterMs: Date.now() });
+  chase(NOON);
+  assert.ok(store.read('messages').at(-1).chased);
+  set(store, CMD, { waiterPid: undefined, waiterMs: undefined });
 
   // An answer a sleeping chat has not received.
   founderSays(store, '綠色', { to: B, answer: true, asked: 'Which colour?' });

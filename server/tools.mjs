@@ -91,7 +91,7 @@ export function retireRequest(store, command, note) {
   });
 }
 
-export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about, standing, perDay, items }) {
+export function requestApproval(store, { agent, action, why, command, type = 'action', memoryId, about, standing, perDay, items, session }) {
   // A standing yes covers a whole kind of action from now on; its words come from the plugin, not from the chat.
   let extra = {};
   if (standing) {
@@ -108,7 +108,7 @@ export function requestApproval(store, { agent, action, why, command, type = 'ac
     const open = approvals.find((x) => x.status === 'pending' && ((x.command && x.command === command) || (memoryId && x.memoryId === memoryId) || (extra.kind && x.type === 'standing' && x.kind === extra.kind)));
     // The same ask again is the same request, counted: the founder sees one item, not a pile.
     if (open) { open.times = (open.times || 1) + 1; open.lastAsked = now(); return open; }
-    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, about: about ? String(about).slice(0, 300) : undefined, ...(items?.length && { items: items.slice(0, 200) }), status: 'pending', asked: now(), askedMs: Date.now() };
+    const ap = { id: nextId(approvals, 'a'), type, ...extra, agent, action, why, command, memoryId, about: about ? String(about).slice(0, 300) : undefined, ...(items?.length && { items: items.slice(0, 200) }), ...(session && { session: String(session).slice(0, 80) }), status: 'pending', asked: now(), askedMs: Date.now() };
     approvals.push(ap);
     store.log({ agent, event: 'approval_requested', id: ap.id, text: action });
     return ap;

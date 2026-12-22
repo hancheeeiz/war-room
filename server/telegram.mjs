@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { goalNews, isNight, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
-import { shortAsk } from './explain.mjs';
+import { shortAsk, shortWhat } from './explain.mjs';
 import { pickProject } from './talk.mjs';
 
 const POLL_SECONDS = 25;
@@ -48,18 +48,33 @@ export async function api(token, method, body = {}) {
 // Never answered from Telegram: whoever holds the phone or the chat must not be able to do these.
 const AT_THE_COMPUTER = /^(money|passwords or keys|switching off|approving, answering|pressing a button|changing an agent|changing what a team member)/;
 
+const LIST_ITEMS = 3; // a delete of more than this is opened from the list before it can be allowed
+// A long path keeps its start and its end, so a message is never cut off with something unseen in it.
+const nameOf = (x) => { const s = String(x.show || x.path); return `${s.length > 90 ? `${s.slice(0, 40)}…${s.slice(-48)}` : s}${x.size ? ` (${x.size})` : ''}`; };
+const BLIND = '⚠️ 睇唔到刪乜。想睇清楚：手機頁撳「睇指令」。唔肯定就唔准。';
+
 export function askMessage(room, ap, reason, key) {
   const items = ap.items || [];
-  const names = items.slice(0, MAX_ITEMS).map((x) => x.show || x.path);
-  const lines = [`【${room.name}】${ap.who}`, ap.kind === 'rule' ? `新規矩：${ap.title}` : shortAsk(reason, names)];
+  const lines = [`【${room.name}】${ap.who}`];
+  if (ap.kind === 'rule') lines.push(`新規矩：${ap.title}`);
+  else if (items.length) lines.push(`${shortWhat(reason)}（${items.length} 樣，會先留副本）：`, ...items.slice(0, MAX_ITEMS).map((x) => `• ${nameOf(x)}`));
+  else lines.push(shortAsk(reason));
   if (ap.says) lines.push(String(ap.says).slice(0, 120));
   // A delete whose targets cannot be listed must not be approved on the title alone.
-  if (/^deleting data/.test(reason) && !items.length) lines.push('⚠️ 睇唔到刪乜。想睇清楚：手機頁撳「睇指令」。唔肯定就唔准。');
-  let buttons = [{ text: '✅ 准', callback_data: `y:${key}` }, { text: '❌ 唔准', callback_data: `n:${key}` }];
-  if (AT_THE_COMPUTER.test(reason)) { lines.push('呢類唔可以喺 Telegram 批，返電腦批。'); buttons = [buttons[1]]; }
-  else if (items.length > MAX_ITEMS) { lines.push(`共 ${items.length} 樣，太多睇唔晒。想准就喺手機頁揀。`); buttons = [buttons[1]]; }
-  return { text: lines.join('\n'), reply_markup: { inline_keyboard: [buttons] } };
+  if (/^deleting data/.test(reason) && !items.length) lines.push(BLIND);
+  const yes = { text: items.length > 1 ? '✅ 全部准' : '✅ 准', callback_data: `y:${key}` };
+  const no = { text: '❌ 唔准', callback_data: `n:${key}` };
+  const pick = [{ text: '☑️ 逐樣揀', callback_data: `pick:${key}:0` }];
+  if (AT_THE_COMPUTER.test(reason)) { lines.push('🔒 呢類唔可以喺 Telegram 批，返電腦批。'); return { text: lines.join('\n'), reply_markup: { inline_keyboard: [[no]] } }; }
+  // Too many to show at once: only what was shown and ticked can be allowed.
+  if (items.length > MAX_ITEMS) { lines.push(`…仲有 ${items.length - MAX_ITEMS} 樣。撳「逐樣揀」睇晒同揀。`); return { text: lines.join('\n'), reply_markup: { inline_keyboard: [pick, [no]] } }; }
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: items.length > 1 ? [[yes, no], pick] : [[yes, no]] } };
 }
+
+// The buttons that stay under the typing box, so nothing has to be typed or remembered.
+const KEYS = { list: '📋 等我批', status: '👀 做緊乜', today: '☀️ 今日', mode: '🔔 提醒' };
+const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」';
+const KEYBOARD = { keyboard: [[{ text: KEYS.list }, { text: KEYS.status }], [{ text: KEYS.today }, { text: KEYS.mode }]], resize_keyboard: true, is_persistent: true };
 
 // The reason the guard gave, from the stored request ("reason: command").
 const reasonOf = (dir, id) => String(read(path.join(dir, '.warroom', 'approvals.json'), []).find((a) => a.id === id)?.action || '').split(': ')[0];
@@ -244,6 +259,133 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
   // Turning everything down is always safe: nothing runs because of it. One button, so it is never by accident.
   const CLEAR = /^(清|清舊|清空|clear)$|(remove|clear|delete)\b.*\b(wait|waiting|pending|old)|清.*(舊|等緊|請求)/i;
 
+  // ── Choosing: the list of everything waiting, and the items inside one delete ──
+  // What is ticked belongs to one message, so an older copy of the list never acts on ticks it does not show.
+  const PAGE = 8;
+  const keyOf = (dir, ap) => crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
+  const allAsks = () => overview().flatMap((r) => r.approvals.map((ap) => ({ ...ap, dir: ap.dir || r.dir, room: r.name })))
+    .map((ap) => ({ ...ap, key: keyOf(ap.dir, ap), reason: reasonOf(ap.dir, ap.id) }))
+    .sort((a, b) => (a.kind === 'rule') - (b.kind === 'rule') || (a.askedMs || 0) - (b.askedMs || 0));
+  const findAsk = (key) => {
+    const old = load().sent[key];
+    return allAsks().find((a) => a.key === key || (old && a.dir === old.dir && a.id === old.id));
+  };
+  const locked = (ap) => AT_THE_COMPUTER.test(ap.reason);
+  const ticks = (id) => load().ticks?.[id] || [];
+  const setTicks = (id, list) => {
+    const all = { ...load().ticks };
+    delete all[id];
+    if (list.length) all[id] = list;
+    write(stateFile(), { ...load(), ticks: Object.fromEntries(Object.entries(all).slice(-40)) });
+  };
+  const rowsOf = (list, n) => list.reduce((rows, b, i) => { if (i % n) rows.at(-1).push(b); else rows.push([b]); return rows; }, []);
+  const since = (ms) => { const m = Math.max(1, Math.round((clock() - ms) / 60e3)); return m < 60 ? `${m} 分鐘` : m < 1440 ? `${Math.round(m / 60)} 個鐘` : `${Math.round(m / 1440)} 日`; };
+
+  // Everything waiting, numbered; tap numbers to tick, then one button for all the ticked ones.
+  function listView(messageId, note = '') {
+    const all = allAsks();
+    const shown = all.slice(0, PAGE);
+    if (!shown.length) return { text: [note, '👍 冇嘢等你批。'].filter(Boolean).join('\n\n'), reply_markup: { inline_keyboard: [[{ text: '🔄 再睇', callback_data: 'list' }]] } };
+    const on = ticks(messageId).filter((k) => shown.some((a) => a.key === k));
+    const lines = shown.map((a, i) => {
+      const items = a.items || [];
+      const what = a.kind === 'rule' ? `新規矩：${String(a.title).slice(0, 200)}` : `${shortWhat(a.reason)}${items.length ? `：${items.slice(0, LIST_ITEMS).map(nameOf).join('、')}${items.length > LIST_ITEMS ? ` …共 ${items.length} 樣（撳「逐樣揀」先准得）` : ''}` : ''}`;
+      return [`${on.includes(a.key) ? '☑️' : '▫️'} ${i + 1}. 【${a.room}】${what}`, `     ${String(a.who || '').slice(0, 40)}${a.askedMs ? ` · 等咗 ${since(a.askedMs)}` : ''}`, a.says ? `     ${String(a.says).slice(0, 100)}` : null,
+        /^deleting data/.test(a.reason) && !items.length ? `     ${BLIND}` : null, locked(a) ? '     🔒 要返電腦批（呢度只可以唔准）' : null].filter(Boolean).join('\n');
+    });
+    const tick = shown.map((a, i) => ({ text: `${on.includes(a.key) ? '☑️' : '▫️'} ${i + 1}`, callback_data: `t:${a.key}` }));
+    const picks = shown.map((a, i) => ({ a, i })).filter(({ a }) => (a.items?.length || 0) > 1 && !locked(a)).map(({ a, i }) => ({ text: `🔍 ${i + 1} 逐樣揀`, callback_data: `open:${a.key}` }));
+    const act = on.length ? [[{ text: `✅ 准 ${on.length} 樣`, callback_data: 'ly' }, { text: `❌ 唔准 ${on.length} 樣`, callback_data: 'ln' }]] : [];
+    const every = { text: on.length === shown.length ? '▫️ 全部唔揀' : '☑️ 揀晒', callback_data: on.length === shown.length ? 'none' : `all:${crypto.createHash('sha256').update(shown.map((a) => a.key).join()).digest('hex').slice(0, 10)}` };
+    return {
+      text: [note, `📋 有 ${all.length} 樣等你${all.length > PAGE ? `（呢度係最耐嗰 ${PAGE} 樣）` : ''}。撳數字揀，再撳准定唔准：`, ...lines].filter(Boolean).join('\n\n'),
+      reply_markup: { inline_keyboard: [...rowsOf(tick, 4), ...rowsOf(picks, 2), ...act, [every, { text: '🔄 更新', callback_data: 'list' }]] },
+    };
+  }
+
+  // The items of one delete, a page at a time. The mark in each button ties it to this exact list of items.
+  const markOf = (ap) => crypto.createHash('sha256').update((ap.items || []).map((x) => x.path).join('\n')).digest('hex').slice(0, 8);
+  function pickView(messageId, ap, page, note = '') {
+    const items = ap.items || [];
+    const pages = Math.max(1, Math.ceil(items.length / PAGE));
+    const p = Math.min(Math.max(0, Number(page) || 0), pages - 1);
+    const on = ticks(messageId).filter((x) => items.some((i) => i.path === x));
+    const mark = markOf(ap);
+    const here = items.slice(p * PAGE, p * PAGE + PAGE).map((x, n) => ({ x, i: p * PAGE + n }));
+    const nav = pages > 1 ? [[p > 0 ? { text: '◀️ 上頁', callback_data: `pick:${ap.key}:${p - 1}` } : null, p < pages - 1 ? { text: '下頁 ▶️', callback_data: `pick:${ap.key}:${p + 1}` } : null].filter(Boolean)] : [];
+    return {
+      text: [note, `【${ap.room}】${ap.who || ''}\n${shortWhat(ap.reason)}：揀邊樣可以刪（會先留副本）${pages > 1 ? `　第 ${p + 1}/${pages} 頁` : ''}`,
+        here.map(({ x, i }) => `${on.includes(x.path) ? '☑️' : '▫️'} ${i + 1}. ${nameOf(x)}`).join('\n'),
+        on.length ? `揀咗 ${on.length} 樣：${on.map((o) => items.findIndex((x) => x.path === o) + 1).sort((a, b) => a - b).join('、')}。其他唔會刪。` : null].filter(Boolean).join('\n\n'),
+      reply_markup: { inline_keyboard: [
+        ...rowsOf(here.map(({ x, i }) => ({ text: `${on.includes(x.path) ? '☑️' : '▫️'} ${i + 1}`, callback_data: `it:${ap.key}:${mark}:${i}` })), 4), ...nav,
+        [...(on.length ? [{ text: `✅ 淨係准呢 ${on.length} 樣`, callback_data: `ok:${ap.key}:${mark}` }] : []), { text: '❌ 全部唔准', callback_data: `n:${ap.key}` }],
+        [{ text: '⬅️ 返回', callback_data: `back:${ap.key}` }],
+      ] },
+    };
+  }
+  const modeView = () => ({
+    text: `🔔 提醒模式\n${modeText()}`,
+    reply_markup: { inline_keyboard: [['auto', '自動'], ['away', '出門：即刻話我知'], ['laptop', '喺電腦前：15 分鐘先提']].map(([m, label]) => [{ text: `${mode() === m ? '✅ ' : ''}${label}`, callback_data: `mode:${m}` }]) },
+  });
+  const statusView = () => ({ text: status(), reply_markup: { inline_keyboard: [[{ text: '🔄 更新', callback_data: 'status' }]] } });
+
+  // Returns the new look of the message for a button of the views above, or null for the other buttons.
+  function press(id, data) {
+    const [act, key, a, b] = data.split(':');
+    if (act === 'list') return listView(id);
+    if (act === 'status') return statusView();
+    if (act === 'mode') { if (['auto', 'away', 'laptop'].includes(key)) write(stateFile(), { ...load(), mode: key }); return modeView(); }
+    if (act === 'none') { setTicks(id, []); return listView(id); }
+    if (act === 'all') {
+      const shown = allAsks().slice(0, PAGE).map((x) => x.key);
+      // Something came in since this list was drawn: show it first, tick nothing unseen.
+      if (crypto.createHash('sha256').update(shown.join()).digest('hex').slice(0, 10) !== key) return listView(id, '清單啱啱變咗，睇多次先。');
+      setTicks(id, shown);
+      return listView(id);
+    }
+    if (act === 't') {
+      if (!allAsks().some((x) => x.key === key)) return listView(id, '嗰樣已經處理咗或者過期。');
+      const on = ticks(id);
+      setTicks(id, on.includes(key) ? on.filter((k) => k !== key) : [...on, key]);
+      return listView(id);
+    }
+    if (act === 'ly' || act === 'ln') {
+      const yes = act === 'ly';
+      let done = 0;
+      const notes = [];
+      for (const k of ticks(id)) {
+        const ap = allAsks().find((x) => x.key === k);
+        if (!ap) { notes.push('有一樣已經處理咗或者過期。'); continue; }
+        const name = `【${ap.room}】${ap.kind === 'rule' ? '新規矩' : shortWhat(ap.reason)}`;
+        if (yes && locked(ap)) { notes.push(`🔒 ${name} 要返電腦批。`); continue; }
+        if (yes && (ap.items?.length || 0) > LIST_ITEMS) { notes.push(`${name} 太多樣，要「逐樣揀」。`); continue; }
+        try { decide({ dir: ap.dir, id: ap.id, yes }); done += 1; } catch (e) { notes.push(`${name}：${e.message}`); }
+      }
+      setTicks(id, []);
+      return listView(id, [done ? `${yes ? '✅ 准咗' : '❌ 拒絕咗'} ${done} 樣。` : null, ...notes].filter(Boolean).join('\n') || '你未揀。');
+    }
+    if (!['pick', 'it', 'ok', 'back'].includes(act)) return null;
+    const ap = findAsk(key);
+    if (!ap) { setTicks(id, []); return { text: '呢個請求已經處理咗或者過期。' }; }
+    if (act === 'back') { setTicks(id, []); return askMessage({ name: ap.room }, ap, ap.reason, ap.key); }
+    if (locked(ap) || !ap.items?.length) return askMessage({ name: ap.room }, ap, ap.reason, ap.key);
+    if (act === 'pick') return pickView(id, ap, a);
+    if (a !== markOf(ap)) { setTicks(id, []); return pickView(id, ap, 0, '清單啱啱變咗，請再揀。'); }
+    if (act === 'it') {
+      const item = ap.items[Number(b)];
+      if (!item) return pickView(id, ap, 0);
+      const on = ticks(id);
+      setTicks(id, on.includes(item.path) ? on.filter((x) => x !== item.path) : [...on, item.path]);
+      return pickView(id, ap, Math.floor(Number(b) / PAGE));
+    }
+    const chosen = ticks(id).filter((x) => ap.items.some((i) => i.path === x));
+    if (!chosen.length) return pickView(id, ap, 0, '你未揀。');
+    decide({ dir: ap.dir, id: ap.id, yes: true, items: chosen });
+    setTicks(id, []);
+    return { text: `【${ap.room}】✅ 淨係准刪呢 ${chosen.length} 樣：\n${ap.items.filter((x) => chosen.includes(x.path)).map((x) => `• ${nameOf(x)}`).join('\n')}\n\n其他唔會刪。個 chat 會自己繼續（部 Mac 同 Claude 要開住）。` };
+  }
+
   async function handle(cfg, update) {
     const q = update.callback_query;
     const msg = q ? q.message : update.message;
@@ -251,8 +393,22 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     // Only the founder, in their own private chat with the bot.
     if (!msg || String(from?.id) !== String(cfg.chatId) || String(msg.chat?.id) !== String(cfg.chatId)) return;
     if (q) {
+      const show = (view) => api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, ...view, text: view.text.slice(0, 4000) }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
       const [yn, key] = String(q.data || '').split(':');
-      const target = load().sent[key];
+      if (yn === 'open') { // from the list: the request gets a message of its own to choose in
+        const ap = findAsk(key);
+        await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
+        if (!ap) return void await show(listView(msg.message_id, '嗰樣已經處理咗或者過期。'));
+        const view = pickView(0, ap, 0);
+        return void await send(cfg, view.text, { reply_markup: view.reply_markup });
+      }
+      let view = null;
+      try { view = press(msg.message_id, String(q.data || '')); } catch (e) { view = { text: `${msg.text || ''}\n\n${e.message}` }; }
+      if (view) {
+        await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
+        return void await show(view);
+      }
+      const target = load().sent[key] || findAsk(key);
       let result = '呢個請求搵唔到。';
       if (yn === 'rule') {
         const pending = load().rules?.[key];
@@ -275,7 +431,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
           // Checked again here: a button is only data, and the same limits hold however it arrives.
           if (yes && (AT_THE_COMPUTER.test(reasonOf(ap.dir, ap.id)) || (ap.items?.length || 0) > MAX_ITEMS)) throw new Error('呢個唔可以喺 Telegram 批');
           decide({ dir: ap.dir, id: ap.id, yes });
-          result = yes ? '✅ 已批。如果個 chat 停咗，同佢講聲「繼續」。' : '❌ 已拒絕。';
+          result = yes ? '✅ 已批。個 chat 會自己繼續（部 Mac 同 Claude 要開住）。' : '❌ 已拒絕。';
         } catch (e) { result = e.message; }
       }
       await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
@@ -298,10 +454,18 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       const mode_ = /away|出門|唔喺度/.test(text) ? 'away' : /laptop|電腦|返工/.test(text) ? 'laptop' : 'auto';
       write(stateFile(), { ...load(), mode: mode_ });
       await send(cfg, `好。提醒模式：${modeText()}`);
+    } else if (text === KEYS.list || text === '/list' || /^(等我批|批|有咩要批)$/.test(text)) {
+      const view = listView(0);
+      await send(cfg, view.text, { reply_markup: view.reply_markup });
+    } else if (text === KEYS.mode) {
+      const view = modeView();
+      await send(cfg, view.text, { reply_markup: view.reply_markup });
+    } else if (text === KEYS.status || text === '/status' || text === '狀態') {
+      const view = statusView();
+      await send(cfg, view.text, { reply_markup: view.reply_markup });
     } else if (text === '/rule' || text === '規矩') await send(cfg, '咁打：規矩：你想所有 chat 跟嘅嘢');
-    else if (text === '/today' || text === '今日') await send(cfg, today());
-    else if (text === '/start') await send(cfg, '接通咗。有嘢要批我會傳俾你。打「出門」「喺電腦前」「自動」轉提醒模式，打「今日」睇重點，「狀態」睇邊個做緊乜，「清」清走舊請求，「規矩：…」加規矩，其他字直接交俾項目。');
-    else if (text === '/status' || text === '狀態') await send(cfg, status());
+    else if (text === '/today' || text === '今日' || text === KEYS.today) await send(cfg, today());
+    else if (text === '/start') await send(cfg, WELCOME, { reply_markup: KEYBOARD });
     else if (CLEAR.test(text) || text === '/clear') {
       const n = waiting().length;
       const rules = waiting().filter((w) => w.kind === 'rule').length;
@@ -335,7 +499,10 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
   async function menu() {
     const cfg = telegramConfig();
     if (!cfg) return;
-    await api(cfg.token, 'setMyCommands', { commands: [{ command: 'today', description: '今日重點' }, { command: 'status', description: '邊個 chat 做緊乜' }, { command: 'clear', description: '清走舊請求' }, { command: 'rule', description: '加一條規矩' }, { command: 'away', description: '出門：即時提我' }, { command: 'laptop', description: '喺電腦前：擺咗 15 分鐘先提' }, { command: 'auto', description: '自動判斷' }] }).catch((e) => console.error(e.message));
+    await api(cfg.token, 'setMyCommands', { commands: [{ command: 'list', description: '等我批：揀邊樣准' }, { command: 'today', description: '今日重點' }, { command: 'status', description: '邊個 chat 做緊乜' }, { command: 'clear', description: '清走舊請求' }, { command: 'rule', description: '加一條規矩' }, { command: 'away', description: '出門：即時提我' }, { command: 'laptop', description: '喺電腦前：擺咗 15 分鐘先提' }, { command: 'auto', description: '自動判斷' }] }).catch((e) => console.error(e.message));
+    // The buttons only appear with a message, so that message is sent once.
+    if (load().keyboard === 1) return;
+    try { await send(cfg, WELCOME, { reply_markup: KEYBOARD, disable_notification: isNight(clock()) }); write(stateFile(), { ...load(), keyboard: 1 }); } catch (e) { console.error(e.message); }
   }
   async function run() {
     await menu();

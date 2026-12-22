@@ -63,6 +63,45 @@ test('an unused import starts nothing; using it asks', () => {
   ]) assert.ok(why(c, dir), c);
 });
 
+test('Python that only reads from git goes ahead; anything that could do more asks', () => {
+  const { dir } = repo();
+  const py = (body, tag = "'E'") => `cd src && python3 - <<${tag}\nimport json,subprocess,glob\n${body}\nE`;
+  for (const body of [
+    // the founder's screenshot, 2026-12-22
+    "def load(ref):\n    o={}\n    for f in ['F_E','D_C','B_A','S_SS']:\n        d=json.loads(subprocess.run(['git','show',f'{ref}:scripts/data/side_quests_{f}.json'],capture_output=True,text=True).stdout); d=d if isinstance(d,list) else list(d.values())[0]\n        for q in d:o[q['id']]=q\n    return o\na=load('HEAD~1');b=load('HEAD')\nnew=[q for i,q in b.items() if i not in a]",
+    "old=json.loads(subprocess.check_output(['git','show',f'HEAD:scripts/data/{f}.json']))",
+    'print(subprocess.run(["git", "diff", "--stat", base], cwd="/a/b", stdout=subprocess.PIPE, check=True))',
+    "subprocess.run(['git','log','-n','5','--oneline'], text=True, timeout=10)",
+  ]) assert.equal(why(py(body), dir), null, body);
+  for (const body of [
+    "subprocess.run(['git','push','origin','main'])",
+    "subprocess.run(['git','show','HEAD:a']); subprocess.run(['curl','x'])",
+    "subprocess.run(['git','show','HEAD:a']); os.system('x')",
+    "subprocess.run(['git','show',f'{os.system(\"x\")}'])",
+    "subprocess.run(['git','show',__import__('os').system('x')])",
+    "subprocess.run(['git',cmd,'a'])",
+    "subprocess.run([git,'show','a'])",
+    "subprocess.run(['git','-c','core.pager=x','show'])",
+    "subprocess.run(['git','grep','-Ox','a'])",
+    "subprocess.run(['git','diff','--ext-diff'])",
+    "subprocess.run(['git','log','--output=/a/b'])",
+    "subprocess.run(['git','show','HEAD:.env'])",
+    "subprocess.run('git show a; x', shell=True)",
+    "subprocess.run(['git','show','a'], shell=True)",
+    "subprocess.run(['git','show','a'], executable='/tmp/x')",
+    "subprocess.run(['git','show','a'], env=e)",
+    "os.environ['PATH']='/tmp/x'\nsubprocess.run(['git','show','a'])",
+    "os.environ['GIT_EXTERNAL_DIFF']='x'\nsubprocess.run(['git','diff'])",
+    "subprocess.run=other\nsubprocess.run(['git','show','a'])",
+    "r=subprocess\nr.run(['x'])\nsubprocess.run(['git','show','a'])",
+    "subprocess.Popen(['git','show','a'])",
+    "subprocess.run(['git','show','a'\n]+['x'])",
+  ]) assert.ok(why(py(body), dir), body);
+  assert.ok(why(`GIT_EXTERNAL_DIFF=/tmp/x ${py("subprocess.run(['git','diff'])").replace('cd src && ', '')}`, dir));
+  assert.ok(why(py("subprocess.run(['git','show','$(python3 -c \"import subprocess\")'])", 'E'), dir));
+  assert.ok(why(`${py("subprocess.run(['git','show','a'])")}\nfirebase deploy`, dir), 'the rest of the command is still judged');
+});
+
 test('a temp folder behind a plain name is a temp folder; anything less plain asks', () => {
   const { dir } = repo();
   assert.equal(why('cd src; S=/private/tmp/claude/s/scratchpad; cat $S/h.log; rm -rf $S/pin2; ls $S/pin2', dir), null);

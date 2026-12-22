@@ -894,6 +894,23 @@ If macOS asks to let it use your project folder, choose Allow.`);
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
     break;
   }
+  case 'hook-wake': {
+    // Beside a chat that has stopped: wait for the founder's answer to what it asked, then wake it (exit code 2).
+    // Members the war room started itself are restarted by the approval instead.
+    if (process.env.WAR_ROOM_AGENT) break;
+    try {
+      const input = hookInput();
+      const room = roomFor(input, store);
+      const id = String(input.session_id || '');
+      const chat = room.exists() && room.read('chats')[id];
+      if (!chat) break;
+      const { waitForYes } = await import('../server/wake.mjs');
+      const parent = process.ppid;
+      const text = await waitForYes(room, { ...chat, id }, { alive: () => process.ppid === parent });
+      if (text) { process.stderr.write(text); process.exitCode = 2; }
+    } catch {}
+    break;
+  }
   case 'hook-chat': {
     // Every message, finished turn and closed chat: keep the page's list of real chats current, and hand each chat
     // what was sent to it through the war room. Never blocks the chat when something here fails.

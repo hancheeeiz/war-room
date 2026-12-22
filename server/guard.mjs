@@ -1,7 +1,7 @@
 // The guard: which tool calls need the founder's yes, including what a script would run. It only ever adds a
 // question; it cannot see everything (a program can build a command at run time), so what a chat is allowed to do
 // (war-room access) is the stronger limit.
-import { branchPushOnly, dropSearchWords, dropUnusedImport, fillPlainNames, undoable } from './calm.mjs';
+import { branchPushOnly, dropGitReads, dropSearchWords, dropUnusedImport, fillPlainNames, undoable } from './calm.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -122,7 +122,7 @@ const DOING = new Set(['git push', 'deploy', 'publishing', 'sending messages for
 const applies = (command, why, re, roots = []) => {
   if (re && DOING.has(why) && !re.test(dropSearchWords(command))) return false;
   if (why === 'git push') return !branchPushOnly(command, roots[0]);
-  if (why === 'running hidden commands from typed code' && re) return re.test(dropUnusedImport(command));
+  if (why === 'running hidden commands from typed code' && re) return re.test(dropUnusedImport(dropGitReads(command)));
   if (why.startsWith('approving, answering')) return !isReadOnly(command);
   if (why === "switching off or changing the safety guard" && isReadOnly(command) && !/settings/.test(command)) return false;
   if (why === 'switching off or changing the safety guard') return GUARD_FILES.test(command.replace(WAR_ROOM_CLI, 'war-room.mjs'));
@@ -293,7 +293,7 @@ export function runGuard(input, { store, notify = () => {} }) {
     const ok = consumeApproval(store, command, items);
     if (ok) { keepCopy(); return decision('allow', `War room: founder approved ${ok.id}${ok.chosen ? ' for these items' : ' for this exact command'} at ${ok.decided}.`); }
     if (process.env.WAR_ROOM_AGENT || store.config().approveIn === 'page') {
-      const ap = requestApproval(store, { agent: who, action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description, items });
+      const ap = requestApproval(store, { agent: who, action: `${reason}: ${command}`, why: 'Asked by the guard before running it.', command, about: input.tool_input.description, items, session: input.session_id });
       notify(store, `Approval needed: ${ap.id} ${reason}`);
       // Once per request, a line to the founder's phone (if they turned push on): the project and the kind of thing.
       if (!ap.pushed) { try { store.update('approvals', (list) => { const x = list.find((y) => y.id === ap.id); if (x) x.pushed = true; }); pushFounder(`${store.config().project || 'A war room'}: ${reason.split(' (inside')[0]} waits for you`); } catch {} }
@@ -309,7 +309,7 @@ export function runGuard(input, { store, notify = () => {} }) {
         }
         if (now_ && now_.status !== 'pending' && now_.status !== 'approved') return decision('deny', `War room: the founder said no to ${ap.id}${now_.note ? ` (${String(now_.note).slice(0, 200)})` : ''}. Do not try the same thing another way; tell the founder what you could not do.`);
       }
-      return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page${items ? ', with the list of what would go, so the founder may tick only some' : ''}. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved${items ? ' (or, if it says only some items were approved, delete only those)' : ''}.`);
+      return decision('deny', `War room: ${reason} needs the founder's yes. Request ${ap.id} is on the war-room page${items ? ', with the list of what would go, so the founder may tick only some' : ''}. Do other work; call check_approval with id ${ap.id} and run the exact same command again once it says approved${items ? ' (or, if it says only some items were approved, delete only those)' : ''}. With nothing else left to do, end your turn: you are woken when the founder says yes.`);
     }
     retireRequest(store, command, 'asked in the chat instead');
   }

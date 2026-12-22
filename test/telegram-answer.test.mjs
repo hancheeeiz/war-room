@@ -397,6 +397,32 @@ test('a turn that broke off is not told as finished', async (t) => {
   assert.equal(p.messages.length, n);
 });
 
+test('a reply to anything a project wrote goes to that project, and a command stays a command', async (t) => {
+  let at = new Date(2026, 11, 22, 12, 0).getTime();
+  const working = [{ id: A, title: 'Builder', doing: 'x' }];
+  const rooms = ['Blog', 'Shop'].map((name) => ({ dir: `/${name}`, name, approvals: [], waiting: [], project: { working: name === 'Shop' ? working : [] } }));
+  const thread = [{ id: 1, kind: 'reply', project: 'Blog', text: 'old' }];
+  const p = await phone(t, { clock: () => at, overview: () => rooms, news: () => thread });
+  const heardBy = async (m, text) => { p.said.length = 0; await p.write(text, m); return p.said.map(([name, words, how]) => [name, words, how.re]); };
+  await p.write('blog 寫篇文');
+  thread.push({ id: 2, kind: 'reply', project: 'Shop', text: '做完咗：付款頁' });
+  addGoalNews({ kind: 'done', dir: '/Shop', chat: B, title: 'Pay', project: 'Shop', goal: '付款', at });
+  tell('💡 【Shop】有個新做法。\n睇下', { project: 'Shop', at });
+  at += 5 * 60e3;
+  await p.round();
+  working.length = 0;
+  at += 60e3;
+  await p.round();
+  for (const [word, re] of [['做完咗：付款頁', '【Shop】做完咗：付款頁'], ['🎉', '🎉 【Shop】Pay 做完咗'], ['💡', '💡 【Shop】有個新做法。'], ['✅', '✅ 【Shop】Builder 停咗']]) assert.deepEqual(await heardBy(p.find(word), '改大隻字'), [['Shop', '改大隻字', re]], word);
+  // One from before this was written down, or too long ago: its first words say whose it is. Not when it is about several.
+  assert.deepEqual(await heardBy({ id: 5, text: '✅ 【Shop】Old 停咗\n佢話：好' }, '再改'), [['Shop', '再改', '✅ 【Shop】Old 停咗']]);
+  assert.deepEqual((await heardBy({ id: 5, text: '【Shop】1 個\n\n【Blog】2 個' }, 'blog 再改')).map(([n]) => n), ['Blog']);
+  const m = p.find('🎉');
+  assert.deepEqual(await heardBy(m, '規矩：用中文'), []);
+  assert.deepEqual(p.last().markup.inline_keyboard[0].map((b) => b.text), ['淨係 Shop', '所有項目']);
+  for (const word of ['今日', '清', '記憶 付款', '出門', '狀態']) assert.deepEqual(await heardBy(m, word), [], word);
+});
+
 test('a chat that gave up is told once, not also as stopped', async (t) => {
   let at = new Date(2026, 11, 22, 12, 0).getTime();
   const working = [{ id: A, title: 'Builder', doing: 'x' }];

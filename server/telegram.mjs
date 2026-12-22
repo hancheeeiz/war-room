@@ -384,11 +384,24 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     return settled(cfg, w, msg.message_id, msg.text || textOf(w), `✓ ${w.kind === 'goal' ? `你揀咗：${CHOICE[act]}` : act === 'stop' ? '你叫佢停' : `你答：${w.suggested === '繼續' ? '繼續' : '照建議'}`}\n${line}`);
   }
 
+  // What a project wrote: a reply to it is for that project, not for the one they spoke of last.
+  const of = (project, text) => ({ project, about: String(text).split('\n')[0] });
+  // What the message they reply to was about. When that was not kept, its own words say whose it is: 【X】, and no other.
+  function repliesTo(msg) {
+    const m = msg.reply_to_message;
+    const to = load().replyTo?.[m?.message_id];
+    const names = new Set(to ? [] : [...String(m?.text || m?.caption || '').matchAll(/【([^】]+)】/g)].map((x) => x[1]));
+    const [name] = names;
+    return to || (names.size === 1 && projects().some((p) => p.name === name) ? of(name, m.text || m.caption) : undefined);
+  }
+
   // What the founder writes as a reply to a question goes to whoever asked it, and to nobody else. Returns false when it
   // is not such a reply.
   async function answerReply(cfg, msg, text, came) {
-    const to = load().replyTo?.[msg.reply_to_message?.message_id];
+    const to = repliesTo(msg);
     if (!to || to.mem || Object.values(KEYS).includes(text) || /^\/[a-z]+$/.test(text)) return false;
+    // To an answer the same word may be the answer ("今日"); to news of a project it is not.
+    if (to.project && !to.files && isCommand(text)) return false;
     const files = to.files ? [...held(), ...came] : came; // they were asked what those are
     if (to.files && !files.length && !saysSecret(text)) { await reply(cfg, '張相已經唔喺度（過咗 10 分鐘，或者已經交咗），所以呢句未交出去。請再傳一次張相，連埋句嘢。'); return true; }
     if (to.card) {
@@ -557,8 +570,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       if (task) { waiting.delete(task); asked[task] = t; }
       const asks = ['waiting', 'paused'].includes(g.kind);
       const line = { text: newsText(g), needs: asks || g.needs === true };
-      // A reply to it is for that project, not for the one they spoke of last.
-      if (g.kind === 'line' && line.needs && g.project) line.to = { project: g.project, about: line.text.split('\n')[0] };
+      if (g.project) line.to = of(g.project, line.text);
       if (task) Object.assign(line, { to: { key: task }, extra: { reply_markup: { inline_keyboard: [[{ text: '✍️ 自己答', callback_data: `w:${task}:own` }]] } } });
       if (g.kind === 'line' && g.chat && g.dir) {
         // About one chat: the answer goes to that chat.
@@ -587,12 +599,12 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       if (broke[id] === 'told') continue;
       if (broke[id]) {
         const text = broke[id] === 'limit' ? `⛽️ 【${s.project}】${s.title} 撞到用量上限，停咗。` : `⚠️ 【${s.project}】${s.title} 中途斷咗。`;
-        if (night) kept.push(text); else lines.push({ text });
+        if (night) kept.push(text); else lines.push({ text, to: of(s.project, text) });
         continue;
       }
       const next = rooms.find((r) => r.name === s.project)?.project.next;
       const text = `✅ 【${s.project}】${s.title} 停咗${wait ? ` ${mins(t - s.at)} 分鐘` : ''}${said[id] ? `\n佢話：${said[id]}` : last(s.doing)}${next ? `\n項目下一步：${String(next).slice(0, 140)}` : ''}`;
-      if (night) kept.push(text); else lines.push({ text });
+      if (night) kept.push(text); else lines.push({ text, to: of(s.project, text) });
     }
     if (old) lines.push({ needs: true, text: `🙋 有 ${old} 樣之前問落、等緊你答或者揀。撳「${KEYS.today}」，再撳個項目睇。` });
     for (const [key, { w, name, since }] of waiting) {
@@ -645,7 +657,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     // Ahead of the thread: it went back to an older copy of itself (see shared.mjs), and its numbers with it.
     if (told === undefined || (all.length && told > top)) return void write(stateFile(), { ...load(), told: top });
     const fresh = all.filter((x) => x.kind === 'reply' && x.id > told);
-    if (fresh.length) write(stateFile(), queued({ ...load(), told: fresh.at(-1).id }, fresh.map((e) => ({ text: `【${e.project}】${e.text}` }))));
+    if (fresh.length) write(stateFile(), queued({ ...load(), told: fresh.at(-1).id }, fresh.map((e) => `【${e.project}】${e.text}`).map((text, i) => ({ text, to: of(fresh[i].project, text) }))));
   }
 
   // Turning everything down is always safe: nothing runs because of it. One button, so it is never by accident.
@@ -653,6 +665,10 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   const CLEAR = new RegExp(['\\/?clear', '清[舊空]?',
     '(?=.*(?:wait|pending|request|approval))(?:clear|remove|delete)(?: (?:all|the|my|a|old|waiting|pending|requests?|approvals?|things?|ones?))+',
     '(?:幫我)?清[走空晒理]*啲?(?:所有|全部)?舊?(?:等緊我?批?嘅?嘢?|嘅?請求|等緊我?批?嘅?請求)'].map((x) => `^(?:${x})[.。!！]?$`).join('|'), 'i');
+  const RULE = /^(?:規矩|\/rule|rule)\s*[:：]?\s+([\s\S]+)$|^規矩\s*[:：]\s*([\s\S]+)$/;
+  const [AWAY, LAPTOP, AUTO] = [/^(\/away|出門|唔喺度)$/, /^(\/laptop|喺電腦前|返工)$/, /^(\/auto|自動)$/];
+  const LIST = /^(\/list|等我批|批|有咩要批)$/;
+  const isCommand = (text) => ['狀態', '規矩', '今日'].includes(text) || [RULE, AWAY, LAPTOP, AUTO, LIST, MEMORY, CLEAR].some((x) => x.test(text));
 
   // ── Choosing: the list of everything waiting, and the items inside one delete ──
   // Its button turns down what was waiting when it was drawn, and nothing that came in since.
@@ -895,23 +911,25 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const wordsOnly = async () => { if (msgs.some((m) => unseen(m) && !attachment(m))) await reply(cfg, '（淨係收到你打嘅字，附件我睇唔到。）'); };
     if (await answerReply(cfg, msg, text, files)) return void await wordsOnly();
     let passed = false;
-    const rule = text.match(/^(?:規矩|\/rule|rule)\s*[:：]?\s+([\s\S]+)$|^規矩\s*[:：]\s*([\s\S]+)$/);
+    const rule = text.match(RULE);
     if (rule) {
       const list = projects();
       if (!list.length) return void await reply(cfg, '未有項目。');
-      // "規矩：Shop：…" names the project; otherwise it is the one they spoke of last, here or on the page.
-      const { project, words } = spokenOf(list, (rule[1] || rule[2]).trim());
+      // "規矩：Shop：…" names the project; otherwise it is the one they reply to, or spoke of last, here or on the page.
+      const spoken = spokenOf(list, (rule[1] || rule[2]).trim());
+      const { words } = spoken;
+      const project = (!spoken.named && list.find((p) => p.name === repliesTo(msg)?.project)) || spoken.project;
       const body = words.trim();
       if (body.length > RULE_MOST) return void await reply(cfg, `規矩太長（最多 ${RULE_MOST} 字），請寫短啲。`);
       if (saysSecret(body)) return void await reply(cfg, '入面好似有密碼、key 或者卡號，所以冇記低。');
       const key = crypto.randomBytes(8).toString('hex');
       write(stateFile(), { ...load(), rules: { ...load().rules, [key]: { text: body, project: project.name } } });
       await reply(cfg, `新規矩：${body}\n邊度嘅 chat 要跟？`, { reply_markup: { inline_keyboard: [[{ text: `淨係 ${short(project.name, 30)}`, callback_data: `rule:${key}:one` }, { text: '所有項目', callback_data: `rule:${key}:all` }], [{ text: '❌ 唔使', callback_data: `norule:${key}` }]] } });
-    } else if (/^(\/away|出門|唔喺度)$/.test(text) || /^(\/laptop|喺電腦前|返工)$/.test(text) || /^(\/auto|自動)$/.test(text)) {
-      const mode_ = /away|出門|唔喺度/.test(text) ? 'away' : /laptop|電腦|返工/.test(text) ? 'laptop' : 'auto';
+    } else if ([AWAY, LAPTOP, AUTO].some((x) => x.test(text))) {
+      const mode_ = AWAY.test(text) ? 'away' : LAPTOP.test(text) ? 'laptop' : 'auto';
       write(stateFile(), { ...load(), mode: mode_ });
       await reply(cfg, `好。提醒模式：${modeText()}`);
-    } else if (text === KEYS.list || text === '/list' || /^(等我批|批|有咩要批)$/.test(text)) {
+    } else if (text === KEYS.list || LIST.test(text)) {
       const view = listView(0);
       await reply(cfg, view.text, { reply_markup: view.reply_markup });
     } else if (text === KEYS.mode) {

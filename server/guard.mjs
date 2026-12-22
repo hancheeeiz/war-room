@@ -1,7 +1,7 @@
 // The guard: which tool calls need the founder's yes, including what a script would run. It only ever adds a
 // question; it cannot see everything (a program can build a command at run time), so what a chat is allowed to do
 // (war-room access) is the stronger limit.
-import { branchPushOnly, dropSearchWords, dropUnusedImport, fillPlainNames, undoable } from './calm.mjs';
+import { branchPushOnly, dropGitReads, dropSearchWords, dropUnusedImport, fillPlainNames, undoable } from './calm.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -122,7 +122,7 @@ const DOING = new Set(['git push', 'deploy', 'publishing', 'sending messages for
 const applies = (command, why, re, roots = []) => {
   if (re && DOING.has(why) && !re.test(dropSearchWords(command))) return false;
   if (why === 'git push') return !branchPushOnly(command, roots[0]);
-  if (why === 'running hidden commands from typed code' && re) return re.test(dropUnusedImport(command));
+  if (why === 'running hidden commands from typed code' && re) return re.test(dropUnusedImport(dropGitReads(command)));
   if (why.startsWith('approving, answering')) return !isReadOnly(command);
   if (why === "switching off or changing the safety guard" && isReadOnly(command) && !/settings/.test(command)) return false;
   if (why === 'switching off or changing the safety guard') return GUARD_FILES.test(command.replace(WAR_ROOM_CLI, 'war-room.mjs'));

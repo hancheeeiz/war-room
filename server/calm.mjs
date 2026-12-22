@@ -44,6 +44,23 @@ export function dropUnusedImport(command) {
   return /subprocess/.test(rest) ? String(command) : rest;
 }
 
+// Python that only asks git to show something (an old version of a file, a diff, the log) changes nothing. Taken out
+// only when it is spelled out in full: subprocess.run or check_output, a list that starts with 'git' and one of the
+// words below, plain texts and names after it, and no option that could start another program. Anything else stays.
+const GIT_READS = 'show|log|diff|status|rev-parse|rev-list|ls-files|ls-tree|cat-file|blame|merge-base|describe';
+const PLAIN_TEXT = String.raw`r?'[^'\\\n$` + '`' + String.raw`]*'|r?"[^"\\\n$` + '`' + String.raw`]*"`;
+const FILLED_TEXT = String.raw`f'(?:[^'\\\n$` + '`' + String.raw`{}]|\{\w+\})*'|f"(?:[^"\\\n$` + '`' + String.raw`{}]|\{\w+\})*"`;
+const ITEM = `(?:${PLAIN_TEXT}|${FILLED_TEXT}|\\w+)`;
+const OPTION = String.raw`(?:(?:capture_output|text|check|universal_newlines)\s*=\s*(?:True|False)|encoding\s*=\s*(?:'[\w-]+'|"[\w-]+")|timeout\s*=\s*\d+|cwd\s*=\s*(?:\w+|${PLAIN_TEXT})|(?:stdout|stderr)\s*=\s*subprocess\.(?:PIPE|DEVNULL|STDOUT))`;
+const GIT_READ_CALL = new RegExp(String.raw`\bsubprocess\.(?:run|check_output)\(\s*\[\s*(?:'git'|"git")\s*,\s*(?:'(?:${GIT_READS})'|"(?:${GIT_READS})")((?:\s*,\s*${ITEM})*)\s*,?\s*\]((?:\s*,\s*${OPTION})*)\s*,?\s*\)`, 'g');
+const UNSAFE_ITEM = /['"]--?(output|ext-diff|textconv|filters|exec|o\b)|\.env|\.(pem|p8|p12|key)\b|\bid_(rsa|ed25519|ecdsa)/i;
+export function dropGitReads(command) {
+  const s = String(command);
+  // The surroundings must not be able to change which program "git" is, or what it starts.
+  if (/environ|putenv|\bGIT_\w+|\bPATH=|\bsubprocess\s*(=|\.\w+\s*=)/.test(s)) return s;
+  return s.replace(GIT_READ_CALL, (all, items) => (UNSAFE_ITEM.test(items) ? all : 'None'));
+}
+
 // S=/private/tmp/x; rm -rf $S/shots → the folder is known, so it can be judged. Only a name set once, to plain
 // words, as a step of its own, in a command with no conditions, loops or other ways to change it.
 export function fillPlainNames(command) {

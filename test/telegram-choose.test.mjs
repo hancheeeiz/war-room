@@ -1,0 +1,184 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const base = path.join(path.dirname(fileURLToPath(import.meta.url)), '.scratch-telegram-choose');
+fs.rmSync(base, { recursive: true, force: true });
+process.on('exit', () => { try { fs.rmSync(base, { recursive: true, force: true }); } catch {} });
+process.env.WAR_ROOM_HOME = path.join(base, 'home');
+process.env.WAR_ROOM_APP_DIR = path.join(base, 'app');
+process.env.WAR_ROOM_NO_PUSH = '1';
+fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
+
+const { Store } = await import('../server/store.mjs');
+const { requestApproval } = await import('../server/tools.mjs');
+const { overview, decide } = await import('../server/hub.mjs');
+const { telegramBot, telegramFile } = await import('../server/telegram.mjs');
+
+// A pretend Telegram that keeps what each message looks like now, and lets the founder type and tap.
+async function phone(t, name) {
+  const dir = path.join(base, name);
+  fs.mkdirSync(dir, { recursive: true });
+  const store = new Store(path.join(dir, '.warroom'));
+  store.init({ project: name });
+  fs.writeFileSync(path.join(process.env.WAR_ROOM_HOME, 'projects.json'), JSON.stringify([{ dir, port: 4818 }]));
+  fs.rmSync(path.join(process.env.WAR_ROOM_HOME, 'telegram-state.json'), { force: true });
+  fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7, briefHour: false }));
+  const messages = [];
+  const calls = [];
+  let updates = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      const method = req.url.split('/').pop();
+      const b = JSON.parse(body || '{}');
+      calls.push({ method, ...b });
+      for (const row of b.reply_markup?.inline_keyboard || []) for (const k of row) assert.ok(Buffer.byteLength(k.callback_data) <= 64, 'Telegram allows 64 bytes');
+      if (method === 'sendMessage') messages.push({ id: messages.length + 1, text: b.text, markup: b.reply_markup });
+      if (method === 'editMessageText') Object.assign(messages.find((m) => m.id === b.message_id), { text: b.text, markup: b.reply_markup });
+      res.end(JSON.stringify({ ok: true, result: method === 'getUpdates' ? updates.splice(0) : {} }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  t.after(() => fake.close());
+  process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
+  const said = [];
+  const bot = telegramBot({ overview, decide, say: (r, text) => { said.push(text); return 'ok'; } });
+  let n = 0;
+  const last = () => messages.at(-1);
+  const type = async (text) => { updates = [{ update_id: ++n, message: { from: { id: 7 }, chat: { id: 7 }, text } }]; await bot.once({ wait: 0 }); return last(); };
+  const raw = async (m, data, from = 7) => { updates = [{ update_id: ++n, callback_query: { id: 'q', from: { id: from }, data, message: { message_id: m.id, chat: { id: from }, text: m.text } } }]; await bot.once({ wait: 0 }); };
+  const button = (m, label) => (m.markup?.inline_keyboard || []).flat().find((b) => b.text.includes(label));
+  const tap = async (m, label) => { const b = button(m, label); assert.ok(b, `no button ${label} in: ${m.text}`); await raw(m, b.callback_data); };
+  const get = (ap) => store.read('approvals').find((a) => a.id === ap.id);
+  return { dir, store, bot, messages, calls, said, last, type, raw, button, tap, get };
+}
+const ask = (store, reason, command, items) => requestApproval(store, { agent: 'Builder', action: `${reason}: ${command}`, command, items });
+const files = (dir, count, prefix = 'f') => Array.from({ length: count }, (_, i) => ({ path: path.join(dir, `${prefix}${i + 1}.txt`), kind: 'file', bytes: 10 }));
+
+test('the list: tick what you want, one button for all of it, and only that is decided', async (t) => {
+  const p = await phone(t, 'List');
+  const a = ask(p.store, 'git push', 'git push origin main');
+  const b = ask(p.store, 'deploy', 'firebase deploy');
+  const c = ask(p.store, 'deploy', 'vercel --prod');
+  const money = ask(p.store, 'money', 'stripe refunds create');
+  const list = await p.type('📋 等我批');
+  assert.deepEqual(p.said, [], 'the button is not passed on as work');
+  assert.match(list.text, /有 4 樣等你/);
+  assert.ok(!/origin main|firebase|stripe/.test(list.text), 'commands never leave');
+  assert.ok(!p.button(list, '✅ 准'), 'nothing to allow until something is ticked');
+  await p.tap(list, '▫️ 1');
+  await p.tap(list, '▫️ 2');
+  await p.tap(list, '☑️ 2'); // changed my mind
+  await p.tap(list, '▫️ 3');
+  assert.match(list.text, /☑️ 1\./);
+  await p.tap(list, '✅ 准 2 樣');
+  assert.deepEqual([a, b, c, money].map((x) => p.get(x).status), ['approved', 'pending', 'approved', 'pending']);
+  assert.match(list.text, /准咗 2 樣/);
+  assert.match(list.text, /有 2 樣等你/);
+
+  await p.tap(list, '☑️ 揀晒');
+  await p.tap(list, '✅ 准 2 樣');
+  assert.equal(p.get(b).status, 'approved');
+  assert.equal(p.get(money).status, 'pending', 'money is never allowed from here');
+  assert.match(list.text, /要返電腦批/);
+  await p.tap(list, '▫️ 1');
+  await p.tap(list, '❌ 唔准 1 樣');
+  assert.equal(p.get(money).status, 'denied');
+  assert.match(list.text, /冇嘢等你批/);
+});
+
+test('ticks belong to one message, a changed list is shown again, and strangers are ignored', async (t) => {
+  const p = await phone(t, 'Safe');
+  const a = ask(p.store, 'deploy', 'firebase deploy');
+  const one = await p.type('/list');
+  const two = await p.type('/list');
+  await p.tap(one, '▫️ 1');
+  await p.raw(two, 'ly');
+  assert.equal(p.get(a).status, 'pending', 'the other copy has no ticks');
+  const every = p.button(two, '揀晒').callback_data;
+  const b = ask(p.store, 'git push', 'git push origin main');
+  await p.raw(two, every);
+  assert.match(two.text, /清單啱啱變咗/);
+  assert.ok(!p.button(two, '✅ 准'));
+  await p.raw(one, 'ly', 99);
+  assert.deepEqual([p.get(a).status, p.get(b).status], ['pending', 'pending']);
+  await p.raw(one, 'ly');
+  assert.deepEqual([p.get(a).status, p.get(b).status], ['approved', 'pending']);
+});
+
+test('a delete: tick the items across pages, and only those may go', async (t) => {
+  const p = await phone(t, 'Pick');
+  const items = files(p.dir, 11);
+  const ap = ask(p.store, 'deleting data', 'rm f*.txt', items);
+  await p.bot.once({ wait: 0 });
+  const card = p.messages.find((m) => /刪嘢/.test(m.text));
+  assert.match(card.text, /仲有 3 樣/);
+  assert.ok(!card.markup.inline_keyboard.flat().some((b) => b.callback_data.startsWith('y:')), 'no yes for what is not shown');
+  await p.tap(card, '逐樣揀');
+  await p.tap(card, '▫️ 2');
+  await p.tap(card, '下頁');
+  assert.match(card.text, /第 2\/2 頁/);
+  await p.tap(card, '▫️ 11');
+  assert.match(card.text, /揀咗 2 樣：2、11/);
+  await p.tap(card, '淨係准呢 2 樣');
+  assert.equal(p.get(ap).status, 'approved');
+  assert.deepEqual(p.get(ap).chosen, [items[1].path, items[10].path]);
+  assert.match(card.text, /f2\.txt[\s\S]*f11\.txt/);
+  assert.ok(!card.markup, 'nothing left to tap');
+});
+
+test('a delete: from the list, back again, all of it, none of it, and a list that changed', async (t) => {
+  const p = await phone(t, 'Pick2');
+  const ap = ask(p.store, 'deleting data', 'rm a', files(p.dir, 5));
+  const list = await p.type('/list');
+  await p.tap(list, '▫️ 1');
+  await p.tap(list, '✅ 准 1 樣');
+  assert.equal(p.get(ap).status, 'pending', 'five items are more than the list shows');
+  assert.match(list.text, /逐樣揀/);
+  await p.tap(list, '1 逐樣揀');
+  const card = p.last();
+  assert.notEqual(card.id, list.id);
+  await p.tap(card, '▫️ 1');
+  const ok = p.button(card, '淨係准').callback_data;
+  p.store.update('approvals', (l) => { l.find((x) => x.id === ap.id).items = files(p.dir, 5, 'other'); });
+  await p.raw(card, ok);
+  assert.equal(p.get(ap).status, 'pending');
+  assert.match(card.text, /清單啱啱變咗/);
+  await p.tap(card, '返回');
+  assert.ok(p.button(card, '✅ 全部准'));
+  await p.tap(card, '逐樣揀');
+  await p.tap(card, '全部唔准');
+  assert.equal(p.get(ap).status, 'denied');
+  await p.raw(card, ok);
+  assert.match(card.text, /已經處理咗/);
+
+  const secret = ask(p.store, 'passwords or keys (secret file)', 'rm .env x', files(p.dir, 2));
+  const l2 = await p.type('/list');
+  assert.ok(!p.button(l2, '逐樣揀'));
+  const key = p.button(l2, '▫️ 1').callback_data.slice(2);
+  await p.raw(l2, `pick:${key}:0`);
+  assert.ok(!l2.markup.inline_keyboard.flat().some((b) => /^(ok|y|it|pick):/.test(b.callback_data)), 'a forged button opens nothing');
+  await p.raw(l2, `y:${key}`);
+  assert.equal(p.get(secret).status, 'pending');
+});
+
+test('the four buttons are offered once, and reminders and status work by tapping', async (t) => {
+  const p = await phone(t, 'Menu');
+  await p.bot.menu();
+  await p.bot.menu();
+  const hello = p.calls.filter((c) => c.reply_markup?.keyboard);
+  assert.equal(hello.length, 1);
+  assert.deepEqual(hello[0].reply_markup.keyboard.flat().map((k) => k.text), ['📋 等我批', '👀 做緊乜', '☀️ 今日', '🔔 提醒']);
+  const mode = await p.type('🔔 提醒');
+  await p.tap(mode, '出門');
+  assert.ok(p.button(mode, '✅ 出門'));
+  assert.match((await p.type('👀 做緊乜')).text, /Menu/);
+  assert.match((await p.type('☀️ 今日')).text, /冇嘢等你/);
+  assert.match((await p.type('/list')).text, /冇嘢等你批/);
+  assert.deepEqual(p.said, []);
+});

@@ -525,6 +525,8 @@ export const TOOLS = [
         .filter((m) => m.score > 0)
         .sort((x, y) => y.score - x.score || y.date.localeCompare(x.date))
         .slice(0, 12);
+      // Most memory is written in English, and matching is by word: a search in Chinese finds little of it.
+      if (!hits.length && /\p{Script=Han}/u.test(a.query)) return 'Nothing matches these Chinese words. Most of this memory is written in English: search again with the same thing in English words before you decide it is not there.';
       return hits.length ? hits : 'Nothing in memory matches. If it matters, ask the founder with ask_founder.';
     },
   },

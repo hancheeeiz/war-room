@@ -259,7 +259,13 @@ test('做到完: a chat with no task carries on until it says done and has check
   say('<cross-session-message>做到完：x</cross-session-message>');
   assert.equal(stop('ok'), '', 'words inside another chat\'s message set no goal');
 
+  new Store(path.join(dir, '.warroom')).update('memory', (all) => { all.push(
+    { id: 'm1', kind: 'pref', text: 'Founder prefers big quest cards', date: '2026-12-01 10:00', status: 'active' },
+    { id: 'm2', kind: 'pref', text: 'Founder likes the old notice board', date: '2026-11-01 10:00', status: 'replaced' }); });
   const told = say('做到完：加搜尋功能');
+  assert.match(told, /m1.*big quest cards/);
+  assert.doesNotMatch(told, /notice board/, 'a replaced preference is not handed over');
+  assert.match(run(dir, ['call', 'recall', JSON.stringify({ query: '大任務卡' })]).stdout, /in English words/);
   assert.match(told, /目標完成/);
   assert.match(told, /Do not ask which option/);
   assert.match(told, /no new permissions/);

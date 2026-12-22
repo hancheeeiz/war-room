@@ -3,7 +3,8 @@
 // over. It lets the chat stop when the task is reported, when it waits on the founder (an approval or a question),
 // or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
 import fs from 'node:fs';
-import { now } from './store.mjs';
+import { sharedMemory } from './brain.mjs';
+import { now, overlap } from './store.mjs';
 
 const DEFAULT_MAX = 8;
 
@@ -48,7 +49,8 @@ const WAITING = /^\W*等你決定\s*[:：]/m;
 const GOAL_MAX = 20;
 const HOW = [
   'The founder wants to be handed something that works, not questions or half-finished work.',
-  'Do not ask which option, whether to go on, or for a review along the way: choose what best fits the goal, the project\'s rules and what the founder said before, carry on, and list the choices you made in one short list at the end.',
+  'Do not ask which option, whether to go on, or for a review along the way. Decide the way the founder would, in this order: (1) what they said in this chat; (2) the war room\'s memory: before each real choice use recall, more than once and with English words too, since most of it is written in English (kinds decision, pref, rule and never); the newest decision wins; (3) nothing recorded: what they chose, approved or turned down in similar cases before. The safest or quickest option is not the answer just because it is safe or quick.',
+  'At the end list the choices that mattered, each with what it follows (a memory id, or their words), and mark the ones you had to guess. When the founder corrects one, save it with remember (kind pref), so it is known next time.',
   'If one part is blocked, finish every other part first.',
   'Run it and see it work before you hand it over. Then end your reply with a line "目標完成：" and the evidence.',
   'Only when nothing else is left to do without the founder (a login, a password, money, an approval the war room or Claude requires, or something that cannot be undone), end with a line "等你決定：" and that one thing.',
@@ -56,6 +58,18 @@ const HOW = [
 ].join(' ');
 
 const setGoal = (store, id, goal) => store.update('chats', (chats) => { if (!chats[id]) return; if (goal) chats[id].goal = goal; else delete chats[id].goal; });
+
+// What is already known about how the founder likes things, handed over with the goal: their latest preferences, and
+// the decisions that share words with the goal. The chat looks up the rest itself with recall.
+function known(store, words) {
+  const mine = store.read('memory').filter((m) => m.status === 'active');
+  const prefs = mine.filter((m) => m.kind === 'pref').slice(-12);
+  const close = !words ? [] : mine.filter((m) => ['decision', 'rule', 'never'].includes(m.kind)).map((m) => ({ m, score: overlap(m.text, words) }))
+    .filter((x) => x.score > 0).sort((a, b) => b.score - a.score || String(b.m.date).localeCompare(String(a.m.date))).slice(0, 8).map((x) => x.m);
+  const everywhere = sharedMemory().filter((m) => m.kind === 'pref').slice(-8);
+  const list = [...new Map([...prefs, ...close, ...everywhere].map((m) => [m.id, m])).values()];
+  return list.length ? `\n\nFrom memory (what the founder said or chose before; a part of it, recall has the rest):\n${list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}: ${String(m.text).slice(0, 260)}`).join('\n')}` : '';
+}
 
 // The founder's message, as the chat receives it. Returns a note for the chat, or null.
 export function goalFromPrompt(store, chat, prompt) {
@@ -71,7 +85,7 @@ export function goalFromPrompt(store, chat, prompt) {
     const words = m[1].trim().slice(0, 2000);
     setGoal(store, chat.id, { text: words, n: 0, since: now() });
     store.log({ agent: 'founder', event: 'chat_goal', text: `${chat.title || chat.id}: ${words.slice(0, 200) || '(the work under way)'}` });
-    return `War room: the founder wants this carried through to the end in this chat${words ? '' : ' (the work already under way here)'}. ${HOW}`;
+    return `War room: the founder wants this carried through to the end in this chat${words ? '' : ' (the work already under way here)'}. ${HOW}${known(store, words)}`;
   }
   if (has) setGoal(store, chat.id, { ...has, n: 0, checked: false });
   return null;
@@ -97,7 +111,7 @@ export function goalOnStop(store, chat, said) {
   setGoal(store, chat.id, { ...goal, n: goal.n + 1, checked: done });
   const what = goal.text ? `The founder's goal for this chat: "${goal.text.slice(0, 600)}".` : 'The founder asked for the work under way here to be finished.';
   return done
-    ? `War room: ${what} You said it is done. Check that once now: go through each part and look at real evidence (run it, test it, open it). Fix what is missing. ${HOW}`
+    ? `War room: ${what} You said it is done. Check that once now: go through each part and look at real evidence (run it, test it, open it). Fix what is missing, and check your choices against memory (recall). ${HOW}`
     : `War room: ${what} It is not finished yet. Carry on with the next step. ${HOW} (${goal.n + 1} of ${max})`;
 }
 

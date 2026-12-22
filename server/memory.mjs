@@ -84,8 +84,13 @@ export function rulesInForce(store) {
   return [...general, ...own.filter((m) => !general.some((g) => plain(g.text) === plain(m.text)))];
 }
 
-// Is this the founder's word, or a chat's own choice? A chat often says so only in the text ("founder: keep it free").
-export const founderWord = (m) => saidByFounder(m) || isRule(m) || /\bfounder\b|創辦人/i.test(m.text.slice(0, 80));
+// Is this the founder's word, or a chat's own choice? A chat often says so only in how the text begins ("founder: keep it
+// free"). own: a chat saved it as its own ("remember" in tools.mjs, since v0.36). What was saved before, or by the
+// commander, who writes down what the founder says, does not show it: that is told as it is, with who noted it.
+const BEGINS = /^[^\p{L}]*(?:the )?founder(?:\s*[:：]|\s+(?:said|says|wants?|decided|chose|prefers?|likes?|asked|told)\b)|^[^\p{L}]*創辦人\s*(?:[:：]|話|講|決定|想|要|鍾意|揀)/iu;
+export const founderWord = (m) => saidByFounder(m) || isRule(m) || BEGINS.test(m.text);
+export const chatsOwn = (m) => m.own === true && !founderWord(m);
+export const notedBy = (m) => (founderWord(m) || chatsOwn(m) ? '' : ` (noted by ${String(m.source || 'a chat').replace(/\s+/g, ' ').slice(0, 40)})`);
 
 export const newestFirst = (list) => list.map((m, i) => ({ m, i }))
   .sort((a, b) => String(b.m.date || '').localeCompare(String(a.m.date || '')) || b.i - a.i).map((x) => x.m);
@@ -182,10 +187,11 @@ export function memoryNote(store, chat, prompt, { hints = true } = {}) {
   const all = hints ? memoryFor(store, chat, text) : [];
   const way = all.find((m) => m.kind === 'way');
   const found = all.filter((m) => m !== way);
-  const list = (head, items) => (items.length ? `${head}\n${items.map((m) => { const l = `- [${m.id}] ${String(m.date || '').slice(0, 10)} ${m.text.replace(/\s+/g, ' ')}`; return l.length > 200 ? `${l.slice(0, 199)}…` : l; }).join('\n')}` : '');
+  const list = (head, items) => (items.length ? `${head}\n${items.map((m) => { const l = `- [${m.id}] ${String(m.date || '').slice(0, 10)} ${m.text.replace(/\s+/g, ' ')}`; const by = notedBy(m); return (l.length + by.length > 200 ? `${l.slice(0, 199 - by.length)}…` : l) + by; }).join('\n')}` : '');
+  const said = found.filter((m) => !chatsOwn(m));
   return [
-    list('From memory, may matter here (the founder said it before):', found.filter(founderWord)),
-    list('From memory, may matter here (a chat chose or noted this, not the founder):', found.filter((m) => !founderWord(m))),
+    list(`From memory, may matter here (the founder said it before${said.some(notedBy) ? '; with "noted by" it is not known who said it' : ''}):`, said),
+    list('From memory, may matter here (a chat chose or noted this, not the founder):', found.filter(chatsOwn)),
     way ? wayNote(way) : '',
     corrects(text) ? 'The founder may be correcting you. Fix it, then save what they want with remember: kind pref, their own words, source "founder in chat", tags in both languages, replaces = the item it changes.' : '',
   ].filter(Boolean).join('\n\n') || null;
@@ -251,6 +257,14 @@ function newer(list, m) {
   return x && x !== m && !isRule(x) && inForce(x) ? x : null;
 }
 
+// When what is newer was saved in another folder of the project (giveWayElsewhere): its id, with that folder in it.
+function newerElsewhere(list, m) {
+  const seen = new Set();
+  let x = m;
+  while (x?.replacedBy && !x.replacedBy.includes('@') && !seen.has(x.id)) { seen.add(x.id); x = list.find((y) => y?.id === x.replacedBy); }
+  return x?.replacedBy?.includes('@') ? x.replacedBy : '';
+}
+
 // Sets an item to 'forgotten', 'done' (a to-do or an idea) or back to 'active'. where: a project's store, or 'brain'.
 // The same words saved more than once go together, also in "also": the other folders of that project. Taking it back
 // brings back what went with it. Only the founder's own buttons call this (changeMemory in hub.mjs), except that a chat
@@ -275,10 +289,15 @@ export function setMemory(where, id, status, { by = 'founder', how, also = [] } 
     : inForce(x));
   // Taken back after something newer had its place: that one goes, and can be taken back the same way.
   let instead = null;
+  let away = '';
   const apply = (place, list, m, ms) => {
     const hit = list.filter((x) => fits(m, x));
-    if (back && place === where) { const x = newer(list, m); if (x) { giveWay(list, x, m.id, by); instead = { ...x }; } }
-    else if (back && instead) { const x = list.find((y) => inForce(y) && sameItem(instead, y)); if (x) giveWay(list, x, hit[0]?.id || m.id, by, instead.changedMs); }
+    if (back && place === where) { const x = newer(list, m); if (x) { giveWay(list, x, m.id, by); instead = { ...x }; } else away = newerElsewhere(list, m); }
+    else if (back) {
+      const own = away.slice(0, away.indexOf('@'));
+      const x = instead ? list.find((y) => inForce(y) && sameItem(instead, y)) : away && idIn(path.dirname(place.root), own) === away ? newer(list, { id: '', replacedBy: own }) : null;
+      if (x) { giveWay(list, x, hit[0]?.id || idIn(path.dirname(where.root), m.id), by, instead?.changedMs); instead ||= { ...x }; }
+    }
     for (const x of hit) change(x, status, { by, how, ms });
     if (hit.length) (place === 'brain' ? logBrain : (e) => place.log(e))({ agent: by, event: `memory_${back ? 'restored' : status}`, id: hit.map((x) => x.id).join(', '), text: m.text });
   };

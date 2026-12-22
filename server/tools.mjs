@@ -1,6 +1,6 @@
 // War room tools. The MCP server and the CLI both call these, so every agent sees the same rules.
 import { CARD_MOST, FROM_FOUNDER, RULE_MOST, addBrainRule, brainBrief, brainRules, logUsage, projectName, rememberEverywhere, saidByFounder, sharedMemory, writeCard } from './brain.mjs';
-import { TICKED, allMemory, bringBack, covers, founderWord, giveWay, giveWayElsewhere, isRule, locate, newestFirst, projectNames, ruleInForce, rulePayload, rulesInForce, search, setMemory, tidy, twins, wayFor, wayNote } from './memory.mjs';
+import { TICKED, allMemory, bringBack, chatsOwn, covers, founderWord, giveWay, giveWayElsewhere, isRule, locate, newestFirst, notedBy, projectNames, ruleInForce, rulePayload, rulesInForce, search, setMemory, tidy, twins, wayFor, wayNote } from './memory.mjs';
 import { WAY_MOST, aboutAYes, approvedWay, roomForWay, wayAsk } from './ways.mjs';
 import path from 'node:path';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
@@ -504,14 +504,15 @@ export function brief(store, agent) {
 
   // What the founder shares with all projects is in the brain part above it.
   const said = newestFirst(known.filter((m) => m.status === 'active' && ['decision', 'pref'].includes(m.kind) && m.from !== 'all projects'));
-  const theirs = said.filter(founderWord);
+  const theirs = said.filter((m) => !chatsOwn(m));
   const asLine = (m) => `- [${m.id}] ${String(m.date || '').slice(0, 10)} ${m.text.replace(/\s+/g, ' ')}`;
-  const decided = { head: ['## What the founder decided and prefers (newest first; recall finds the rest — never ask these again)'], items: theirs.map(asLine), longest: 200, more: 'recall' };
+  const noted = (m) => { const by = notedBy(m); return by ? clip(asLine(m), 200 - by.length) + by : asLine(m); };
+  const decided = { head: [`## What the founder decided and prefers (newest first; recall finds the rest — never ask these again${theirs.some(notedBy) ? '; "noted by": not known whether they said it' : ''})`], items: theirs.map(noted), longest: 200, more: 'recall' };
 
   // The rest, in the order shown. now: needs the commander today, so it gets its room first.
   const rest = [];
   const add = (head, items, more) => { if (!items || items.length) rest.push({ head, items, ...more }); };
-  add(['## What chats chose themselves (not the founder\'s words: what the founder says goes before it)'], said.filter((m) => !founderWord(m)).map((m) => `${asLine(m).slice(0, 180)} (${clip(m.source || 'a chat', 40)})`), { most: 6, more: 'recall' });
+  add(['## What chats chose themselves (not the founder\'s words: what the founder says goes before it)'], said.filter(chatsOwn).map((m) => `${asLine(m).slice(0, 180)} (${clip(m.source || 'a chat', 40)})`), { most: 6, more: 'recall' });
   if (agent !== cfg.commander && realChats.length) {
     const others = realChats.filter((c) => address(c) !== agent && c.now !== 'ended');
     add([`## Other chats in this war room (${others.filter((c) => c.now === 'working').length} working now)`, 'Reach one with SendMessage to its app id (local_…) when you have it, or post_message to its address: it gets the message at its next turn. Ask the commander when you are not sure who owns something.'],
@@ -657,7 +658,7 @@ export const TOOLS = [
         agent: AGENT,
         kind: { type: 'string', enum: MEMORY_KINDS },
         text: str('One plain sentence. Never store passwords, keys or card numbers.'),
-        source: str('Who said it and where, e.g. "founder in chat".'),
+        source: str('Who said it and where, e.g. "founder in chat". Without it a decision or pref counts as your own choice.'),
         tags: strList('2 to 4 topic words, in English and in Chinese, e.g. ["payments","付款"].'),
         replaces: str('Id of the older item this replaces.'),
         keepBoth: { type: 'boolean', description: 'Store even though similar items exist.' },
@@ -679,15 +680,17 @@ export const TOOLS = [
       }
       if (a.done) return tickOff(store, a);
       if (a.replaces) bringBack(a.everywhere ? 'brain' : store, a.replaces);
+      const own = !byFounder && !saidByFounder({ source: a.source }) && ![store.config().commander, 'commander'].includes(a.agent);
+      const saved = (item) => ({ stored: true, item, ...(!byFounder && !a.source && ['decision', 'pref'].includes(item.kind) && !saidByFounder(item) && { next: `No source given, so this does not count as the founder's word. Only if they said it: remember again with the same text, source "founder in chat" and replaces ${item.id}.` }) });
       const isNewRule = ['rule', 'never'].includes(a.kind);
       if (a.everywhere && !isNewRule) {
         if (!['fact', 'pref', 'decision'].includes(a.kind)) throw new Refused('Only a fact, pref, decision or rule can be shared with every project.');
         const older = !a.replaces && !a.keepBoth && clash(sharedMemory().filter((m) => !sameText(m.text, a.text)).map((m) => ({ ...m, status: 'active' })), a);
         if (older) return older;
         const old = a.replaces && sharedMemory().find((m) => m.id === a.replaces);
-        const item = rememberEverywhere({ kind: a.kind, text: a.text, source: a.source || a.agent, project: store.config().project, replaces: a.replaces, tags: a.tags });
+        const item = rememberEverywhere({ kind: a.kind, text: a.text, source: a.source || a.agent, project: store.config().project, replaces: a.replaces, tags: a.tags, own });
         if (old && old.id !== item.id) tellReplaced(store, 'brain', old, item, a);
-        return { stored: true, item };
+        return saved(item);
       }
       if (LOG_KINDS.includes(a.kind) && !a.replaces) return { stored: true, item: autoRemember(store, { kind: a.kind, text: a.text, source: a.source || a.agent, tags: a.tags }) };
       if (isNewRule) {
@@ -712,7 +715,14 @@ export const TOOLS = [
       const out = store.update('memory', (memory) => {
         const older = !a.replaces && !a.keepBoth && clash([...memory, ...sharedMemory().map((m) => ({ ...m, status: 'active', from: 'all projects' }))], a);
         if (older) return older;
-        const item = { id: nextId(memory, 'm'), kind: a.kind, text: a.text, date: now(), source: a.source || a.agent, tags: a.tags || [], status: 'active' };
+        // The same words again: nothing changes but who said them and the tags.
+        const same = a.replaces && memory.find((m) => m.id === a.replaces && m.status === 'active' && m.kind === a.kind && sameText(m.text, a.text));
+        if (same) {
+          if (a.tags?.length) same.tags = [...new Set([...(same.tags || []), ...a.tags])];
+          if (saidByFounder({ source: a.source }) && !saidByFounder(same)) { same.source = a.source; delete same.own; }
+          return saved({ ...same });
+        }
+        const item = { id: nextId(memory, 'm'), kind: a.kind, text: a.text, date: now(), source: a.source || a.agent, tags: a.tags || [], status: 'active', ...(own && { own }) };
         if (a.replaces) {
           const was = toReplace(memory, a.replaces);
           const inUse = was.status === 'active';
@@ -722,7 +732,7 @@ export const TOOLS = [
         }
         memory.push(item);
         store.log({ agent: a.agent, event: 'remember', id: item.id, kind: item.kind, text: item.text });
-        return { stored: true, item };
+        return saved(item);
       });
       if (old) {
         giveWayElsewhere(store, old);

@@ -344,7 +344,7 @@ No switch. Two folders that should not share need different names (`project` in 
 
 ### Memory speaks up, and your newest word wins
 
-When you type something and an earlier decision or preference of yours is about the same thing, the chat gets it with your message: three lines at most, each item once per chat. When you correct a chat (「唔係咁」, 「我講過」, "I told you"), it is asked to save what you want. If you change your mind, the new word takes the place of the old one, and you are told which: 用返舊嗰樣 in Telegram, or 復原 on the page, brings the old one back. A rule is different: nothing changes until you say yes.
+When you type something and an earlier decision or preference of yours is about the same thing, the chat gets it with your message: three lines at most, each item once per chat. When you correct a chat (「唔係咁」, 「我講過」, "I told you"), it is asked to save what you want. If you change your mind, the new word takes the place of the old one, and you are told which: 用返舊嗰樣 in Telegram, or 復原 on the page, brings the old one back. A rule is different: nothing changes until you say yes. What a chat chooses itself from v0.36 on is listed apart from what you said. Of older items, and what the commander writes down without saying whose word it is, that is not known: they stay in your list, marked "noted by".
 
 Off, for the lines: `"memoryHints": false`.
 

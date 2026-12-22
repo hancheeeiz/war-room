@@ -7,7 +7,7 @@ import path from 'node:path';
 import { runStatus } from './agents.mjs';
 import { FLOOR, projectName } from './brain.mjs';
 import { busy, chatReach, liveChat, namesOf, notTyped, workName } from './chats.mjs';
-import { allMemory, founderWord, newestFirst, rulesInForce, search, wayFor, wayNote } from './memory.mjs';
+import { allMemory, chatsOwn, newestFirst, notedBy, rulesInForce, search, wayFor, wayNote } from './memory.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
 import { dutyOf, isReady } from './relay.mjs';
 import { now } from './store.mjs';
@@ -223,8 +223,8 @@ function known(store, words, room = NOTE_ROOM - HOW.length) {
   const fits = wayFor(words);
   const way = fits && wayNote(fits).length < left ? `\n\n${wayNote(fits)}` : '';
   left -= way.length;
-  const lines = list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}${founderWord(m) ? '' : ' (chosen or noted by a chat)'}: ${m.text.slice(0, 200)}`).filter((l) => (left -= l.length + 1) >= 0);
-  return way + (lines.length ? `\n\nFrom memory (what the founder said or chose before, unless it says a chat did; a part of it, recall has the rest):\n${lines.join('\n')}` : '');
+  const lines = list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}${chatsOwn(m) ? ' (chosen or noted by a chat)' : notedBy(m)}: ${m.text.slice(0, 200)}`).filter((l) => (left -= l.length + 1) >= 0);
+  return way + (lines.length ? `\n\nFrom memory (what the founder said or chose before, unless it says a chat did or noted it; a part of it, recall has the rest):\n${lines.join('\n')}` : '');
 }
 
 // The founder's message, as the chat receives it. Returns a note for the chat, or null.

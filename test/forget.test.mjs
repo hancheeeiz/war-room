@@ -132,6 +132,21 @@ test('replaced in one folder of a project: the old word goes out of force in the
   assert.throws(() => changeMemory({ dir: a.dir, id: 'm2', status: 'active' }), /冇改到/);
 });
 
+test('taken back from the other folder, where the newer word was not saved: that one goes all the same', () => {
+  const old = { id: 'm1', kind: 'pref', text: 'Buttons are blue', source: FROM_FOUNDER, date: '2026-12-01 10:00' };
+  for (const [steps, inBoth] of [[['Buttons are red'], true], [['Buttons are red', 'Buttons are green'], true], [['Buttons are red'], false]]) {
+    fresh();
+    const a = room('Shop', 'new/shop');
+    const b = room('Shop', 'old/shop');
+    for (const { store } of [a, b]) put(store, structuredClone(old));
+    let replaces = 'm1';
+    for (const text of steps) replaces = tool(a.store, 'remember', { agent: 'x', kind: 'pref', text, replaces }).item.id;
+    if (!inBoth) a.store.update('memory', (list) => { list.shift(); });
+    assert.match(changeMemory({ dir: b.dir, id: 'm1', status: 'active' }), new RegExp(`唔再用：「${steps.at(-1)}」`));
+    for (const { store } of [a, b]) assert.deepEqual(allMemory(store).filter((m) => m.kind === 'pref').map((m) => m.text), ['Buttons are blue'], steps.join());
+  }
+});
+
 test('only what was in force can go, and only what went comes back', () => {
   fresh();
   const { dir, store } = room('Shop');

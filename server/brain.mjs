@@ -114,7 +114,8 @@ function archiveOldFacts(list, added) {
 
 // max: the founder's own words are kept whole (see hub.mjs); what an agent writes stays short.
 // replaces: the id of the item in force that this one takes the place of.
-export function rememberEverywhere({ kind, text, source, project, replaces, tags = [], max = 500 }) {
+// own: a chat chose it itself (see founderWord in memory.mjs).
+export function rememberEverywhere({ kind, text, source, project, replaces, tags = [], max = 500, own = false }) {
   const said = String(text).slice(0, max);
   const plain = (t) => t.trim().toLowerCase();
   return updateShared(MEMORY, [], (list) => {
@@ -123,7 +124,9 @@ export function rememberEverywhere({ kind, text, source, project, replaces, tags
     const same = list.find((m) => inForce(m) && plain(m.text) === plain(said));
     // Told by a chat first and now by the founder: it is the founder's from here on.
     if (same && source === FROM_FOUNDER) Object.assign(same, { kind, source });
-    const item = same || { id: nextId(list.filter(Boolean), 'b'), kind, text: said, date: now(), source, project, status: 'active' };
+    else if (same && saidByFounder({ source }) && !saidByFounder(same)) same.source = source;
+    if (same && saidByFounder(same)) delete same.own;
+    const item = same || { id: nextId(list.filter(Boolean), 'b'), kind, text: said, date: now(), source, project, status: 'active', ...(own && { own }) };
     if (tags.length) item.tags = [...new Set([...(item.tags || []), ...tags])];
     if (old && old !== item) {
       // changedMs: the founder can bring it back (setMemory in memory.mjs).

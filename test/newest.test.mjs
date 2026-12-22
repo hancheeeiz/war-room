@@ -114,7 +114,7 @@ test('what a chat chose itself is never handed on as the founder\'s words', () =
   fresh();
   const s = room('Shop');
   talkIn(s);
-  put(s, { text: 'Invoices are sent by post.', source: 'builder' }, { text: 'Invoices are blue.' }, { text: 'founder: invoices go out on Mondays', source: 'commander' });
+  put(s, { text: 'Invoices are sent by post.', source: 'builder', own: true }, { text: 'Invoices are blue.' }, { text: 'founder: invoices go out on Mondays', source: 'commander' });
   const note = memoryNote(s, CHAT, 'the invoices page');
   const [theirs, chats] = note.split('From memory, may matter here (a chat chose or noted this, not the founder):');
   assert.match(theirs, /^From memory, may matter here \(the founder said it before\):[\s\S]*blue[\s\S]*Mondays|Mondays[\s\S]*blue/);
@@ -125,6 +125,39 @@ test('what a chat chose itself is never handed on as the founder\'s words', () =
   assert.doesNotMatch(part('## What the founder decided and prefers'), /by post/);
   assert.match(part('## What chats chose themselves'), /by post\. \(builder\)/);
   assert.match(goalFromPrompt(s, CHAT, '做到完：invoices page'), /decision, 2026-12-01 10:00 \(chosen or noted by a chat\): Invoices are sent by post/);
+});
+
+test('what does not say who said it stays with the founder\'s decisions, marked; only a chat\'s own choice from now on goes apart', () => {
+  fresh();
+  const s = room('Shop');
+  talkIn(s);
+  // From before v0.36: nobody wrote whose word it was.
+  put(s, ...Array.from({ length: 9 }, (_, i) => ({ text: `Old choice number ${i} about parcels.`, source: i % 2 ? 'commander' : 'builder' })));
+  const part = (head) => { const text = brief(s, 'someone'); return text.includes(head) ? text.split(head)[1].split('\n## ')[0] : ''; };
+  const theirs = () => part('## What the founder decided and prefers');
+  assert.equal((theirs().match(/Old choice number \d about parcels\. \(noted by (commander|builder)\)/g) || []).length, 9);
+  assert.equal(part('## What chats chose themselves'), '');
+  assert.match(memoryNote(s, CHAT, 'which choice for the parcels?'), /with "noted by" it is not known who said it\):\n- \[m\d\] .*\(noted by/);
+  // Saved now: by a chat, by the commander, and by a chat that says whose word it is. What only names the founder is no word of theirs.
+  const save = (agent, text, more) => tool(s, 'remember', { agent, kind: 'decision', text, keepBoth: true, ...more }).json;
+  const own = save('builder', 'Labels are printed at night, as the founder is asleep.');
+  assert.match(own.next, new RegExp(`source "founder in chat" and replaces ${own.item.id}`));
+  save('commander', 'Returns are free.');
+  assert.equal(save('builder', 'Shipping is on Fridays.', { source: 'founder in chat' }).next, undefined);
+  save('builder', 'Founder: no gift wrap.');
+  assert.match(part('## What chats chose themselves'), /at night/);
+  assert.doesNotMatch(theirs(), /at night/);
+  assert.match(theirs(), /Returns are free\. \(noted by commander\)/);
+  assert.match(theirs(), /Shipping is on Fridays\.\n/);
+  assert.match(theirs(), /no gift wrap\.\n/);
+  // It was the founder's after all: the same item, no change to tell them of.
+  const before = goalNews().length;
+  const again = save('builder', 'Labels are printed at night, as the founder is asleep.', { source: 'founder in chat', replaces: own.item.id, tags: ['labels'] });
+  assert.deepEqual([again.item.id, again.item.source, again.item.own, again.item.tags, again.next], [own.item.id, 'founder in chat', undefined, ['labels'], undefined]);
+  assert.equal(s.read('memory').filter((m) => /at night/.test(m.text)).length, 1);
+  assert.equal(goalNews().length, before);
+  assert.match(theirs(), /at night/);
+  assert.equal(save('builder', 'Labels are printed at night, as the founder is asleep.', { source: 'my plan', replaces: own.item.id }).item.source, 'founder in chat', 'and stays theirs');
 });
 
 test('only what settles a question keeps it from the founder', () => {

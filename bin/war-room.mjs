@@ -917,8 +917,8 @@ If macOS asks to let it use your project folder, choose Allow.`);
           break;
         }
         // So does the founder's 做到完, or a task it took and has not reported (each has its own limit).
-        const { carryOn, goalOnStop, lastSaid } = await import('../server/carryon.mjs');
-        const reason = room.read('chats')[chat.id]?.goal ? goalOnStop(room, chat, lastSaid(input)) : carryOn(room, chat);
+        const { carryOn, changedSinceRun, goalOnStop, lastSaid } = await import('../server/carryon.mjs');
+        const reason = room.read('chats')[chat.id]?.goal ? goalOnStop(room, chat, lastSaid(input), changedSinceRun(input)) : carryOn(room, chat);
         if (reason) process.stdout.write(JSON.stringify({ decision: 'block', reason }));
       }
     } catch {}

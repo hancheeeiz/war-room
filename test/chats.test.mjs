@@ -286,3 +286,24 @@ test('做到完: a chat with no task carries on until it says done and has check
   say('唔使做到完');
   assert.equal(stop('e'), '');
 });
+
+test('做到完: "done" is refused while files were changed after the last command', () => {
+  const dir = room();
+  const c = chat(dir, 'Fixer');
+  const record = path.join(dir, 'record.jsonl');
+  const use = (name, input = {}) => fs.appendFileSync(record, `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } })}\n`);
+  const at = { ...c, transcript_path: record };
+  fs.writeFileSync(record, '');
+  run(dir, ['hook-session-start'], at);
+  run(dir, ['hook-chat', 'prompt'], { ...at, prompt: '做到完：修好佢' });
+  const stop = () => run(dir, ['hook-chat', 'stop'], { ...at, last_assistant_message: '目標完成：修好' }).stdout;
+  use('Bash', { command: 'npm test' });
+  use('Edit', { file_path: '/x/a.js' });
+  assert.match(JSON.parse(stop()).reason, /nothing has tested them/);
+  assert.match(JSON.parse(stop()).reason, /nothing has tested them/, 'saying it again does not help');
+  use('Bash', { command: 'npm test' });
+  use('Write', { file_path: '/x/NOTES.md' });
+  const next = stop();
+  assert.ok(next === '' || !/nothing has tested/.test(next), 'tested after the change; a note does not count');
+  if (next) assert.equal(stop(), '');
+});

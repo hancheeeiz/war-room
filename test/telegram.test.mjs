@@ -108,7 +108,7 @@ test('Telegram: no name to type, same-named folders are one project, and old ask
   said.length = 0;
   updates = [msg(13, 'shop add a page'), msg(14, 'and a photo')];
   await bot.once({ wait: 0 });
-  assert.deepEqual(said, [['/shop', 'add a page'], ['/shop', 'and a photo']]);
+  assert.deepEqual(said, [['/shop', 'shop add a page'], ['/shop', 'and a photo']]);
 });
 
 test('Telegram: a rule is saved only after the button, and the founder can ask for today', async (t) => {
@@ -186,12 +186,12 @@ test('Secretary: answers at once, hands work over in the founder\'s own words on
   const fromFounder = () => store.read('messages').filter((m) => m.from === 'founder');
   const settle = () => new Promise((r) => setTimeout(r, 50));
   const before = fromFounder().length;
-  useRunner(async (prompt) => { assert.match(prompt, /Shop/); assert.ok(!prompt.includes('git push origin main'), 'no commands go to the model'); return '{"reply":"冇人做緊。","forward":false}'; });
+  useRunner(async (prompt) => { assert.match(prompt, /Shop/); assert.ok(!prompt.includes('git push origin main'), 'no commands go to the model'); return '{"reply":"冇人做緊。","parts":[]}'; });
   assert.equal(say('邊個做緊嘢？'), '');
   await settle();
   assert.equal(thread().pop().text, '冇人做緊。');
   assert.equal(fromFounder().length, before, 'a question is not handed over');
-  useRunner(async () => 'here: {"reply":"我交俾大佬。","forward":true}');
+  useRunner(async () => 'here: {"reply":"明白。","parts":[{"kind":"do","project":"Shop","words":"加個搜尋"}]}');
   say('加個搜尋');
   await settle();
   assert.equal(fromFounder().length, before + 1);
@@ -215,7 +215,7 @@ test('Secretary: with an API key it asks the Claude API, and chats cannot read o
     req.on('end', () => {
       seen.push({ url: req.url, key: req.headers['x-api-key'], body: JSON.parse(body) });
       res.writeHead(req.headers['x-api-key'] === 'good' ? 200 : 401, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(req.headers['x-api-key'] === 'good' ? { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '{"reply":"好","forward":false}' }] } : { error: { message: 'bad key' } }));
+      res.end(JSON.stringify(req.headers['x-api-key'] === 'good' ? { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '{"reply":"好"}' }] } : { error: { message: 'bad key' } }));
     });
   });
   await new Promise((r) => fake.listen(0, '127.0.0.1', r));
@@ -223,7 +223,7 @@ test('Secretary: with an API key it asks the Claude API, and chats cannot read o
   process.env.WAR_ROOM_API_BASE = `http://127.0.0.1:${fake.address().port}`;
   await assert.rejects(runApi('hi', 'nope'), /bad key/);
   fs.writeFileSync(keyFile(), 'good\n');
-  assert.deepEqual(await ask({ projects: [], history: [], words: 'hi' }), { reply: '好', forward: false });
+  assert.deepEqual(await ask({ projects: [], history: [], words: 'hi' }), { reply: '好', parts: [], move: [], look: [], about: '' });
   assert.equal(seen.at(-1).url, '/v1/messages');
   assert.match(founderYesReason({ tool_name: 'Read', tool_input: { file_path: '/Users/me/.config/war-room/secretary-key' } }), /secret file/);
   assert.match(founderYesReason({ tool_name: 'Bash', tool_input: { command: 'cat ~/.config/war-room/secretary-key' } }), /secret file/);

@@ -11,7 +11,7 @@ import { starterRules } from './starter-rules.mjs';
 import { STANDING_KINDS, standingSign } from './standing.mjs';
 import { address, chatList, findChat, pastDue, setCommanderChat } from './chats.mjs';
 import { upkeep, upkeepText } from './upkeep.mjs';
-import { MEMORY_KINDS, nextId, now, overlap, sameTopic, sign, verify, words } from './store.mjs';
+import { MEMORY_KINDS, likeness, nextId, now, overlap, sameTopic, sign, verify, words } from './store.mjs';
 import { coveredBy } from './deletes.mjs';
 import { pushFounder } from './push.mjs';
 
@@ -39,9 +39,23 @@ function today() {
 
 // Problems and ideas are a running record, not decisions: stored straight away, no conflict check.
 const LOG_KINDS = ['problem', 'idea', 'todo'];
-export const SECRET = /(sk-[a-z0-9]{10,}|AKIA[0-9A-Z]{12,}|-----BEGIN|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|password\s*[:=])/i;
+export const SECRET = /(\bsk-[a-z0-9]{10,}|\bsk-[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[a-z]-[\w-]{10,}|\bAIza[\w-]{30,}|\b\d{8,10}:[\w-]{30,}|AKIA[0-9A-Z]{12,}|-----BEGIN|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|\b[sr]k_(?:live|test)_\w{10,}|\bwhsec_\w{16,}|(?:api[_-]?key|[_-]key|secret|token)[\w-]*\s*[:=：]\s*[\"']?(?=[\w+/=-]*\d)(?=[\w+/=-]*[a-z])[\w+/=-]{16,}|(?:password|密碼)\s*[:=：]\s*(?:(?=[!-~]*\d)[!-~]{4,}|(?!password|email)[!-~]{6,}(?=\s*(?:$|[\n，。；,;])))|(?:password|密碼)\s+(?=[!-~]*\d)(?=[!-~]*[a-z])[!-~]{8,}|(?:password|passcode|密碼)\s*(?:係|是|is)\s*(?=[!-~]*\d)[!-~]{6,})/i;
+// What an agent wants stored is held to more: "password:" with anything behind it. (It can say it in other words; the
+// founder, writing about a login page, should not have to.)
+const agentSecret = (text) => SECRET.test(text) || /password\s*[:=]/i.test(text);
+// The same in something the founder says, where a key or token is often given in passing ("個 token 係 …").
+export const saysSecret = (text) => SECRET.test(text) || /(?:token|secret|\bkey)\s*(?:[:=：]|係|是|\bis\b)\s*(?=[!-~]*\d)(?=[!-~]*[a-z])[!-~]{8,}/i.test(text);
+// The founder's own words for the commander, marked to wake its chat (see wake.mjs). Not a tool: no agent can do this.
+export function founderSays(store, text) {
+  return store.update('messages', (messages) => {
+    const m = { id: messages.length + 1, from: 'founder', to: store.config().commander, kind: 'info', text, date: now(), open: true, wake: true };
+    messages.push(m);
+    store.log({ agent: 'founder', event: 'message', id: m.id, to: m.to });
+    return m;
+  });
+}
 export function autoRemember(store, { kind, text, source, tags = [] }) {
-  if (SECRET.test(text)) text = '[not stored: looked like a password, key or card number]';
+  if ((source === 'founder (page or Telegram)' ? SECRET.test(text) : agentSecret(text))) text = '[not stored: looked like a password, key or card number]';
   return store.update('memory', (memory) => {
     const item = { id: nextId(memory, 'm'), kind, text, date: now(), source, tags, status: 'active' };
     memory.push(item);
@@ -474,7 +488,7 @@ export const TOOLS = [
       required: ['agent', 'kind', 'text'],
     },
     run: (store, a) => {
-      if (/(sk-[a-z0-9]{10,}|AKIA[0-9A-Z]{12,}|-----BEGIN|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|password\s*[:=])/i.test(a.text)) {
+      if (a.source === 'founder (page or Telegram)' ? SECRET.test(a.text) : agentSecret(a.text)) {
         throw new Refused('This looks like a secret (key, password or card number). The war room never stores secrets.');
       }
       if (a.everywhere) {
@@ -521,7 +535,7 @@ export const TOOLS = [
       const memory = store.read('memory');
       const hits = memory
         .filter((m) => (a.includeReplaced || m.status === 'active') && (!a.kinds?.length || a.kinds.includes(m.kind)))
-        .map((m) => ({ ...m, score: overlap(m.text, a.query) + (m.tags || []).filter((t) => words(a.query).includes(t.toLowerCase())).length * 2 }))
+        .map((m) => ({ ...m, score: likeness(m.text, a.query) + (m.tags || []).filter((t) => words(a.query).includes(t.toLowerCase())).length * 2 }))
         .filter((m) => m.score > 0)
         .sort((x, y) => y.score - x.score || y.date.localeCompare(x.date))
         .slice(0, 12);
@@ -584,6 +598,8 @@ export const TOOLS = [
       expireApprovals(store);
       const ap = store.read('approvals').find((x) => x.id === a.id);
       if (!ap) throw new Refused(`No approval ${a.id}.`);
+      // The one that asked knows now, so it is not woken for the same yes later (see wake.mjs).
+      if (ap.status === 'approved' && !ap.woke) store.update('approvals', (all) => { const x = all.find((y) => y.id === ap.id); if (x) x.woke = true; });
       if (ap.status === 'approved' && ap.chosen) return { ...ap, next: `The founder approved deleting ONLY these: ${ap.chosen.join(', ')}. Delete them with one rm that names only them; leave everything else.` };
       return ap;
     },

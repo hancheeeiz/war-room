@@ -54,14 +54,42 @@ export function sharedMemory() {
   return Array.isArray(list) ? list : [];
 }
 
-export function rememberEverywhere({ kind, text, source, project }) {
+// max: the founder's own words are kept whole (see hub.mjs); what an agent writes stays short.
+export function rememberEverywhere({ kind, text, source, project, max = 500 }) {
   const list = sharedMemory();
   const same = list.find((m) => m.text.trim().toLowerCase() === String(text).trim().toLowerCase());
   if (same) return same;
   const id = `b${list.reduce((n, m) => Math.max(n, Number(String(m.id).slice(1)) || 0), 0) + 1}`;
-  const item = { id, kind, text: String(text).slice(0, 500), date: now(), source, project };
+  const item = { id, kind, text: String(text).slice(0, max), date: now(), source, project };
   writeJson('memory.json', [...list, item].slice(-MEMORY_CAP));
   return item;
+}
+
+// ── Thoughts that belong to no project yet ───────────
+// What the founder said that fits no known project (an idea for a game not started, say). Kept word for word until
+// they say where it goes; nothing here is acted on.
+const LOOSE_KEEP = 500;
+export function looseThoughts() {
+  const list = readJson('inbox.json', []);
+  return (Array.isArray(list) ? list : []).filter((x) => x && !x.went);
+}
+export function keepLoose({ kind, text, about }) {
+  const list = readJson('inbox.json', []);
+  const id = `i${list.reduce((n, x) => Math.max(n, Number(String(x.id).slice(1)) || 0), 0) + 1}`;
+  const item = { id, kind, text: String(text).slice(0, 4096), ...(about ? { about } : {}), date: now() };
+  // What already found its place goes first when the list is full.
+  let next = [...list, item];
+  while (next.length > LOOSE_KEEP) { const i = next.findIndex((x) => x.went); next = next.filter((_, n) => n !== Math.max(0, i)); }
+  writeJson('inbox.json', next);
+  return item;
+}
+export function placeLoose(id, project) {
+  const list = readJson('inbox.json', []);
+  const x = list.find((y) => y.id === id && !y.went);
+  if (!x) return null;
+  x.went = project;
+  writeJson('inbox.json', list);
+  return x;
 }
 
 export function brainBrief() {

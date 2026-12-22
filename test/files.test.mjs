@@ -120,7 +120,7 @@ test('a key inside a zip, an Office file, a database or something packed keeps i
   const zero = Buffer.alloc(64);
   const no = {
     'shop.zip': zip({ 'readme.txt': 'hello', 'src/config.js': `const key = '${KEY}'` }), 'names.zip': zip({ 'app/.env': 'A=1' }), 'notes.docx': zip({ 'word/document.xml': `<w:t>password: hunter2222</w:t>` }),
-    'data.sqlite': Buffer.concat([Buffer.from('SQLite format 3\0'), zero, Buffer.from(KEY), zero]), 'all.tar.gz': zlib.gzipSync(Buffer.concat([zero, Buffer.from(KEY)])),
+    'text.png': Buffer.from(KEY), 'old.doc': Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0]), zero, Buffer.from(KEY, 'utf16le')]), 'data.sqlite': Buffer.concat([Buffer.from('SQLite format 3\0'), zero, Buffer.from(KEY), zero]), 'all.tar.gz': zlib.gzipSync(Buffer.concat([zero, Buffer.from(KEY)])),
     'locked.zip': zip({ 'a.txt': 'x' }, { flags: 1 }), 'cut.zip': zip({ 'a.txt': 'x'.repeat(500) }).subarray(0, 60), 'x.7z': Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 0]),
   };
   for (const [name, data] of Object.entries(no)) assert.match(send(put(path.join(dir, name), data)).error || 'sent', /looks like a key|cannot be looked into/, name);

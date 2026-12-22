@@ -120,14 +120,16 @@ function unzip(zip, most) {
 // a way that cannot be looked into.
 const PACKED = ['7z\xbc\xaf', 'Rar!', 'BZh', '\xfd7zXZ', '\x28\xb5\x2f\xfd'];
 function holdsKey(data, name, deep = 0) {
-  if (isPicture(name)) return false;
+  const text = textOf(data);
+  if (isPicture(name)) return SECRET.test(text); // text that is only called a picture
   const starts = (mark) => data.subarray(0, mark.length).equals(Buffer.from(mark, 'latin1'));
   if (deep > 3 || PACKED.some(starts)) throw new Error('packed');
   if (starts('PK\x03\x04')) return unzip(data, UNPACKED).some((x) => KEY_FILE.test(`/${x.name}`) || holdsKey(x.data, x.name, deep + 1));
   if (starts('\x1f\x8b')) return holdsKey(zlib.gunzipSync(data, { maxOutputLength: UNPACKED }), '', deep + 1);
-  const text = textOf(data);
-  // A cell of a sheet can hold 0.1234567890123456, which is no card number.
-  return SECRET.test(deep || !text ? (text || data.toString('utf8')).replace(/\.\d+/g, '.') : text) || (deep > 0 && SECRET.test(name));
+  if (text && !deep) return SECRET.test(text);
+  // An old Word file has a zero byte after each letter. A cell of a sheet can hold 0.1234567890123456: no card number.
+  const all = (text || data.toString('utf8')).replace(/\.\d+/g, '.');
+  return [all, all.replaceAll('\0', ''), deep ? name : ''].some((t) => SECRET.test(t));
 }
 
 // { name, data } or { error }.

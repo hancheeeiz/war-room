@@ -300,6 +300,74 @@ test('an answer to "stopped after three tries" goes to that project, not to the 
   assert.deepEqual(p.said[1][2], { sure: true, named: true });
 });
 
+test('a task that failed too often: one message, and the answer to it settles it', async (t) => {
+  const { store } = room('Fails');
+  const p = await phone(t);
+  store.update('team', (l) => { l.push({ name: 'maker', role: 'Maker' }); });
+  store.update('goals', (l) => { l.push({ id: 'g1', title: 'Ship', status: 'active', milestones: [] }); });
+  tool(store, 'create_task', { agent: 'commander', goalId: 'g1', title: '加搜尋', assignTo: 'maker', doneCheck: 'it works' });
+  for (let i = 0; i < 3; i += 1) {
+    callTool(store, 'get_task_packet', { agent: 'maker' });
+    tool(store, 'report_done', { agent: 'maker', taskId: 't1', summary: 'x', evidence: 'e' });
+    tool(store, 'verify_task', { agent: 'commander', taskId: 't1', accepted: false, howChecked: '太慢' });
+  }
+  await p.round();
+  await p.round();
+  assert.deepEqual(p.messages.filter((m) => m.text.includes('加搜尋')).map((m) => m.text), ['🛑 【Fails】「加搜尋」試咗三次都唔得，停低咗。\n原因：太慢\n想點做，直接覆我。']);
+  const m = p.find('加搜尋');
+  assert.deepEqual(m.markup.inline_keyboard.flat().map((k) => k.text), ['✍️ 自己答']);
+  await p.write('試下第二個方法', m);
+  assert.match(m.text, /✓ 你答：試下第二個方法$/);
+  assert.deepEqual(p.said, [], 'not told to the project a second time');
+  assert.match(inbox(store)[0][1], /stuck task t1/);
+  assert.equal(store.read('tasks')[0].answered.text, '試下第二個方法');
+  await p.write('再答', m);
+  assert.match(p.last().text, /已經處理咗/);
+});
+
+test('a stuck task answered on the page before the message went out is not sent', async (t) => {
+  let at = new Date(2026, 11, 22, 12, 0).getTime();
+  let waiting = [{ kind: 'task', key: 'k1', dir: '/s', id: 't1', who: 'maker', text: '「頁」試咗三次', suggested: '', told: 'stuck:/s:t1:', atMs: at }];
+  const p = await phone(t, { clock: () => at, idle: () => 0, overview: () => [{ dir: '/s', name: 'Sat', approvals: [], waiting, project: { working: [] } }] });
+  waiting = [{ ...waiting[0], key: 'k2', told: 'stuck:/s:t2:' }];
+  tell('🛑 【Sat】「頁」試咗三次', { project: 'Sat', needs: true, key: 'stuck:/s:t2:', at });
+  await p.round();
+  waiting = [];
+  at += 20 * 60e3;
+  await p.round();
+  assert.deepEqual(p.messages.filter((m) => m.text.includes('Sat')), []);
+});
+
+test('a turn that broke off is not told as finished', async (t) => {
+  let at = new Date(2026, 11, 22, 12, 0).getTime();
+  const names = { [A]: 'Told', [B]: 'Limit', [CMD]: 'Other' };
+  const working = Object.entries(names).map(([id, title]) => ({ id, title, doing: 'x' }));
+  const project = { working, broke: {} };
+  const answers = [];
+  const p = await phone(t, { clock: () => at, answer: (x) => { answers.push(x); return '交咗。'; }, overview: () => [{ dir: '/b', name: 'Brk', approvals: [], waiting: [], project }] });
+  at += 5 * 60e3;
+  await p.round();
+  working.length = 0;
+  project.broke = { [A]: 'told', [B]: 'limit', [CMD]: 'other' };
+  at += 60e3;
+  await p.round();
+  const seen = () => p.messages.map((m) => m.text).filter((x) => x.includes('【Brk】'));
+  assert.deepEqual(seen(), ['⛽️ 【Brk】Limit 撞到用量上限，停咗。', '⚠️ 【Brk】Other 中途斷咗。']);
+  // The line about it (rounds.mjs) has a button: the answer goes to that very chat.
+  tell('⚠️ 【Brk】Told 中途斷咗，未做完。', { project: 'Brk', needs: true, chat: A, dir: '/b', at });
+  await p.round();
+  const m = p.last();
+  await p.tap(m, '繼續');
+  assert.deepEqual(answers, [{ dir: '/b', kind: 'chat', id: A, text: '繼續' }]);
+  assert.match(m.text, /✓ 你答：繼續\n交咗。$/);
+  // It works again before the message went out.
+  delete project.broke[A];
+  tell('⚠️ 【Brk】Told 中途斷咗，未做完。', { project: 'Brk', needs: true, chat: A, dir: '/b', at });
+  const n = p.messages.length;
+  await p.round();
+  assert.equal(p.messages.length, n);
+});
+
 test('a chat that gave up is told once, not also as stopped', async (t) => {
   let at = new Date(2026, 11, 22, 12, 0).getTime();
   const working = [{ id: A, title: 'Builder', doing: 'x' }];

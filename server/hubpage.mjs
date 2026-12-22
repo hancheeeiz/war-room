@@ -7,7 +7,7 @@ export const PAGE = String.raw`<!doctype html><html lang="zh-HK"><head><meta cha
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif;padding:max(16px,env(safe-area-inset-top)) 16px 96px;max-width:560px;margin:0 auto}
 .date{color:var(--dim);font-size:13px;margin-top:6px}h1{font-size:22px;line-height:1.3;margin:4px 0 6px;font-weight:600}.live{color:var(--dim);font-size:13px;display:flex;align-items:center;gap:6px}.live i{width:8px;height:8px;border-radius:50%;background:var(--ok)}.live.off i{background:var(--warn)}
 .clip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.q{color:var(--dim);font-size:12px;margin:22px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.card.next{border:2px solid var(--acc)}.card.link{cursor:pointer}
-.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:8px;margin-right:6px}.t-approve{background:#3a2f12;color:var(--warn)}.t-delete{background:#3a1715;color:var(--bad)}.t-rule{background:#1d2a3a;color:#8fb8e8}.t-question{background:#2f2417;color:var(--acc)}.t-goal{background:#17301f;color:var(--ok)}.proj{color:var(--dim);font-size:12px}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:8px;margin-right:6px}.t-approve{background:#3a2f12;color:var(--warn)}.t-delete{background:#3a1715;color:var(--bad)}.t-rule{background:#1d2a3a;color:#8fb8e8}.t-question{background:#2f2417;color:var(--acc)}.t-goal{background:#17301f;color:var(--ok)}.t-task{background:#3a1715;color:var(--bad)}.proj{color:var(--dim);font-size:12px}
 h2{font-size:17px;margin:8px 0 4px;font-weight:600}.p{color:var(--dim);font-size:14px;margin:3px 0}.p b{color:var(--ink);font-weight:600}
 details{margin-top:8px}summary{color:var(--dim);font-size:13px}code{display:block;background:#0e0c0b;border-radius:8px;padding:8px;margin-top:6px;font:12px/1.35 ui-monospace,monospace;color:#d9cfc5;overflow-wrap:anywhere;max-height:140px;overflow:auto}
 .items{margin:10px 0 0;border-top:1px solid var(--line)}.item{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}.item input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--bad)}.item .s{color:var(--dim);font-size:12px}.path{overflow-wrap:anywhere}.all{color:var(--acc);font-size:13px;background:none;border:0;padding:8px 0;flex:none}
@@ -34,9 +34,9 @@ async function load(){if(busy||armed)return;try{const r=await fetch('/api/overvi
 function connect(){if(!window.EventSource)return;const es=new EventSource('/api/events?t='+encodeURIComponent(T));es.onmessage=e=>{liveOk=true;try{take(JSON.parse(e.data))}catch{}};es.onerror=()=>{liveOk=false;setLive()}}
 function setLive(){const l=document.getElementById('live');l.className='live'+(liveOk?'':' off');l.innerHTML='<i></i>'+(liveOk?'即時':'每 15 秒更新')+(data?' · '+new Date(data.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'')}
 // Everything that waits for the founder, the oldest first: approvals (a), questions and new goals (w). Rules come last.
-function queue(){const q=[];for(const r of data.rooms){for(const a of r.approvals)q.push({r,a,k:a.id+a.dir,kind:a.kind,at:a.askedMs||0});for(const w of r.waiting||[])q.push({r,w,k:w.key+w.dir,kind:w.kind==='goal'?'goal':'question',at:w.atMs||0})}
+function queue(){const q=[];for(const r of data.rooms){for(const a of r.approvals)q.push({r,a,k:a.id+a.dir,kind:a.kind,at:a.askedMs||0});for(const w of r.waiting||[])q.push({r,w,k:w.key+w.dir,kind:w.kind==='chat'?'question':w.kind,at:w.atMs||0})}
 return q.sort((x,y)=>(later.indexOf(x.k)-later.indexOf(y.k))||((x.kind==='rule')-(y.kind==='rule'))||(x.at-y.at))}
-const kindName=k=>({approve:'批准',delete:'刪嘢',rule:'新規矩',question:'問你',goal:'新目標'}[k]||'批准');
+const kindName=k=>({approve:'批准',delete:'刪嘢',rule:'新規矩',question:'問你',goal:'新目標',task:'卡住'}[k]||'批准');
 const CHOICES={keep:'照做',improve:'做改良版',later:'遲啲先做',drop:'唔做'};
 const stopBtn=c=>c.stop?'<button class="all" data-stop="'+esc(c.stop)+'" data-c="'+esc(c.id)+'">⏹ 停</button>':'';
 function doingRows(list){return list.map(c=>'<div class="doing"><i></i><div><b>'+esc(c.title)+'</b>'+(c.doing?' · '+esc(c.doing):'')+'<div class="proj">'+ago(c.agoMs)+(c.model?' · '+esc(c.model):'')+'</div>'+stopBtn(c)+'</div></div>').join('')}
@@ -79,7 +79,7 @@ return '<button class="back" data-back="1">‹ 項目</button>'+(g?'<div class="
 // A question or a new goal. What is agreed to is what was drawn here (shown), also when something newer came in.
 function waitCard(x){const w=x.w,k=esc(x.k),goal=w.kind==='goal';shown[x.k]=w;
 const b=(how,text,cls)=>'<button class="b'+(cls||'')+'" data-w="'+k+'" data-do="'+how+'">'+text+'</button>';
-const meta=[w.who?esc(w.who)+(goal?'':' 問'):'',w.count>1?'問咗 '+w.count+' 次':'',w.atMs?ago(w.atMs):''].filter(Boolean).join(' · ');
+const meta=[w.who?esc(w.who)+(goal||w.kind==='task'?'':' 問'):'',w.count>1?'問咗 '+w.count+' 次':'',w.atMs?ago(w.atMs):''].filter(Boolean).join(' · ');
 const rec=goal?(CHOICES[w.recommendation]?'<b>'+CHOICES[w.recommendation]+'</b>'+(w.reason?'，因為 '+esc(w.reason):''):''):w.suggested?'<b>'+esc(w.suggested)+'</b>':'';
 return '<div class="card next"><span class="tag t-'+x.kind+'">'+kindName(x.kind)+'</span><span class="proj">'+esc(x.r.name)+'</span><h2 class="ask'+(String(w.text).length>120?' long':'')+'">'+esc(w.text)+'</h2>'
 +(goal&&w.suggested?'<div class="p">改良版：<b>'+esc(w.suggested)+'</b></div>':'')+(rec?'<div class="p ask">建議：'+rec+'</div>':'')+'<div class="p" style="font-size:12px;margin-top:6px">'+meta+'</div>'

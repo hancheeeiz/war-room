@@ -913,10 +913,24 @@ If macOS asks to let it use your project folder, choose Allow.`);
       let chat;
       for (let i = 0; i < 10 && !(chat = room.exists() && room.read('chats')[id]); i += 1) await new Promise((r) => { setTimeout(r, 500); });
       if (!chat) break;
+      // Under StopFailure: the turn broke off, so its last words are the error, not a question.
+      const broke = input.hook_event_name === 'StopFailure';
       const { asksSomething, waitForYes } = await import('../server/wake.mjs');
       const { lastSaid } = await import('../server/carryon.mjs');
-      const text = await waitForYes(room, { ...chat, id }, { words: true, asked: asksSomething(lastSaid(input)), noteMs: 60e3, graceMs: 5000, alive: () => process.ppid === parent });
+      const text = await waitForYes(room, { ...chat, id }, { words: true, asked: !broke && asksSomething(lastSaid(input)), noteMs: 60e3, graceMs: 5000, alive: () => process.ppid === parent });
       if (text) { process.stderr.write(text); process.exitCode = 2; }
+    } catch {}
+    break;
+  }
+  case 'hook-question': {
+    // A chat opens a box with choices, and the founder is not at this Mac: nobody would see it, and it would stand still.
+    // It is told to end its turn with the question instead, which reaches the phone. Silent in every other case.
+    if (process.env.WAR_ROOM_AGENT) break;
+    try {
+      const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+      if (input.tool_name !== 'AskUserQuestion' || !roomFor(input, store).exists()) break;
+      const { founderAway } = await import('../server/telegram.mjs');
+      if (founderAway()) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The founder is not at the Mac. Finish everything that does not need the answer. Then end your turn with the question, the options and your suggestion on a line that starts with 等你決定：' } }));
     } catch {}
     break;
   }

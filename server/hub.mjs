@@ -24,8 +24,9 @@ import { PAGE } from './hubpage.mjs';
 import { keepLoose, knownProjects, looseThoughts, placeLoose, profile, rememberEverywhere, sharedMemory } from './brain.mjs';
 import { allMemory } from './memory.mjs';
 import { FROM_FOUNDER, REPLACEABLE, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
-import { answerChat, answerQuestion, decideGoal, stopGoal, waitingFor } from './answers.mjs';
-import { endsGoal } from './carryon.mjs';
+import { answerChat, answerQuestion, answerStuck, decideGoal, stopGoal, waitingFor } from './answers.mjs';
+import { whenText } from './broke.mjs';
+import { endsGoal, tellsBreak } from './carryon.mjs';
 import { commanderReach } from './wake.mjs';
 import { projectView } from './projectview.mjs';
 
@@ -60,6 +61,8 @@ const MISSED_DAYS = 7;
 const SAID_FOR = 2 * 3600e3;
 // What each chat that stopped a short while ago said last: { chat id: text }.
 const lastWords = (chats) => Object.fromEntries(chats.filter((c) => c.said && c.now !== 'working' && Date.now() - (c.lastMs || 0) < SAID_FOR).map((c) => [c.id, c.said]));
+// Whose turn broke off, and how: 'limit' or 'other', or 'told' when the founder hears of it anyway (rounds.mjs).
+const brokenOff = (store, chats) => Object.fromEntries(chats.filter((c) => c.broke && c.now !== 'working').map((c) => [c.id, tellsBreak(store, c) ? 'told' : c.broke.kind]));
 // A path as the founder reads it on a phone: inside the project from its folder, elsewhere from ~.
 const shortPath = (p, dir) => { const r = path.relative(dir, p); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : p.replace(os.homedir(), '~'); };
 
@@ -87,7 +90,7 @@ export function overview() {
     return {
       ...base, dir: same_[0].dir, dirs: same_.map((r) => r.dir), approvals: all((r) => r.approvals), missed: all((r) => r.missed),
       asks: all((r) => r.asks).sort((a, b) => b.lastMs - a.lastMs).slice(0, 8), waiting,
-      project: { ...base.project, next: base.project.next || all((r) => r.project.next || [])[0] || null, said: Object.assign({}, ...all((r) => r.project.said || [])), working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
+      project: { ...base.project, next: base.project.next || all((r) => r.project.next || [])[0] || null, said: Object.assign({}, ...all((r) => r.project.said || [])), broke: Object.assign({}, ...all((r) => r.project.broke || [])), working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
     };
   });
 }
@@ -127,7 +130,7 @@ function perFolder() {
       const w = waitingFor(store, { chats, project: name });
       asks = w.asks.slice(0, 8);
       waiting = w.waiting.map((x) => ({ ...x, dir: p.dir }));
-      project = { ...projectView(store, { chats }), said: lastWords(chats) };
+      project = { ...projectView(store, { chats }), said: lastWords(chats), broke: brokenOff(store, chats) };
     } catch {}
     return { dir: p.dir, name, pct: s.pct, done: s.done, total: s.total, steps: s.steps, review: s.review, approvals, asks, waiting, missed, project };
   });
@@ -152,6 +155,12 @@ export function answer({ dir, kind, id, text }) {
   const p = rooms().find((x) => x.dir === dir);
   if (!p) throw new Error('呢部機搵唔到呢個項目。');
   if (kind === 'chat') return answerChat(storeOf(p.dir), String(id), text);
+  if (kind === 'task') {
+    const same = inCopies(p.dir, 'tasks', id);
+    const line = answerStuck(storeOf(p.dir), String(id), text);
+    for (const s of same) answerStuck(s, String(id), text, { tell: false });
+    return line;
+  }
   if (kind !== 'question') throw new Error('Unknown kind of question.');
   const q = inCopies(p.dir, 'memory', id);
   const said = answerQuestion(storeOf(p.dir), String(id), text);
@@ -189,10 +198,10 @@ function stopAll(room) {
   return `【${room.name}】${lines.join('\n') || '而家冇 chat 做緊「做到完」，冇嘢要停。'}`;
 }
 
-// A project that was moved has the same open question or goal in its old folder too: it is settled there as well, or it
-// would come back as if nobody had answered.
+// A project that was moved has the same open question, stuck task or goal in its old folder too: it is settled there as
+// well, or it would come back as if nobody had answered.
 function inCopies(dir, file, id) {
-  const open = (s) => s.read(file).find((x) => x.id === String(id) && ['active', 'judged'].includes(x.status));
+  const open = (s) => s.read(file).find((x) => x.id === String(id) && ['active', 'judged', 'stuck'].includes(x.status) && !x.answered);
   const mine = open(storeOf(dir));
   const name = storeOf(dir).config().project;
   return !mine || !name ? [] : rooms().filter((x) => x.dir !== dir).map((x) => storeOf(x.dir))
@@ -238,6 +247,7 @@ function handOver(room, words, { whole = words, unsure = false, said = '' } = {}
   const reach = commanderReach(store);
   if (reach === 'listening') return { link, note: '叫緊大佬起身做，做完覆你。' };
   if (reach === 'working') return { link, note: '大佬做緊嘢，做完手頭嗰樣就睇。' };
+  if (reach === 'limit') return { link, note: `⛽️ 留咗俾大佬，但用量到頂，${whenText(store.read('chats')[store.config().commanderChat].broke?.resetAt)} 先恢復。到時佢冇郁，喺電腦開返佢個 chat 講句嘢就得。` };
   if (reach === 'unsure') return { link, note: '大佬可能做緊嘢，亦可能停咗。如果等咗一陣都冇覆，喺電腦開返佢個 chat 講句嘢就得。' };
   try { if (wakeCommander(store)) return { link, note: '大佬開工緊，做完覆你。' }; } catch {}
   return { link, note: reach === 'asleep' ? '⚠️ 而家叫唔醒大佬。喺電腦開返大佬個 chat 講句嘢，佢就會收到。' : '已留言俾大佬，佢下次開工先睇到。' };

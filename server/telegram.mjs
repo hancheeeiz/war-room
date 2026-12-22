@@ -28,6 +28,15 @@ export function idleSeconds() {
   idleCache = { at: Date.now(), value };
   return value;
 }
+// Is the founder surely not at this computer? Only with Telegram on, where they can be reached; where the idle time cannot
+// be read, no.
+export function founderAway({ idle = idleSeconds } = {}) {
+  if (!telegramConfig()) return false;
+  const mode = read(stateFile(), {}).mode || 'auto';
+  if (mode !== 'auto') return mode === 'away';
+  const seconds = idle();
+  return Number.isFinite(seconds) && seconds >= AWAY_AFTER;
+}
 const MAX_ITEMS = 8;
 export const telegramFile = () => path.join(userDir(), 'telegram.json');
 const stateFile = () => path.join(userDir(), 'telegram-state.json');
@@ -97,6 +106,7 @@ export function waitMessage(name, w, waited = '') {
       reply_markup: { inline_keyboard: rowsOf(choices.map((c) => button(CHOICE[c], c)), 2) },
     };
   }
+  if (w.kind === 'task') return { text: `🛑 【${name}】${waited}${clean(w.text)}`, reply_markup: { inline_keyboard: [[button('✍️ 自己答', 'own')]] } };
   // What cannot be shown cannot be agreed to with one tap.
   const agree = w.suggested && !SECRET.test(w.suggested);
   return {
@@ -240,9 +250,9 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
         ...Object.entries(MILESTONES).map(([g, head]) => part(head, (groups?.[g] || []).map((m) => `• ${short(m.title)} ${m.pct}%${m.due ? `（${m.due} 到期）` : ''}`))),
         groups?.done?.length ? `已完成：${groups.done.length} 個` : null,
         part('做緊嘢嘅 chat', p.rooms.flatMap((r) => r.project.working).map((c) => `• ${short(c.title)}${c.doing ? `：${short(c.doing)}` : ''}`)),
-        part('等你答或者揀（撳數字睇）', waits.map((w, i) => `${i + 1}. ${w.kind === 'goal' ? '新目標' : short(w.who, 40)}：${short(clean(w.text))}`), PAGE),
+        part('等你答或者揀（撳數字睇）', waits.map((w, i) => `${i + 1}. ${{ goal: '新目標', task: '卡住' }[w.kind] || short(w.who, 40)}：${short(clean(w.text))}`), PAGE),
         approvals ? `等你批：${approvals} 樣（撳「${KEYS.list}」）` : null].filter(Boolean).join('\n\n'),
-      reply_markup: { inline_keyboard: [...rowsOf(waits.map((w, i) => ({ text: `${w.kind === 'goal' ? '🎯' : '🙋'} ${i + 1}`, callback_data: `w:${w.key}:show` })), 4), [{ text: '⬅️ 返回', callback_data: 'today' }]] },
+      reply_markup: { inline_keyboard: [...rowsOf(waits.map((w, i) => ({ text: `${{ goal: '🎯', task: '🛑' }[w.kind] || '🙋'} ${i + 1}`, callback_data: `w:${w.key}:show` })), 4), [{ text: '⬅️ 返回', callback_data: 'today' }]] },
     };
   }
 
@@ -378,6 +388,8 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     }
     const mins = (ms) => Math.max(1, Math.round(ms / 60e3));
     const said = Object.assign({}, ...rooms.map((r) => r.project.said || {}));
+    const broke = Object.assign({}, ...rooms.map((r) => r.project.broke || {}));
+    const stuck = new Map(rooms.flatMap((r) => r.waiting || []).filter((w) => w.told).map((w) => [w.told, w.key]));
     const lines = []; // needs: it waits on the founder
     const last = (doing) => (doing ? `\n最後做咗：${String(doing).replace(/^Finished: /, '').slice(0, 140)}` : '');
     const night = isNight(t);
@@ -394,10 +406,23 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       delete watch[g.chat];
       if (g.kind === 'silent') continue;
       if (wait && t - g.at < wait && !night) { goalsLater.push(g); continue; }
+      // About a chat whose turn broke off: not when it works again by now.
+      if (g.kind === 'line' && g.dir && !broke[g.chat]) continue;
+      // A task that failed too often stands in "waiting" too: one message for both, or none once it is answered.
+      const task = stuck.get(g.key);
+      if (!task && String(g.key).startsWith('stuck:')) continue;
+      if (task) { waiting.delete(task); asked[task] = t; }
       const asks = ['waiting', 'paused'].includes(g.kind);
       const line = { text: newsText(g), needs: asks || g.needs === true };
       // A reply to it is for that project, not for the one they spoke of last.
       if (g.kind === 'line' && line.needs && g.project) line.to = { project: g.project, about: line.text.split('\n')[0] };
+      if (task) Object.assign(line, { to: { key: task }, extra: { reply_markup: { inline_keyboard: [[{ text: '✍️ 自己答', callback_data: `w:${task}:own` }]] } } });
+      if (g.kind === 'line' && g.chat && g.dir) {
+        // About one chat: the answer goes to that chat.
+        const key = hashOf(`${g.dir}|${g.chat}`);
+        direct[key] = { key, kind: 'chat', dir: g.dir, id: g.chat, who: g.title, text: line.text, shown: line.text, at: g.at, suggested: '繼續' };
+        Object.assign(line, { to: { key }, extra: { reply_markup: { inline_keyboard: [[{ text: '▶️ 繼續', callback_data: `w:${key}:sug` }, { text: '✍️ 自己答', callback_data: `w:${key}:own` }]] } } });
+      }
       if (asks && g.dir) {
         // It says what the chat needs, so it can be answered like any other question: the answer goes to that chat.
         const paused = g.kind === 'paused'; // its buttons are its own, whatever else the app lists for that chat
@@ -414,6 +439,13 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     for (const [id, s] of Object.entries(stopped)) {
       if (t - s.at < wait) continue;
       delete stopped[id];
+      // Its turn broke off. With work left undone that is told on its own (rounds.mjs), else it is said here.
+      if (broke[id] === 'told') continue;
+      if (broke[id]) {
+        const text = broke[id] === 'limit' ? `⛽️ 【${s.project}】${s.title} 撞到用量上限，停咗。` : `⚠️ 【${s.project}】${s.title} 中途斷咗。`;
+        if (night) kept.push(text); else lines.push({ text });
+        continue;
+      }
       const next = rooms.find((r) => r.name === s.project)?.project.next;
       const text = `✅ 【${s.project}】${s.title} 停咗${wait ? ` ${mins(t - s.at)} 分鐘` : ''}${said[id] ? `\n佢話：${said[id]}` : last(s.doing)}${next ? `\n項目下一步：${String(next).slice(0, 140)}` : ''}`;
       if (night) kept.push(text); else lines.push({ text });

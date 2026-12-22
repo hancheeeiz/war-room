@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
 import { createDebate, launchDebate, runStatus, startWorker, stoppedWorkers } from './agents.mjs';
 import { inboxCounts, oldOpenWork, outsideTeam, tidyInbox } from './engine.mjs';
-import { CALL, beat, blockedOnly, blocker, dutyOf, isReady, mayStartCli, resultsText, sameFiles, toCheck } from './relay.mjs';
+import { CALL, STUCK_WAITS, beat, blockedOnly, blocker, dutyOf, isReady, mayStartCli, resultsText, sameFiles, toCheck } from './relay.mjs';
 import { tell } from './night.mjs';
 import { installedSkills, matchSkills, searchCatalogue, skillsText, suggest } from './skills.mjs';
 import { firstHeading, readShelfItem, resolveShelfPath } from './shelf.mjs';
@@ -456,7 +456,7 @@ export function brief(store, agent) {
     add(['## Learning notes still to write (one short note each, then shelve it with goalId and topic)'], learning.map(([g, due]) => `- ${g.id}: ${due.join('; ')}`));
     if (team.length) add(['## Your team (route each piece of work to the right role; hire adds one)'], team.map((m) => `- ${m.name}: ${m.role}${m.does ? ` — ${m.does}` : ''} (${m.use || 'claude'}${m.model ? ` ${m.model}` : ''})`));
     else add(['## Your team', 'No team yet. Hire the roles this goal needs with the hire tool (e.g. designer, backend, reviewer), then hand each its work.']);
-    add(['## Stuck: decide (nothing restarts these by itself; the founder was told. Go by their answer, or by what memory settles. reassign_task starts one again, to another role or after you changed what blocks it; verify_task accepts it as it is)'], tasks.filter((t) => t.status === 'stuck').map((t) => `- ${t.id} by ${t.agent}: ${clip(t.title, 120)}. Failed ${t.fails} times, last: ${clip(t.lastFail?.why || '', 200)}`), { now: true });
+    add([`## Stuck: decide (nothing restarts these by itself; the founder was asked. ${STUCK_WAITS} Then: reassign_task starts one again, to another role or after you changed what blocks it; verify_task accepts it as it is)`], tasks.filter((t) => t.status === 'stuck').map((t) => `- ${t.id} by ${t.agent}: ${clip(t.title, 120)}. Failed ${t.fails} times, last: ${clip(t.lastFail?.why || '', 200)}. ${t.answered ? `THE FOUNDER ANSWERED (${t.answered.date}): ${clip(t.answered.text.replace(/\s+/g, ' '), 300)}` : 'The founder has not answered yet.'}`), { now: true, longest: 800 });
     add(['## Reports waiting for you to verify'], toCheck(tasks).map((t) => `- ${t.id} by ${t.agent}: ${t.title}`), { now: true });
     add(['## Waiting on the founder'], memory.filter((m) => m.kind === 'question' && m.status === 'active').map((m) => `- [${m.id}] ${m.text}`), { now: true, more: 'recall with kinds ["question"]' });
     const unconfirmed = memory.filter((m) => isRule(m) && ['active', 'proposed'].includes(m.status) && !ruleInForce(m));
@@ -897,17 +897,19 @@ export const TOOLS = [
       needCommander(store, a.agent);
       if (a.assignTo === store.config().commander) throw new Refused('The commander does not take tasks: reassign it to a team member.');
       needTeamMember(store, a.assignTo);
+      const memory = allMemory(store);
       const t = store.update('tasks', (tasks) => {
         const t = tasks.find((x) => x.id === a.taskId);
         if (!t) throw new Refused(`No task ${a.taskId}.`);
         if (t.status === 'verified') throw new Refused(`${t.id} is already verified.`);
+        if (t.status === 'stuck' && !t.answered && !settles(memory, a.reason)) throw new Refused(`${t.id} is stuck and the founder was asked what to do. ${STUCK_WAITS} When they told you in this chat, quote it in the reason ("the founder said: …").`);
         const reviewed = t.review && tasks.find((x) => x.id === t.after);
         const reviewer = tasks.find((x) => x.review && x.after === t.id && x.status !== 'verified');
         if ((reviewed && reviewed.agent === a.assignTo) || (reviewer && reviewer.agent === a.assignTo)) throw new Refused('A review and the step it reviews must stay with different roles, so nobody passes their own work.');
         (t.history ||= []).push({ from: t.agent, status: t.status, reason: a.reason, date: now() });
         // The review whose fail stopped it looks again once the new work is reported.
         if (t.status === 'stuck' && reviewer?.status === 'reported' && reviewer.report?.verdict === 'fail') Object.assign(reviewer, { status: 'open', lastReview: reviewer.report });
-        Object.assign(t, { agent: a.assignTo, status: 'open', claimed: undefined, reassigned: now(), autoStarts: [], fails: undefined, rounds: undefined });
+        Object.assign(t, { agent: a.assignTo, status: 'open', claimed: undefined, reassigned: now(), autoStarts: [], fails: undefined, rounds: undefined, answered: undefined });
         store.log({ agent: a.agent, event: 'reassign', id: t.id, to: a.assignTo, reason: a.reason });
         return t;
       });
@@ -976,7 +978,7 @@ export const TOOLS = [
       // Its report message is handled now: close it so the inbox only holds what still needs the commander.
       tidyInbox(store);
       if (t.status === 'rejected') { const m = store.read('team').find((x) => x.name === t.agent); if (m) autoStart(store, t); }
-      return t.status === 'stuck' ? { ...t, next: `${t.id} failed ${t.fails} times, so it is stopped and the founder was told. Go by their answer: reassign_task starts it again, verify_task accepted: true takes it as it is.` } : t;
+      return t.status === 'stuck' ? { ...t, next: `${t.id} failed ${t.fails} times, so it is stopped and the founder was told. ${STUCK_WAITS} Then reassign_task starts it again, or verify_task accepted: true takes it as it is.` } : t;
     },
   },
   {
@@ -1030,6 +1032,9 @@ export const TOOLS = [
   },
 ];
 
+// Does the reason for starting a stuck task again rest on the founder's word, or on something memory really holds?
+const settles = (memory, reason) => /founder|創辦人/i.test(reason) || (String(reason).match(/\b[mb]\d+\b/g) || []).some((id) => memory.some((m) => m.id === id && m.status === 'active' && m.kind !== 'question'));
+
 // A task for a hired team member starts its worker chat straight away (unless it waits for another task, or that
 // member's chat is already running and will pick it up). Turn off with "autoStartWorkers": false in config.json.
 function autoStart(store, t) {
@@ -1071,6 +1076,12 @@ function logResult(store, t, result, tries = t.fails || 0) {
 // Reported work failed its check (the commander's, or a review). It goes back; the third time (reviewRounds) it stops,
 // nothing starts it again, and the founder is told.
 const TIMES = ['', '一', '兩', '三', '四', '五', '六', '七', '八', '九', '十'];
+// The same stop is told once, and stands in "waiting" as that same thing (waitingFor in answers.mjs).
+export const stuckKey = (store, t) => `stuck:${store.root}:${t.id}:${t.reassigned || t.created || ''}`;
+export function stuckText(t) {
+  const line = (s, n) => clip(String(s).replace(/\s+/g, ' ').trim(), n);
+  return `「${line(t.title, 60)}」試咗${TIMES[t.fails] || ` ${t.fails} `}次都唔得，停低咗。\n原因：${line(t.lastFail?.why || '冇寫低', 120)}`;
+}
 export function failTask(store, taskId, why, by) {
   const cfg = store.config();
   const max = cfgNum(store, 'reviewRounds', 3);
@@ -1084,8 +1095,7 @@ export function failTask(store, taskId, why, by) {
   logResult(store, t, t.status);
   if (t.status === 'stuck') {
     store.log({ agent: by, event: 'task_stuck', id: t.id, text: `failed ${t.fails} times` });
-    const line = (s, n) => clip(String(s).replace(/\s+/g, ' ').trim(), n);
-    try { tell(`🛑 【${cfg.project}】「${line(t.title, 60)}」試咗${TIMES[t.fails] || ` ${t.fails} `}次都唔得，停低咗。\n原因：${line(why, 120)}\n想點做，直接覆我。`, { project: cfg.project, needs: true, key: `stuck:${store.root}:${t.id}:${t.reassigned || t.created || ''}` }); } catch {}
+    try { tell(`🛑 【${cfg.project}】${stuckText(t)}\n想點做，直接覆我。`, { project: cfg.project, needs: true, key: stuckKey(store, t) }); } catch {}
   }
   return t;
 }
@@ -1096,7 +1106,7 @@ export function claimNext(store, agent, { onDuty = false } = {}) {
   const goals = store.read('goals');
   const memory = allMemory(store, { all: true });
   const run = process.env.WAR_ROOM_AGENT === agent ? store.read('runs').filter((r) => r.name === agent).pop()?.id : undefined;
-  return store.update('tasks', (tasks) => {
+  const out = store.update('tasks', (tasks) => {
     // The task in hand stays. Otherwise sent-back work first, then the next ready one, skipping any whose files
     // another member is working on. This runs under the lock, so two chats cannot both take the same files.
     const could = [...tasks.filter((x) => x.agent === agent && x.status === 'rejected'), ...tasks.filter((x) => x.agent === agent && x.status === 'open' && isReady(x, tasks))];
@@ -1117,6 +1127,10 @@ export function claimNext(store, agent, { onDuty = false } = {}) {
     t.run = run;
     return { task: t, fresh, text: packetText(t, goals, memory, tasks) };
   });
+  // Taken anew: that its chat once stopped too often on it (carryOn in carryon.mjs) no longer counts.
+  const its = (c) => c.carry && [c.name, c.as].includes(agent);
+  if (out.fresh && Object.values(store.read('chats')).some(its)) store.update('chats', (chats) => { for (const c of Object.values(chats)) if (its(c)) delete c.carry; });
+  return out;
 }
 
 // A review step reported. Pass: the step it reviewed counts as checked and the chain moves on. Fail: that step goes
@@ -1146,7 +1160,7 @@ function reviewDone(store, r, a) {
   }
   const { fails: rounds, status } = failTask(store, before.id, a.summary, r.agent);
   if (status === 'stuck') {
-    store.update('messages', (messages) => { messages.push({ id: messages.length + 1, from: 'war-room', to: store.config().commander, kind: 'conflict', text: `Checks failed ${before.id} (${before.title}) ${rounds} times; the chain is stopped until you decide. The founder was told: see "Stuck" in your brief. Last review, by ${r.agent}: ${a.summary}`, date: now(), open: true }); });
+    store.update('messages', (messages) => { messages.push({ id: messages.length + 1, from: 'war-room', to: store.config().commander, kind: 'conflict', text: `Checks failed ${before.id} (${before.title}) ${rounds} times; the chain is stopped and the founder was asked what to do. ${STUCK_WAITS} Last review, by ${r.agent}: ${a.summary}`, date: now(), open: true }); });
     tidyInbox(store);
     return `This was round ${rounds}: the chain stops here and the commander decides. ${onDuty}`;
   }

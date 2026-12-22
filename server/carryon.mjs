@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { FLOOR } from './brain.mjs';
-import { busy, namesOf } from './chats.mjs';
+import { busy, namesOf, workName } from './chats.mjs';
 import { allMemory, newestFirst, rulesInForce, search } from './memory.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
 import { now } from './store.mjs';
@@ -20,6 +20,24 @@ export function leaveTasks(store, chat) {
   const mine = held(store, chat.name);
   if (mine.length) store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].carry = { key: heldKey(mine), n: 0, gaveUp: now() }; });
 }
+
+// The turn of a chat broke off (broke.mjs). Did that leave work it would have been sent on with: a 做到完 that was not
+// at rest, or a task it holds? Not one the founder stopped, or one it was already sent on with too often.
+export function unfinished(store, chat) {
+  if (chat.goal && !chat.goal.rest) return true;
+  const left = chat.carry?.gaveUp ? chat.carry.key.split(',') : [];
+  return held(store, workName(store, chat)).some((t) => t.status === 'claimed' && !left.includes(`${t.id}:${t.status}`));
+}
+// Or something the founder sent it from the phone or the page, not answered, or handed over in that very turn?
+const RECENT = 2 * 86400e3;
+export function leftUndone(store, chat) {
+  const time = (date) => Date.parse(String(date || '').replace(' ', 'T')) || 0; // whole minutes
+  const phone = (m) => m.from === 'founder' && m.wake && (m.deliveredTo || []).includes(chat.id)
+    && (m.open ? Date.now() - time(m.date) < RECENT : m.answer && chat.endedMs && time(m.closed) > chat.endedMs - 60e3);
+  return unfinished(store, chat) || store.read('messages').some(phone);
+}
+// Is this break told on its own (rounds.mjs)? One the war room started itself nobody can open, and the commander sees it.
+export const tellsBreak = (store, chat) => !!chat.broke && !(chat.background && chat.broke.kind !== 'limit') && leftUndone(store, chat);
 
 export function carryOn(store, chat) {
   const cfg = store.config();

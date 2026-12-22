@@ -25,6 +25,9 @@ const { stepState } = await import('../server/relay.mjs');
 const { renderDashboard } = await import('../server/dashboard.mjs');
 const { runStatus } = await import('../server/agents.mjs');
 const { runApi } = await import('../server/secretary.mjs');
+const { waitingFor } = await import('../server/answers.mjs');
+const { answer, overview } = await import('../server/hub.mjs');
+const { registerProject } = await import('../server/brain.mjs');
 const { telegramBot, telegramFile } = await import('../server/telegram.mjs');
 
 let n = 0;
@@ -86,6 +89,73 @@ test('three rejections: the task stops, the founder is told once, nothing starts
   assert.equal(task(s).fails, undefined);
   assert.equal(fail(s).status, 'rejected');
   assert.equal(task(s).fails, 1);
+});
+
+test('it waits for the founder until they answered, once for all copies of the project, and the commander waits with it', () => {
+  const s = room();
+  registerProject(s);
+  add(s);
+  for (let i = 0; i < 3; i += 1) fail(s, 'the button\nis dead');
+  // The same project in another folder, as after a move.
+  const copy = new Store(path.join(base, `p${n}-copy`, '.warroom'));
+  copy.init({ project: 'Shop' });
+  copy.update('tasks', (all) => { all.push(structuredClone(task(s))); });
+  registerProject(copy);
+  const waits = () => overview().flatMap((r) => r.waiting);
+  assert.deepEqual(waits().map((w) => [w.kind, w.id, w.who, w.text, w.suggested]), [['task', 't1', 'maker', '「Make the page」試咗三次都唔得，停低咗。\n原因：the button is dead\n想點做？', '']]);
+  const [w] = waits();
+  assert.equal(w.told, goalNews().find((x) => x.kind === 'line').key);
+
+  const again = (reason) => call(s, 'reassign_task', { taskId: 't1', assignTo: 'other', reason });
+  assert.match(again('try another role').error, /the founder was asked[\s\S]*until the founder has answered/);
+  assert.match(again('settled by m99').error, /founder was asked/, 'no such memory');
+  assert.equal(task(s).status, 'stuck');
+  assert.match(brief(s, 'commander'), /last: the button\nis dead\. The founder has not answered yet\./);
+
+  assert.throws(() => answer({ dir: w.dir, kind: 'task', id: 't1', text: ' ' }), /[一-鿿]/);
+  assert.equal(waits().length, 1);
+  assert.match(answer({ dir: w.dir, kind: 'task', id: 't1', text: '用第二個方法' }), /[一-鿿]/);
+  assert.deepEqual([waits(), waitingFor(copy, { chats: [], project: 'Shop' }).waiting], [[], []]);
+  assert.throws(() => answer({ dir: w.dir, kind: 'task', id: 't1', text: '再答' }), /已經處理咗/);
+  const mail = [s, copy].flatMap((x) => x.read('messages')).filter((m) => m.from === 'founder');
+  assert.equal(mail.length, 1);
+  assert.match(mail[0].text, /answered about the stuck task t1 \(Make the page\): 用第二個方法/);
+  assert.match(brief(s, 'commander'), /THE FOUNDER ANSWERED \([^)]+\): 用第二個方法/);
+  assert.deepEqual(commanderNeeds(s).filter((x) => /stuck/.test(x)), ['1 stuck task(s) to decide']);
+  assert.ok(!again('as they said').error);
+  assert.equal(task(s).answered, undefined);
+  for (let i = 0; i < 3; i += 1) fail(s, 'still dead');
+  assert.equal(waitingFor(s, { chats: [], project: 'Shop' }).waiting.length, 1, 'stopped again is asked again');
+});
+
+test('what memory settles starts it again without an answer; a goal put away asks nothing', () => {
+  const s = room();
+  add(s);
+  for (let i = 0; i < 3; i += 1) fail(s);
+  const waiting = () => waitingFor(s, { chats: [], project: 'Shop' }).waiting.length;
+  assert.equal(waiting(), 1);
+  s.update('goals', (all) => { all[0].status = 'later'; });
+  assert.equal(waiting(), 0);
+  s.update('memory', (all) => { all.push({ id: 'm1', kind: 'decision', status: 'active', text: 'A dead button: use a link', date: '2026-12-01' }); });
+  assert.ok(!call(s, 'reassign_task', { taskId: 't1', assignTo: 'other', reason: 'm1 says to use a link' }).error);
+});
+
+test('a task taken again starts the count of its chat from zero', () => {
+  const s = room({ carryOnMax: 1 });
+  add(s);
+  const c = { id: 'c1', name: 'maker', title: 'Builder' };
+  s.update('chats', (all) => { all.c1 = { ...c }; all.c2 = { id: 'c2', name: 'other', carry: { key: 'x', n: 1 } }; });
+  call(s, 'get_task_packet', { agent: 'maker' });
+  assert.match(carryOn(s, c), /1 of 1/);
+  assert.equal(carryOn(s, c), null);
+  assert.ok(s.read('chats').c1.carry.gaveUp);
+  call(s, 'get_task_packet', { agent: 'maker' });
+  assert.ok(s.read('chats').c1.carry, 'looked at once more is not taken again');
+  call(s, 'reassign_task', { taskId: 't1', assignTo: 'maker', reason: 'again' });
+  call(s, 'get_task_packet', { agent: 'maker' });
+  assert.equal(s.read('chats').c1.carry, undefined);
+  assert.ok(s.read('chats').c2.carry, 'nobody else\'s');
+  assert.match(carryOn(s, c), /1 of 1/);
 });
 
 test('stopped work can be accepted as it is', () => {
@@ -155,6 +225,7 @@ test('a reason that looks like a password is not sent', () => {
   assert.equal(lines().length, 1);
   assert.doesNotMatch(lines()[0].text, /hunter2/);
   assert.match(lines()[0].text, /【Shop】/);
+  assert.match(waitingFor(s, { chats: [], project: 'Shop' }).waiting[0].text, /原因：（入面有似密碼嘅嘢，冇顯示）/);
 });
 
 test('the model: two fails move standard to strong, a pin stays, and Chinese words count as risky', () => {

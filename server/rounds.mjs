@@ -1,9 +1,14 @@
 // What War Room looks after by itself once a minute, beside the phone page ("hub" in bin/war-room.mjs). No model runs here.
 import { runStatus } from './agents.mjs';
+import { appChats } from './appchats.mjs';
+import { whenText } from './broke.mjs';
+import { tellsBreak } from './carryon.mjs';
 import { chatReach, namesOf } from './chats.mjs';
 import { rooms, storeOf } from './hub.mjs';
-import { isNight, tell } from './night.mjs';
+import { jobStates } from './jobs.mjs';
+import { addGoalNews, isNight, tell } from './night.mjs';
 import { dutyOf } from './relay.mjs';
+import { readShared, updateShared } from './shared.mjs';
 import { commanderReach } from './wake.mjs';
 
 const MIN = 60e3;
@@ -20,7 +25,9 @@ function left(store, m, nowMs) {
   const run = store.read('runs').filter((r) => r.name === m.to).pop();
   if ((run && runStatus(run) === 'running') || dutyOf(store, m.to)) return null;
   const reach = boss ? commanderReach(store) : chat && chatReach(store, chat.id);
-  if (reach === 'working' || reach === 'listening') return null;
+  if (['working', 'listening', 'limit'].includes(reach)) return null;
+  // Its turn broke off, and that was told (broken, below).
+  if (chat?.broke?.told) return null;
   const got = !!m.deliveredTo?.length;
   // It has it: then only work or a question from the phone still owes a reply, unless the founder has already been told
   // what the chat needs from them.
@@ -56,9 +63,55 @@ export function chase(nowMs = Date.now()) {
   }
 }
 
+// Chats whose turn broke off (broke.mjs) with work left undone, told once. Those that ran into the same usage limit do so
+// within minutes of each other: one line for all of them, in every project. Another error is told once for each chat
+// until it works again. Never that it goes on by itself: that is not sure.
+const SETTLE = 3 * MIN;
+export function broken(nowMs = Date.now()) {
+  if (isNight(nowMs)) return;
+  const all = rooms().flatMap(({ dir }) => {
+    const store = storeOf(dir);
+    return Object.values(store.read('chats')).filter((c) => c.broke && !c.broke.told && nowMs - c.broke.at < TOO_OLD && tellsBreak(store, c)).map((c) => ({ dir, store, c, project: store.config().project, title: c.title || c.name || '一個 chat' }));
+  });
+  const told = ({ store, c }) => store.update('chats', (chats) => {
+    const x = chats[c.id];
+    if (x?.broke?.at !== c.broke.at) return;
+    x.broke.told = true;
+    if (x.broke.kind === 'other') x.breaks = { ...x.breaks, told: true };
+  });
+  const limits = new Map();
+  for (const x of all.filter(({ c }) => c.broke.kind === 'limit')) { const key = x.c.broke.resetAt || new Date(x.c.broke.at).toDateString(); limits.set(key, [...(limits.get(key) || []), x]); }
+  for (const [key, list] of limits) {
+    if (nowMs - Math.min(...list.map(({ c }) => c.broke.at)) < SETTLE) continue;
+    const { resetAt } = list[0].c.broke;
+    const names = `${list.slice(0, 6).map((x) => `【${x.project}】${x.title}`).join('、')}${list.length > 6 ? `，仲有 ${list.length - 6} 個` : ''}`;
+    const when = !resetAt ? '⛽️ 用量到頂，未知幾時恢復。' : resetAt > nowMs ? `⛽️ 用量到頂，${whenText(resetAt, nowMs)} 先恢復。` : '⛽️ 用量之前到頂，而家應該恢復咗。';
+    tell(`${when}停咗：${names}。\n${resetAt && resetAt <= nowMs ? '' : '恢復之後，'}喺嗰個 chat 講「繼續」就得。`, { project: 'War Room', key: `limit:${key}`, at: nowMs });
+    for (const x of list) { addGoalNews({ kind: 'silent', chat: x.c.id, project: x.project, at: nowMs }); told(x); }
+  }
+  for (const x of all.filter(({ c }) => c.broke.kind === 'other' && nowMs - c.broke.at >= SETTLE)) {
+    if (!x.c.breaks?.told) tell(`⚠️ 【${x.project}】${x.title} 中途斷咗，未做完。\n覆「繼續」佢，或者喺電腦開返佢講。`, { project: x.project, needs: true, chat: x.c.id, dir: x.dir, key: `broke:${x.dir}:${x.c.id}:${x.c.broke.at}`, at: nowMs });
+    told(x);
+  }
+}
+
+// Scheduled jobs of the Claude app that fail time after time (jobs.mjs): said once, and once when it goes well again.
+const JOBS = 'jobs.json'; // { job id: when it was told }
+export function jobs(nowMs = Date.now()) {
+  if (isNight(nowMs)) return;
+  const told = readShared(JOBS, {});
+  for (const j of jobStates(appChats())) {
+    const fails = j.state === 'failing' && !told[j.id] && nowMs - j.at < TOO_OLD;
+    if (!fails && !(j.state === 'good' && told[j.id])) continue;
+    updateShared(JOBS, {}, (all) => { if (fails) all[j.id] = nowMs; else delete all[j.id]; });
+    const why = String(j.why).replace(/\s+/g, ' ').trim().slice(0, 160);
+    tell(fails ? `🔁 定時工作「${j.title}」連續兩次失敗：${j.asks ? '停低咗等人答' : ''}${j.asks && why ? '：' : ''}${why || (j.asks ? '' : '冇講原因')}\n喺 Claude app 開返最近嗰次睇下。` : `🔁 定時工作「${j.title}」又做得返。`, { needs: fails, at: nowMs });
+  }
+}
+
 // One that fails never holds up the others.
 export function round(nowMs = Date.now()) {
-  for (const job of [chase]) try { job(nowMs); } catch (e) { console.error(e.message); }
+  for (const job of [broken, jobs, chase]) try { job(nowMs); } catch (e) { console.error(e.message); }
 }
 
 export function startRounds({ every = MIN, clock = () => Date.now() } = {}) {

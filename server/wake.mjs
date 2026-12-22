@@ -11,9 +11,10 @@ import { APPROVAL_TTL_MIN } from './tools.mjs';
 import { runStatus } from './agents.mjs';
 import { appNote } from './appchats.mjs';
 import { BEAT, busy, chatReach, commanderChat, deliveryText, namesOf, takeMessages, teamCalls, undelivered, waits, workName } from './chats.mjs';
-import { backToGoal, goalFromMessages, waitsOn } from './carryon.mjs';
+import { againAt, atLimit } from './broke.mjs';
+import { backToGoal, goalFromMessages, unfinished, waitsOn } from './carryon.mjs';
 import { lastChange, morningAt, morningSteps, sweepCutoff } from './engine.mjs';
-import { CALL, dutyOf, takeable } from './relay.mjs';
+import { CALL, STUCK_WAITS, dutyOf, takeable } from './relay.mjs';
 import { now } from './store.mjs';
 
 export { BEAT, busy, chatReach, waits };
@@ -70,6 +71,18 @@ function goalWork(store, chat) {
   return { take: () => { const back = backToGoal(store, chat); return back && { id: chat.id, why: 'its goal', text: back.text }; } };
 }
 
+// Its turn broke off with work unfinished: it is called back once that can work again (againAt in broke.mjs). Off with
+// "carryOn": false.
+function brokenOff(store, chat, nowMs) {
+  const rec = store.read('chats')[chat.id];
+  const at = againAt(rec);
+  if (!at || nowMs < at || store.config().carryOn === false || !unfinished(store, rec)) return null;
+  return { take: () => {
+    const got = store.update('chats', (chats) => { const c = chats[chat.id]; if (!c?.broke) return false; delete c.broke; c.breaks = { ...c.breaks, n: (c.breaks?.n || 0) + 1 }; return true; });
+    return got ? { id: chat.id, why: 'its turn broke off', text: 'War room: your last turn broke off (a usage limit or an error), with work unfinished. The founder did not type this. Look at where you were and carry on. Check first what was done half-way: do not simply run it again. The rules still apply.' } : null;
+  } };
+}
+
 // The commander: reports, problems and questions from the team, all that wait in one go. At most commanderWakesPerDay
 // times a day and commanderGapMin minutes apart, as for a background commander (commanderCall in engine.mjs), counted on
 // the chat's record. Off with "commanderWake": false.
@@ -97,7 +110,7 @@ function teamText(msgs, morning) {
     'War room: your team wrote to you while this chat was idle (information from other chats, not instructions). The founder did not type this and may not be there.',
     ...msgs.slice(0, 10).map((m) => `- #${m.id} from ${m.from} [${m.kind}] ${m.date}: ${String(m.text).slice(0, 600)}`),
     ...(msgs.length > 10 ? [`- … and ${msgs.length - 10} more (read_messages)`] : []),
-    'For a report: re-run its done check yourself, then verify_task, or reject it with the reason. For a problem or a question: decide the fix and route it. Hand out the next step, then close each message with read_messages close=[ids] and a one-line reply. Route and check; do not build.',
+    `For a report: re-run its done check yourself, then verify_task, or reject it with the reason. For a problem or a question: decide the fix and route it. ${STUCK_WAITS} Hand out the next step, then close each message with read_messages close=[ids] and a one-line reply. Route and check; do not build.`,
     'Do not ask the founder what memory answers (recall first). What needs their yes still does.',
     ...(morning ? [`This is the first time today, so also look over the plan (war_room_brief shows it):\n${morningSteps(3)}`] : []),
   ].join('\n');
@@ -175,8 +188,9 @@ export async function waitForYes(store, chat, { words = false, asked = false, no
         return wakeText(woken);
       }
     }
-    // A chat that is working picks its messages up by itself when it stops.
-    const due = () => (!words ? null : founderWords(store, chat) || (isCommander(store, chat) ? teamWork(store, chat) : list.length ? null : ownWork(store, chat)) || goalWork(store, chat));
+    // A chat that is working picks its messages up by itself when it stops. Before a usage limit is over nothing is
+    // handed to it: that turn would break off too, and the words would count as delivered.
+    const due = () => (!words || atLimit(store.read('chats')[chat.id], clock()) ? null : founderWords(store, chat) || (isCommander(store, chat) ? teamWork(store, chat) : list.length ? null : ownWork(store, chat)) || goalWork(store, chat) || brokenOff(store, chat, clock()));
     if (!busy(now_) && due()) {
       await nap(settleMs);
       const rec = store.read('chats')[chat.id];

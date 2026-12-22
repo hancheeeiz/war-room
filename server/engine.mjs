@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { commanderBrain, recipes, runStatus, startWorker, wakeCommander, which } from './agents.mjs';
 import { teamCalls } from './chats.mjs';
 import { now, userDir } from './store.mjs';
-import { blockedOnly, isReady, mayStartCli, toCheck } from './relay.mjs';
+import { STUCK_WAITS, blockedOnly, isReady, mayStartCli, toCheck } from './relay.mjs';
 import { searchCatalogue, suggest } from './skills.mjs';
 
 const today = () => now().slice(0, 10);
@@ -192,6 +192,7 @@ export const morningAt = (cfg) => (/^\d{2}:\d{2}$/.test(cfg.morningAt || '') ? c
 export function morningPrompt(name) {
   return `You are "${name}", the war-room commander, started by the war room's morning run. The founder is not here; do not wait for them. Call war_room_brief with agent "${name}", then read_messages. Work the brief top to bottom, routing, never building:
 ${morningSteps()}
+${STUCK_WAITS}
 Ask the founder at most one question (ask_founder, plain words, with your suggested answer), only if memory does not answer it. Finish with remember kind "fact": "Morning run <date>: <what you did, one line>". Never push, deploy, publish, delete data or spend money.`;
 }
 
@@ -262,7 +263,7 @@ export function commanderCall(store) {
 }
 
 function callPrompt(name) {
-  return `You are "${name}", the war-room commander, woken because your team reported something. Call war_room_brief with agent "${name}", then read_messages. For each report: check the work against its done check, then verify_task, or reject it with a reason so it goes back. For each problem: decide the fix, route it, or ask_founder one plain question with your suggested answer. When a step finishes, make sure the next step has someone on it. Close each message with read_messages close=[ids] and a one-line plain reply. Route and check; do not build. Never push, deploy, publish, delete data or spend money.`;
+  return `You are "${name}", the war-room commander, woken because your team reported something. Call war_room_brief with agent "${name}", then read_messages. For each report: check the work against its done check, then verify_task, or reject it with a reason so it goes back. For each problem: decide the fix, route it, or ask_founder one plain question with your suggested answer. ${STUCK_WAITS} When a step finishes, make sure the next step has someone on it. Close each message with read_messages close=[ids] and a one-line plain reply. Route and check; do not build. Never push, deploy, publish, delete data or spend money.`;
 }
 
 // ── The engine: registry of war rooms and the login item ─

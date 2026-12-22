@@ -72,6 +72,7 @@ export function snapshot(projects, memory = () => []) {
       ...p.approvals.slice(0, 5).map((a) => `- 等批：${String(a.title).slice(0, 100)}`),
       ...(p.asks || []).slice(0, 5).map((a) => `- chat「${a.title}」問緊：${String(a.needs).slice(0, 140)}`),
       ...(p.waiting || []).filter((w) => w.kind === 'question').slice(0, 5).map((w) => `- ${w.who} 問創辦人（${w.id}）：${String(w.text).slice(0, 140)}${w.suggested ? `（建議：${String(w.suggested).slice(0, 80)}）` : ''}`),
+      ...(p.waiting || []).filter((w) => w.kind === 'task').slice(0, 5).map((w) => `- 卡住咗，等創辦人話點做（${w.id}）：${String(w.text).replace(/\s+/g, ' ').slice(0, 200)}`),
       ...(p.waiting || []).filter((w) => w.kind === 'goal').slice(0, 5).map((w) => `- 新目標等創辦人揀做唔做（${w.id}）：${String(w.text).slice(0, 100)}${w.recommendation ? `（建議：${w.recommendation}）` : ''}`),
       p.project.goal ? `- 目標：${p.project.goal.title}（${p.project.goal.total} 項檢查完成 ${p.project.goal.done} 項；呢個數要 chat 回報先會更新）` : '',
       late.length ? `- 落後：${late.slice(0, 6).map((m) => m.title).join('、')}` : '',

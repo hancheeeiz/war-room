@@ -116,6 +116,14 @@ test('a card per kind, with everything from outside escaped', () => {
   assert.deepEqual([...p.main().matchAll(/data-do="(\w+)"/g)].map((m) => m[1]), ['keep', 'later', 'drop']);
 });
 
+test('a task that failed too often: one thing in the queue, with a box to answer in', async () => {
+  const p = page();
+  p.take([project('a', { waiting: [{ kind: 'task', key: 't', dir: '/a', id: 't1', who: 'maker', text: '「頁」試咗三次都唔得', suggested: '', atMs: 1 }] })]);
+  assert.equal(p.head(), '有 1 件事等你。');
+  assert.match(p.main(), /tag t-task">卡住<[\s\S]*試咗三次[\s\S]*maker[\s\S]*<textarea[\s\S]*data-do="send"/);
+  assert.ok(!/maker 問|data-do="sug"/.test(p.main()));
+});
+
 test('half an answer is not lost to an update, and the newest is drawn afterwards', () => {
   const p = page();
   p.take([project('a', { waiting: [question('q1', 1)] })]);

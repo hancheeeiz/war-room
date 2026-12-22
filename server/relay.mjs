@@ -16,6 +16,9 @@ export function isReady(t, tasks) {
 // Reports the commander has to check. A review whose fail stopped the work is not one: that task itself says so (stuck).
 export const toCheck = (tasks) => tasks.filter((t) => t.status === 'reported' && !(t.review && t.report?.verdict === 'fail' && tasks.find((x) => x.id === t.after)?.status === 'stuck'));
 
+// For the commander, wherever a stuck task may come up. The founder was asked (see failTask in tools.mjs).
+export const STUCK_WAITS = 'A stuck task stays as it is until the founder has answered about it (your brief shows the answer beside it), or memory clearly settles what to do (recall; name the memory id in the reason): until then no reassign_task and no new task in its place.';
+
 // ── Who is on duty ───────────────────────────────────
 // Each wait_for_work call is a heartbeat. A chat counts as on duty for 10 minutes after its last call, or for up to
 // 3 hours while it holds a task it took (it stops calling while it works). While a role is on duty the war room

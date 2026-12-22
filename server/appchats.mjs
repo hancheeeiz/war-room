@@ -44,7 +44,7 @@ function record(file) {
   if (have?.key === key) return have.value;
   const o = JSON.parse(fs.readFileSync(file, 'utf8'));
   // Only the fields below are used; the rest of a large record is not kept in memory.
-  const value = Object.fromEntries(['sessionId', 'recordKind', 'postTurnSummary', 'cliSessionId', 'title', 'cwd', 'originCwd', 'branch', 'isArchived', 'lastActivityAt', 'createdAt', 'spawnedFrom', 'lastAssistantUuid', 'postTurnSummaryFor'].map((k) => [k, o?.[k]]));
+  const value = Object.fromEntries(['sessionId', 'recordKind', 'postTurnSummary', 'cliSessionId', 'title', 'cwd', 'originCwd', 'branch', 'isArchived', 'lastActivityAt', 'createdAt', 'spawnedFrom', 'lastAssistantUuid', 'postTurnSummaryFor', 'scheduledTaskId', 'error', 'errorAt'].map((k) => [k, o?.[k]]));
   files_.set(file, { key, value });
   return value;
 }
@@ -86,7 +86,9 @@ export function appChats({ fresh = false } = {}) {
     try { o = record(file); } catch { continue; }
     const appId = local(o?.sessionId);
     if (!appId || o.recordKind !== 'ccd') continue;
-    const s = o.postTurnSummary && typeof o.postTurnSummary === 'object' ? o.postTurnSummary : {};
+    // An error ended its last turn (the app takes it away at the next message), so the note is of an earlier one.
+    const error = str(o.error, 300) || null;
+    const s = !error && o.postTurnSummary && typeof o.postTurnSummary === 'object' ? o.postTurnSummary : {};
     list.push({
       appId,
       cliId: typeof o.cliSessionId === 'string' && /^[0-9a-f-]{36}$/i.test(o.cliSessionId) ? o.cliSessionId : null,
@@ -99,7 +101,10 @@ export function appChats({ fresh = false } = {}) {
       openedBy: local(o.spawnedFrom?.sessionId),
       group: groups[appId] || null,
       // The app writes a note after each turn; a newer reply with no note yet means the chat is mid-turn.
-      turnOpen: typeof o.lastAssistantUuid === 'string' && o.postTurnSummaryFor !== o.lastAssistantUuid,
+      turnOpen: !error && typeof o.lastAssistantUuid === 'string' && o.postTurnSummaryFor !== o.lastAssistantUuid,
+      error,
+      errorAt: error ? num(o.errorAt) : 0,
+      job: str(o.scheduledTaskId, 200) || null, // a run of this scheduled job
       status: status(s),
       needs: str(s.needs_action, 200) || null,
       detail: str(s.status_detail, 200) || null,

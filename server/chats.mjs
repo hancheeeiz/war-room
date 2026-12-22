@@ -9,6 +9,7 @@ import path from 'node:path';
 import { Store, findRoot, now, userDir } from './store.mjs';
 import { appChats } from './appchats.mjs';
 import { registerProject } from './brain.mjs';
+import { atLimit, readBreak } from './broke.mjs';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -184,18 +185,21 @@ const oneLine = (t, n = 90) => String(t || '').replace(/\s+/g, ' ').trim().slice
 // The name a chat calls itself in the war room ("agent" in its war-room tools), so what it asked can be answered to it.
 const callsItself = (input, event) => (event === 'tool' && /^mcp__.*war-room/.test(String(input.tool_name)) && typeof input.tool_input?.agent === 'string' ? oneLine(input.tool_input.agent, 60) : '');
 
-// Called from the hooks. event: start | prompt | tool | stop | end. Returns the chat's record (or null).
+// What Claude Code or the war room put in, not the founder.
+const notTyped = (prompt) => /^\s*<|\bWar room: /.test(String(prompt || ''));
+
+// Called from the hooks. event: start | prompt | tool | stop | broke | end. Returns the chat's record (or null).
 export function seeChat(store, input = {}, event) {
   const id = chatId(input.session_id);
   if (!ID.test(id) || !store.exists()) return null;
   const nowMs = Date.now();
   const before = store.read('chats')[id];
   const as = callsItself(input, event);
-  const state = { start: before?.state === 'working' ? 'working' : 'idle', prompt: 'working', tool: 'working', stop: 'idle', end: 'ended' }[event] || before?.state || 'idle';
+  const state = { start: before?.state === 'working' ? 'working' : 'idle', prompt: 'working', tool: 'working', stop: 'idle', broke: 'idle', end: 'ended' }[event] || before?.state || 'idle';
   // A tool call only keeps a working chat fresh: write at most once a minute, so busy chats do not queue on the lock.
   // The doing line changes with each tool, so a change is written after 5 seconds; the same line only once a minute.
   const doing = event === 'tool' ? describeTool(input.tool_name, input.tool_input) : event === 'prompt' ? oneLine(input.prompt) : null;
-  if (event === 'tool' && before && before.state === 'working' && (!as || as === before.as)) {
+  if (event === 'tool' && before && before.state === 'working' && !before.broke && (!as || as === before.as)) {
     const age = nowMs - (before.lastMs || 0);
     if (age < 5000 || (age < MIN && (!doing || doing === before.doing))) return before;
   }
@@ -227,7 +231,11 @@ export function seeChat(store, input = {}, event) {
     if (event === 'stop') c.doing = c.task ? `Finished: ${c.task}`.slice(0, 100) : c.doing;
     // Its last words (input.said, already without secrets: see publicWords) hold until it works again.
     if (event === 'stop' && input.said) c.said = input.said;
-    else if (['stop', 'prompt', 'tool'].includes(event)) delete c.said;
+    else if (['stop', 'prompt', 'tool', 'broke'].includes(event)) delete c.said;
+    // Its turn broke off (broke.mjs). endedMs: when one last ended as it should.
+    if (event === 'broke') c.broke = readBreak(input, nowMs); else if (['stop', 'prompt', 'tool'].includes(event)) delete c.broke;
+    if (event === 'stop' || (event === 'prompt' && !notTyped(input.prompt))) delete c.breaks;
+    if (event === 'stop') c.endedMs = nowMs;
     chats[id] = c;
     return c;
   });
@@ -277,12 +285,13 @@ const BUSY = 10 * MIN;
 export const busy = (rec) => rec?.state === 'working' && Date.now() - (rec.lastMs || 0) < BUSY;
 
 // 'working': it reads them when it stops · 'listening': it is idle and is woken · 'unsure': it began a turn, but nothing
-// was seen of it for a while (one long step, or the turn broke off) · 'asleep': somebody has to write in it first.
+// was seen of it for a while (one long step, or the turn broke off) · 'limit': it listens, but its turn broke off on the
+// usage limit, so it is not woken before the reset · 'asleep': somebody has to write in it first.
 export const chatReach = (store, id) => reachOf(store.read('chats')[chatId(id)]);
 function reachOf(rec) {
   if (!rec || rec.state === 'ended') return 'asleep';
   if (busy(rec)) return 'working';
-  if (waits(rec)) return 'listening';
+  if (waits(rec)) return atLimit(rec) ? 'limit' : 'listening';
   return chatState(rec) === 'working' ? 'unsure' : 'asleep';
 }
 
@@ -292,7 +301,9 @@ function nowOf(h, a, nowMs) {
   const hook = h ? chatState(h, nowMs) : null;
   // The app wrote its end-of-turn note after the hook last saw the chat working: the turn is over.
   const appClosed = a && !a.turnOpen && a.lastMs >= (h?.lastMs || 0);
-  if ((hook === 'working' && !appClosed) || (a?.turnOpen && nowMs - a.lastMs < 15 * MIN)) return 'working';
+  // Its turn broke off: the app writes no end-of-turn note then.
+  const broke = h?.broke && (a?.lastMs || 0) - h.broke.at < MIN;
+  if (!broke && ((hook === 'working' && !appClosed) || (a?.turnOpen && nowMs - a.lastMs < 15 * MIN))) return 'working';
   if (a?.status === 'blocked') return 'needs';
   if (a?.status === 'review_ready') return 'review';
   if (hook === 'ended' && !a) return 'ended';

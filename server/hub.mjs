@@ -107,6 +107,9 @@ function titleOf(a, e, reasons) {
   return `${shortWhatAll(reasons)}${blind ? '（睇唔到刪乜，撳「睇指令」）' : ''}`;
 }
 
+// The guard notes a chat as: chat "its title" (chatLabelFor in chats.mjs).
+const whoAsks = (a) => String(a.agent || '').replace(/^chat "([\s\S]+)"$/, '$1');
+
 const inside = (dir, folder) => { const r = path.relative(dir, folder || '/'); return !r.startsWith('..') && !path.isAbsolute(r); };
 
 function perFolder() {
@@ -123,14 +126,14 @@ function perFolder() {
       const e = explainApproval(a);
       const reasons = reasonsOf(a, p.dir);
       return {
-        dir: p.dir, id: a.id, who: a.agent, title: titleOf(a, e, reasons), askedBy: e.fromGuard ? 'guard' : 'chat', says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
+        dir: p.dir, id: a.id, who: whoAsks(a), title: titleOf(a, e, reasons), askedBy: e.fromGuard ? 'guard' : 'chat', says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
         reasons, risks: reasons.map(shortWhat), command: a.command ? String(a.command).slice(0, 600) : undefined,
         items: a.items?.map((x) => ({ path: x.path, show: shortPath(x.path, p.dir), kind: x.kind, size: x.bytes != null ? `${x.atLeast ? 'at least ' : ''}${plainSize(x.bytes)}` : '' })),
         ...(a.quiet && a.way && { way: String(a.way.title) }), times: a.times || 1, askedMs: a.askedMs, expiresMs: a.type === 'rule' || !a.askedMs ? null : a.askedMs + limit,
       };
     });
     const cut = Date.now() - MISSED_DAYS * 86400e3;
-    const missed = all.filter((a) => a.status === 'expired' && a.type !== 'rule' && Date.parse(a.expired || 0) >= cut && !a.note).map((a) => ({ id: a.id, who: a.agent, title: titleOf(a, explainApproval(a), reasonsOf(a, p.dir)) }));
+    const missed = all.filter((a) => a.status === 'expired' && a.type !== 'rule' && Date.parse(a.expired || 0) >= cut && !a.note).map((a) => ({ id: a.id, who: whoAsks(a), title: titleOf(a, explainApproval(a), reasonsOf(a, p.dir)) }));
     let asks = [];
     let waiting = [];
     let project = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity: { working: 0, today: 0, total: 0 }, working: [], next: null, said: {}, card: null, late: [], soon: [] };

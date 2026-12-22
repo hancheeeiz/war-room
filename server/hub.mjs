@@ -483,7 +483,8 @@ export function sayTo(room, said, { sure = false, named = sure, files = [] } = {
   // Read when its turn comes: a message sent just before this one may have changed the project, or kept a thought apart.
   const question = () => {
     // The folder whose item numbers the secretary sees is the one its answer is stored in.
-    list = overview().map((p) => ({ ...p, home: homeOf(p) }));
+    // Of the project they wrote it for, the folder they wrote it in leads (see sayAt).
+    list = overview().map((p) => (p.name === room.name && room.dirs ? { ...p, dir: room.dir, dirs: room.dirs } : p)).map((p) => ({ ...p, home: homeOf(p) }));
     const last = named ? room.name : lastProject(mine.id) || room.name;
     here = list.find((p) => p.name === last) || list.find((p) => p.name === room.name) || room;
     aboutProject(mine.id, here.name);
@@ -545,6 +546,13 @@ export function say(words, { project } = {}) {
   if (!list.length) return '未有項目。';
   const picked = pickProject(list, words, lastProject());
   return sayTo(picked.project, picked.words, { sure: picked.sure, named: picked.named });
+}
+
+// The same from a project's own page (serve in bin/war-room.mjs), which knows only its folder.
+export function sayAt(dir, words) {
+  const room = overview().find((r) => (r.dirs || [r.dir]).includes(dir));
+  const others = (room?.dirs || []).filter((d) => d !== dir);
+  return sayTo({ name: room?.name || projectName(storeOf(dir)), dir, dirs: [dir, ...others] }, words, { named: true });
 }
 
 // The newest lines of talk and the newest of what War Room said by itself, in their order.

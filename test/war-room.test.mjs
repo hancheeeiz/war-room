@@ -220,6 +220,86 @@ test('serve: founder answers and thoughts save instantly; cross-site posts refus
   assert.ok(inbox.some((m) => m.text.includes('maybe add a widget later')));
 });
 
+// The project's own page on a war room of this name. secretary: a pretend Claude API to answer from; none: no secretary.
+async function projectPage(tc, project, { secretary } = {}) {
+  const dir = tmpProject();
+  const cf = path.join(dir, '.warroom', 'config.json');
+  fs.writeFileSync(cf, JSON.stringify({ ...JSON.parse(fs.readFileSync(cf, 'utf8')), project }));
+  const port = 46000 + Math.floor(Math.random() * 900);
+  const srv = spawn('node', [CLI, 'serve', '--port', String(port)], { cwd: dir, env: { ...process.env, ...(secretary && { WAR_ROOM_SECRETARY: 'on', WAR_ROOM_API_BASE: secretary }) } });
+  tc.after(() => srv.kill());
+  await new Promise((r) => srv.stdout.once('data', r));
+  const url = `http://127.0.0.1:${port}`;
+  const read = (name) => { try { return JSON.parse(fs.readFileSync(path.join(dir, '.warroom', `${name}.json`), 'utf8')); } catch { return []; } };
+  return {
+    dir, read,
+    write: (name, v) => fs.writeFileSync(path.join(dir, '.warroom', `${name}.json`), JSON.stringify(v)),
+    html: async () => (await fetch(url)).text(),
+    say: async (body, at = '/api/say') => { const r = await fetch(url + at, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, ...await r.json() }; },
+  };
+}
+const talkOf = async (project) => (await import('../server/hub.mjs')).thread().filter((e) => e.project === project);
+
+test('the project page: an order goes to the commander and stands in Talk, not in the idea list, and the page shows only the founder\'s words', async (tc) => {
+  const p = await projectPage(tc, 'Oldpage');
+  const sent = await p.say({ text: 'Make the button <b>blue</b>' });
+  assert.deepEqual([sent.status, /^收到，Oldpage：/.test(sent.result)], [200, true], JSON.stringify(sent));
+  assert.equal((await p.say({ text: 'and a widget' }, '/api/thought')).status, 200);
+  const msgs = p.read('messages');
+  assert.deepEqual(msgs.map((m) => [m.from, m.to, m.words, m.goal]), [['founder', 'commander', 'Make the button <b>blue</b>', true], ['founder', 'commander', 'and a widget', true]]);
+  assert.deepEqual(p.read('memory').filter((m) => m.kind === 'idea'), []);
+  p.write('messages', [...msgs.map((m, i) => (i ? m : { ...m, open: false, reply: '藍色喇。' })), { ...msgs[1], id: 3, words: undefined, text: 'Founder: from an older version\n(Look in memory with recall)' }]);
+  const html = await p.html();
+  assert.match(html, /<\/span>Make the button &lt;b&gt;blue&lt;\/b&gt;<\/div>/);
+  assert.match(html, /<\/span>from an older version<\/div>/);
+  assert.doesNotMatch(html, /Look in memory|\?t=/, 'neither the notes for the chat nor the phone link');
+  const talk = await talkOf('Oldpage');
+  assert.ok(talk.some((e) => e.from === 'me' && e.text === 'Make the button <b>blue</b>'));
+  assert.ok(talk.some((e) => e.kind === 'reply' && e.text === '藍色喇。'));
+});
+
+test('the project page: a password is refused, for a member too, and is in no file; too much is refused whole', async (tc) => {
+  const p = await projectPage(tc, 'Secretpage');
+  p.write('team', [{ name: 'designer', role: 'Designer' }]);
+  const secret = 'hunter2Zebra9';
+  for (const body of [{ text: `password: ${secret}` }, { text: `the token is ${secret}`, to: 'designer' }]) {
+    const r = await p.say(body);
+    assert.deepEqual([r.status, /密碼/.test(r.error)], [400, true]);
+  }
+  assert.equal((await p.say({ text: `password: ${secret}` }, '/api/thought')).status, 400);
+  for (const root of [p.dir, process.env.WAR_ROOM_HOME]) for (const f of fs.readdirSync(root, { recursive: true, withFileTypes: true })) if (f.isFile()) assert.ok(!fs.readFileSync(path.join(f.parentPath || f.path, f.name), 'utf8').includes(secret), f.name);
+  assert.equal((await p.say({ text: '字'.repeat(4001) })).status, 400);
+  assert.deepEqual(p.read('messages'), []);
+  assert.equal((await p.say({ text: 'bigger', to: 'designer' })).status, 200);
+  assert.deepEqual(p.read('messages').map((m) => [m.to, m.words]), [['designer', 'bigger']]);
+});
+
+test('the project page: an answer to a question reaches the chat that asked', async (tc) => {
+  const p = await projectPage(tc, 'Askpage');
+  const id = '44444444-2222-3333-4444-555555555555';
+  p.write('chats', { [id]: { id, name: 'w1', title: 'Website', state: 'idle', lastMs: Date.now() } });
+  p.write('memory', [{ id: 'm1', kind: 'question', text: 'Dark or light? (suggested: dark)', date: new Date().toISOString(), source: 'w1', tags: [], status: 'active' }]);
+  assert.equal((await p.say({ text: 'light', answer: 'm1' })).status, 200);
+  assert.deepEqual(p.read('messages').map((m) => [m.to, m.text, m.answer, m.asked]), [[id, 'light', true, 'Dark or light?']]);
+});
+
+test('the project page: when the secretary answers, the page says where to look and Talk has the answer', async (tc) => {
+  const http = await import('node:http');
+  const api = http.createServer((req, res) => { req.resume(); req.on('end', () => res.end(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ reply: '做到一半。', parts: [] }) }] }))); });
+  await new Promise((r) => { api.listen(0, '127.0.0.1', r); });
+  tc.after(() => { api.closeAllConnections?.(); api.close(); });
+  const key = path.join(process.env.WAR_ROOM_HOME, 'secretary-key'); // made up, for the pretend API only
+  fs.writeFileSync(key, 'not-a-key');
+  tc.after(() => fs.rmSync(key, { force: true }));
+  const p = await projectPage(tc, 'Sortpage', { secretary: `http://127.0.0.1:${api.address().port}` });
+  const r = await p.say({ text: '做成點？' });
+  assert.deepEqual([r.status, r.result], [200, '收到，睇「對話」。']);
+  let answer;
+  for (const end = Date.now() + 30e3; !answer && Date.now() < end;) { answer = (await talkOf('Sortpage')).find((e) => e.kind === 'reply'); if (!answer) await new Promise((ok) => { setTimeout(ok, 50); }); }
+  assert.equal(answer?.text, '做到一半。');
+  assert.deepEqual(p.read('messages'), [], 'a question it can answer wakes nobody');
+});
+
 test('memory map auto-stores problems and ideas', async (tc) => {
   const dir = tmpProject();
   const c = connect(dir);

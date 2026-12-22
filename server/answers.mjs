@@ -13,7 +13,8 @@ import { commanderReach } from './wake.mjs';
 
 const MOST = 4000;
 
-function clean(text) {
+// The founder's words as they may be handed on, or an error in words they can read.
+export function clean(text) {
   const words = String(text ?? '').trim();
   if (!words) throw new Error('未打字。');
   if (words.length > MOST) throw new Error(`太長（最多 ${MOST} 字），未交出去。`);

@@ -48,6 +48,11 @@ function eventText(e) {
   return `${what} ${e.id || ''}${extra}`;
 }
 
+// The founder's bare words. A message from before those were kept apart (m.words) loses the notes the chat gets with
+// them, which come on lines of their own.
+const FOR_COMMANDER = /^Founder( answered [\w-]+)?: /;
+const wordsOf = (m) => m.words ?? (FOR_COMMANDER.test(m.text) ? m.text.replace(FOR_COMMANDER, '').split('\n(')[0] : m.text);
+
 export function renderDashboard(store, { live = false } = {}) {
   try { ensureToday(store); } catch {}
   try { expireApprovals(store); } catch {}
@@ -230,9 +235,9 @@ export function renderDashboard(store, { live = false } = {}) {
     return `<div class="ask" data-q="${esc(q.id)}" data-sug="${esc(m ? m[2] : '')}"><span class="ask-k">Commander asks</span><span class="ask-t">${esc(m ? m[1] : q.text)}</span>${m ? `<span class="ask-s">Suggested: ${esc(m[2])}</span>` : ''}<span class="ask-go">Answer →</span></div>`;
   }).join('');
   // The conversation: what you said and what the commander answered (the reply it left when it closed your message).
-  const said = store.read('messages').filter((m) => m.from === 'founder' && m.to === 'commander' && /^Founder( answered [\w-]+)?: /.test(m.text)).slice(-5);
+  const said = store.read('messages').filter((m) => m.from === 'founder' && ['commander', cfg.commander].includes(m.to) && FOR_COMMANDER.test(m.text)).slice(-5);
   const brain = cfg.commanderAgent || 'claude';
-  const thread = said.length ? `<div class="thread">${said.map((m) => `<div class="bub me"><span class="bub-k">You · ${esc(String(m.date).slice(5, 16).replace('T', ' '))}</span>${esc(m.text.replace(/^Founder( answered [\w-]+)?: /, ''))}</div>${m.reply ? `<div class="bub cmd"><span class="bub-k">Commander</span>${esc(m.reply)}</div>` : `<div class="bub cmd wait"><span class="bub-k">Commander</span>${m.open ? (cmdBusy ? 'Reading it now…' : 'Has it. It will answer here.') : 'Done.'}</div>`}`).join('')}</div>` : '';
+  const thread = said.length ? `<div class="thread">${said.map((m) => `<div class="bub me"><span class="bub-k">You · ${esc(String(m.date).slice(5, 16).replace('T', ' '))}</span>${esc(wordsOf(m))}</div>${m.reply ? `<div class="bub cmd"><span class="bub-k">Commander</span>${esc(m.reply)}</div>` : `<div class="bub cmd wait"><span class="bub-k">Commander</span>${m.open ? (cmdBusy ? 'Reading it now…' : 'Has it. It will answer here.') : 'Done.'}</div>`}`).join('')}</div>` : '';
   const talk = `<section class="card talk"><div class="card-h"><h2>Tell the commander</h2><span class="meta">${cmdC ? `goes to ${esc(cmdC.title || 'your commander chat')}` : `thinks with ${esc(brain)}${cfg.commanderModel ? ` · ${esc(cfg.commanderModel)}` : ''}`}</span></div>
     ${qChips ? `<div class="asks">${qChips}</div>` : ''}
     ${thread}
@@ -334,7 +339,7 @@ export function renderDashboard(store, { live = false } = {}) {
     ${problemMap ? `<h2 style="margin-top:16px">Problems by chat</h2><div class="party">${problemMap}</div>` : ''}
     <div style="margin-top:14px">${memCards || '<p class="note">Empty.</p>'}</div>
     <details class="mem" id="mem-starter"><summary>Starter rules (built in) <span class="meta">${starterRules().length}</span></summary>${starterRules().map((r) => `<div class="item"><div class="plain">${esc(r.text)}</div><div class="meta">${esc(r.id)} · built in</div></div>`).join('')}<p class="note">Add your own rule: tell the commander "new rule: …" in chat, then tap Approve here. Switch a built-in one off: <code>war-room rules --off s3 --yes</code></p></details></section>`;
-  const msgRows = messages.filter((m) => m.open).reverse().map((m) => `<div class="item"><div class="plain"><span class="tag">${esc(m.kind)}</span>${esc(m.text)}</div><div class="meta">#${m.id} · ${esc(m.from)} → ${esc(m.to)} · ${esc(m.date)}</div></div>`);
+  const msgRows = messages.filter((m) => m.open).reverse().map((m) => `<div class="item"><div class="plain"><span class="tag">${esc(m.kind)}</span>${esc(m.from === 'founder' ? wordsOf(m) : m.text)}</div><div class="meta">#${m.id} · ${esc(m.from)} → ${esc(m.to)} · ${esc(m.date)}</div></div>`);
   const logRows = log.map((e) => `<div class="item"><div class="plain">${esc(eventText(e))}</div><div class="meta">${esc(e.at)} · ${esc(e.agent || 'war room')}</div></div>`);
 
   const details = `
@@ -523,7 +528,7 @@ ul.daily li{display:flex;gap:10px;align-items:flex-start;padding:6px 0}ul.daily 
 <div class="pane" id="details">${details}</div>
 </div>
 <script>
-const LIVE=${live ? 'true' : 'false'};const CMD_CHAT=${JSON.stringify(cmdC ? cmdC.title || 'your commander chat' : '').replace(/</g, '\\u003c')};
+const LIVE=${live ? 'true' : 'false'};
 const TOKEN=new URLSearchParams(location.search).get('t')||'';
 function go(id){document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id===id));document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.go===id));scrollTo(0,0);try{localStorage.setItem('wr-tab',id)}catch{}}
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
@@ -558,7 +563,7 @@ document.getElementById('sayBtn').onclick=async e=>{const text=say.value.trim();
   e.target.disabled=true;const body={text,...target};
   const fallback=target.answer?'war-room answer --question '+target.answer+' --text '+shq(text):'war-room call post_message '+shq(JSON.stringify({agent:'founder',to:target.to||'commander',kind:'info',text}));
   const sent=await post('/api/say',body,sayOut,fallback);
-  if(sent){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+(String(sent).startsWith('started')?'. It starts on it in the background.':'. It reads it in its own chat, or the next time it runs.'):target.answer?sent:CMD_CHAT?'Sent to '+CMD_CHAT+'. It starts by itself if that chat is open in the Claude app; otherwise when you open it.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
+  if(sent){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+(String(sent).startsWith('started')?'. It starts on it in the background.':'. It reads it in its own chat, or the next time it runs.'):sent;setTimeout(()=>{if(!say.value)location.reload()},String(sent).length>20?7000:2500)}
   e.target.disabled=false};
 // No browser pop-ups: the app's built-in browser and some phone browsers block confirm() silently, so the tap did
 // nothing. Approve asks on the page instead: the first tap arms the button, a second tap within 5 seconds sends.

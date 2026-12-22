@@ -9,14 +9,14 @@ import { addonList, approveAddon, startAddons } from '../server/addons.mjs';
 import { decideSkill, installedSkills } from '../server/skills.mjs';
 import { addBrainRule, brainRules, fromChat, switchBrainRule } from '../server/brain.mjs';
 import { LABEL, installedCli, launcherPath, launcherText, pageCopy, autoFindSkills, commanderCall, keepState, enginePidFile, enginePath, engineRunning, loginItem, morningRun, vbsText, plistPath, plistText, register, registered, sweepWork, tidyInbox, unregister } from '../server/engine.mjs';
-import { resumeAfterApproval, setAccess, shellSpec, wakeCommander, wakeMember } from '../server/agents.mjs';
+import { resumeAfterApproval, setAccess, shellSpec, wakeMember } from '../server/agents.mjs';
 import { runGuardSafely } from '../server/guard.mjs';
 import { notify } from '../server/notify.mjs';
-import { HUB_PORT, phoneLinks, phoneToken, startHub } from '../server/hub.mjs';
+import { HUB_PORT, phoneLinks, phoneToken, sayAt, startHub } from '../server/hub.mjs';
 import { STANDING_KINDS, grantStanding, revokeStanding, standingList } from '../server/standing.mjs';
 import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
 import { address, chatList, claimCommander, deliveryText, findChat, goesOn, linkFolder, roomFor, seeChat, setCommanderChat, takeMessages, undelivered } from '../server/chats.mjs';
-import { answerQuestion, decideGoal } from '../server/answers.mjs';
+import { answerQuestion, clean, decideGoal } from '../server/answers.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
 import { askLine, autoRemember, brief, callTool, dailyCheck, founderSays, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
 import { memoryNote, rulesInForce } from '../server/memory.mjs';
@@ -73,32 +73,24 @@ async function serve(opts = {}) {
     + (fs.existsSync(`${store.root}/log.jsonl`) ? fs.statSync(`${store.root}/log.jsonl`).mtimeMs : 0);
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
   const told = (fn) => { try { return { text: fn() }; } catch (e) { return { error: e.message }; } };
+  // Into the one thread with War Room, like what is said on the phone page or in Telegram (hub.mjs). When the secretary
+  // answers, that comes later, in the thread.
+  const talk = (text) => told(() => sayAt(path.dirname(store.root), clean(text)) || '收到，睇「對話」。');
   const actions = {
     '/api/answer': (b) => told(() => answerQuestion(store, String(b.questionId), b.text)),
-    '/api/thought': (b) => {
-      const out = callTool(store, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: `Founder thought: ${b.text}` });
-      if (!out.error) autoRemember(store, { kind: 'idea', text: String(b.text), source: 'founder' });
-      return out;
-    },
-    // The one box on the page: tell the commander anything, answer one of its questions, or talk to one team member.
+    '/api/thought': (b) => talk(b.text),
+    // The one box on the page: tell the project anything, answer one of its questions, or talk to one team member.
     // Whoever it is for is started in the background to handle it, so the founder never has to open a chat.
     '/api/say': (b) => {
-      const text = String(b.text);
-      const commander = store.config().commander;
-      let out;
-      if (b.answer) return told(() => answerQuestion(store, String(b.answer), text));
-      if (!text.trim() || text.length > 8000) return { error: text.trim() ? 'Too long (max 8000 characters).' : 'Type something first.' };
-      if (b.to && b.to !== commander && b.to !== 'commander') {
-        if (!store.read('team').some((m) => m.name === b.to)) return { error: `No team member ${b.to}.` };
-        // Its own chat is woken for this when it is open; no copy is started beside it.
-        out = founderSays(store, `From the founder: ${text}`, { to: String(b.to), words: text });
-      } else {
-        out = founderSays(store, `Founder: ${text}`, { words: text });
-        if (!out.error) autoRemember(store, { kind: 'idea', text, source: 'founder' });
-      }
-      if (out.error) return out;
+      if (b.answer) return told(() => answerQuestion(store, String(b.answer), b.text));
+      if (!b.to || b.to === store.config().commander || b.to === 'commander') return talk(b.text);
+      if (!store.read('team').some((m) => m.name === b.to)) return { error: `No team member ${b.to}.` };
+      const checked = told(() => clean(b.text));
+      if (checked.error) return checked;
+      // Its own chat is woken for this when it is open; no copy is started beside it.
+      founderSays(store, `From the founder: ${checked.text}`, { to: String(b.to), words: checked.text });
       try {
-        const run = b.to && b.to !== 'commander' ? wakeMember(store, String(b.to)) : wakeCommander(store);
+        const run = wakeMember(store, String(b.to));
         return { text: run ? `started ${run.name}` : 'queued' };
       } catch (e) {
         autoRemember(store, { kind: 'problem', text: `Could not start a chat for the founder's message: ${e.message}`, source: 'war-room page' });

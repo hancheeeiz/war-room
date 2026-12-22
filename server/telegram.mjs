@@ -1,10 +1,11 @@
 // War Room on Telegram: reach the war rooms on this computer from anywhere. The computer asks Telegram for new
 // messages (long polling), so nothing on it is opened to the internet. Only the founder's own chat is listened to.
-// What goes to Telegram passes through their servers: short titles and file names, never commands, keys or passwords,
-// and the approvals that matter most (money, secrets, the guard itself) cannot be answered here.
+// What goes to Telegram passes through their servers: short titles, file names and what a chat asks, never commands,
+// keys or passwords, and the approvals that matter most (money, secrets, the guard itself) cannot be answered here.
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { goalNews, isNight, newsText, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
@@ -81,9 +82,49 @@ export function askMessage(room, ap, reason, key) {
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: items.length > 1 ? [[yes, no], pick] : [[yes, no]] } };
 }
 
+const short = (t, n = 80) => { const one = String(t ?? '').replace(/\s+/g, ' ').trim(); return one.length > n ? `${whole(one.slice(0, n))}…` : one; };
+const rowsOf = (list, n) => list.reduce((rows, b, i) => { if (i % n) rows.at(-1).push(b); else rows.push([b]); return rows; }, []);
+const hashOf = (text, n = 16) => crypto.createHash('sha256').update(text).digest('hex').slice(0, n);
+
+// Something that waits for the founder's words (see waitingFor in answers.mjs): a question, or a new goal to choose on.
+const CHOICE = { keep: '照做', improve: '做改良版', later: '遲啲', drop: '唔做' };
+export function waitMessage(name, w, waited = '') {
+  const button = (text, act) => ({ text, callback_data: `w:${w.key}:${act}` });
+  if (w.kind === 'goal') {
+    const choices = Object.keys(CHOICE).filter((c) => c !== 'improve' || w.suggested || w.recommendation === 'improve');
+    return {
+      text: [`🎯 【${name}】新目標${waited}：${clean(w.text)}`, w.suggested && `改良版：${clean(w.suggested)}`, CHOICE[w.recommendation] && `建議：${CHOICE[w.recommendation]}${w.reason ? `，因為 ${clean(w.reason)}` : ''}`].filter(Boolean).join('\n'),
+      reply_markup: { inline_keyboard: rowsOf(choices.map((c) => button(CHOICE[c], c)), 2) },
+    };
+  }
+  // What cannot be shown cannot be agreed to with one tap.
+  const agree = w.suggested && !SECRET.test(w.suggested);
+  return {
+    text: [`🙋 【${name}】${w.who || '一個 chat'} 問${w.count > 1 ? `（問咗 ${w.count} 次）` : ''}${waited}：`, clean(w.text), w.suggested && `建議：${clean(w.suggested)}`].filter(Boolean).join('\n'),
+    reply_markup: { inline_keyboard: [[...(agree ? [button('✅ 照建議', 'sug')] : []), button('✍️ 自己答', 'own')]] },
+  };
+}
+
+// One project in two lines: how far, what is late, what comes next, and how much waits for the founder.
+const waitsIn = (rooms) => rooms.reduce((n, r) => n + r.approvals.length + (r.waiting || []).length, 0);
+const mainOf = (rooms) => (rooms.find((r) => r.project.goal) || rooms[0]).project;
+export function card({ name, rooms }) {
+  const { goal, groups, next } = mainOf(rooms);
+  const late = (groups?.late || []).map((m) => short(m.title, 40));
+  const n = waitsIn(rooms);
+  const head = goal
+    ? `${goal.pct}%（${goal.done}/${goal.total}）${late.length ? ` · 落後：${late.slice(0, 3).join('、')}${late.length > 3 ? `，仲有 ${late.length - 3} 個` : ''}` : ''}`
+    : `未有目標 · ${rooms.flatMap((r) => r.project.working).length} 個 chat 做緊`;
+  return `【${name}】${head}\n${[next && `下一步：${short(next, 100)}`, n ? `${n} 樣等你` : '冇嘢等你'].filter(Boolean).join(' · ')}`;
+}
+
+// What a message holds that cannot be looked at here.
+const unseen = (m) => (m.voice || m.audio || m.video_note || m.video ? '聽唔到錄音。用鍵盤個咪講就得。'
+  : m.photo || m.document || m.sticker || m.animation || m.location || m.contact || m.poll ? '呢樣嘢我睇唔到。打字講就得。' : '');
+
 // The buttons that stay under the typing box, so nothing has to be typed or remembered.
 const KEYS = { list: '📋 等我批', status: '👀 做緊乜', today: '☀️ 今日', mode: '🔔 提醒' };
-const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」';
+const WELCOME = '下面有四個掣，唔使打字：\n📋 等我批：一次過睇晒，揀邊樣准、邊樣唔准\n👀 做緊乜：每個 chat 做到邊\n☀️ 今日：重點\n🔔 提醒：出門定喺電腦前\n\n想交嘢做，直接打字就得。加規矩：「規矩：…」\n有 chat 問你嘢會送嚟呢度：撳掣，或者回覆嗰條訊息，就係答佢。';
 const KEYBOARD = { keyboard: [[{ text: KEYS.list }, { text: KEYS.status }], [{ text: KEYS.today }, { text: KEYS.mode }]], resize_keyboard: true, is_persistent: true };
 
 // Half of an emoji at a cut makes Telegram refuse the whole message.
@@ -101,15 +142,19 @@ function pieces(text) {
 }
 
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
-// addRule(dirs, text) saves a rule the founder confirmed with a button
-export function telegramBot({ overview, decide, say, idle = idleSeconds, main = () => [], addRule = () => { throw new Error('唔支援。'); }, news = () => [], advise = async () => '', clock = () => Date.now() }) {
+// addRule(dirs, text) saves a rule the founder confirmed with a button; answer({dir,kind,id,text}) and
+// goal({dir,id,choice}) settle something in "waiting" and return the line the founder reads
+const none = () => { throw new Error('唔支援。'); };
+export function telegramBot({ overview, decide, say, answer = none, goal = none, idle = idleSeconds, main = () => [], addRule = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: whole(text.slice(0, 4000)), ...extra });
 
   // ── What still has to be sent ──
   // It is written down together with the state it belongs to and taken off only once Telegram has it, so a broken
-  // connection loses nothing. later: it does not go out at night.
+  // connection loses nothing. later: it does not go out at night. to: what a reply to this message answers.
   const OUTBOX = 50;
+  // Which question each message is about, so a reply to it reaches whoever asked. Numbers go up, so the newest stay.
+  const about = (state, sent, to) => { if (to && sent?.message_id) state.replyTo = Object.fromEntries([...Object.entries(state.replyTo || {}), [sent.message_id, to]].sort((a, b) => a[0] - b[0]).slice(-200)); };
   const queued = (state, items) => {
     const outbox = [...(state.outbox || []), ...items.flatMap(({ text, ...rest }) => pieces(text).map((t, i, all) => ({ ...rest, text: t, extra: i === all.length - 1 ? rest.extra : undefined, tries: 0 })))];
     while (outbox.length > OUTBOX) outbox.splice(Math.max(0, outbox.findIndex((x) => x.later)), 1);
@@ -123,18 +168,21 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       const at = (load().outbox || []).findIndex((x) => !(night && x.later));
       if (at < 0) return;
       const item = load().outbox[at];
-      const put = (change) => { const state = load(); change(state.outbox); write(stateFile(), state); };
-      try { await send(cfg, item.text, { disable_notification: night, ...item.extra }); } catch (e) {
-        if (!e.refused || item.tries < 4) { if (e.refused) put((box) => { box[at].tries += 1; }); throw e; }
+      const put = (change) => { const state = load(); change(state); write(stateFile(), state); };
+      let sent;
+      try { sent = await send(cfg, item.text, { disable_notification: night, ...item.extra }); } catch (e) {
+        if (!e.refused || item.tries < 4) { if (e.refused) put((state) => { state.outbox[at].tries += 1; }); throw e; }
         console.error(`not sent, refused 5 times: ${e.message}`);
       }
-      put((box) => { box.splice(at, 1); });
+      put((state) => { state.outbox.splice(at, 1); about(state, sent, item.to); });
     }
   }
   const tryFlush = (cfg) => flush(cfg).then(() => true, (e) => { console.error(e.message); return false; });
   // The answer to something the founder wrote: at once, or as soon as Telegram can be reached again.
-  async function reply(cfg, text, extra) {
-    try { await send(cfg, text, extra); } catch (e) { console.error(e.message); write(stateFile(), queued(load(), [{ text, extra }])); }
+  async function reply(cfg, text, extra, to) {
+    let sent;
+    try { sent = await send(cfg, text, extra); } catch (e) { console.error(e.message); return void write(stateFile(), queued(load(), [{ text, extra, to }])); }
+    if (to) { const state = load(); about(state, sent, to); write(stateFile(), state); }
   }
 
   const mode = () => load().mode || 'auto';
@@ -175,15 +223,26 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     }).join('\n\n') + `\n\n提醒模式：${modeText()}${nightHours().from === nightHours().to ? '' : `\n夜晚 ${nightHours().from}:00–${nightHours().to}:00 唔響，照做，朝早一次過講`}`;
   }
 
-  function today() {
-    const list = projects();
-    if (!list.length) return '未有項目。';
-    return list.map(({ name, rooms }) => {
-      const asks = rooms.flatMap((r) => r.approvals);
-      const first = asks.filter((a) => a.kind !== 'rule')[0] || asks[0];
-      const working = rooms.flatMap((r) => r.project.working).length;
-      return [`【${name}】${asks.length ? `${asks.length} 件事等你` : '冇嘢等你'} · ${working} 個 chat 做緊`, first ? `下一件：${String(first.title || '').slice(0, 120)}` : null].filter(Boolean).join('\n');
-    }).join('\n\n');
+  const today = () => projects().map(card).join('\n\n') || '未有項目。';
+  const markOfProject = (name) => hashOf(name, 10);
+  const todayView = () => ({ text: today(), reply_markup: { inline_keyboard: rowsOf(projects().slice(0, 40).map(({ name }) => ({ text: `🔎 ${short(name, 30)}`, callback_data: `p:${markOfProject(name)}` })), 2) } });
+
+  // One project under Today: its milestones, its chats, and what waits, each with a button that brings it up again.
+  const MILESTONES = { working: '做緊', late: '落後', next: '之後' };
+  function projectText(p) {
+    const { groups } = mainOf(p.rooms);
+    const part = (head, list, most = 6) => (list.length ? `${head}：\n${[...list.slice(0, most), ...(list.length > most ? [`…仲有 ${list.length - most} 個`] : [])].join('\n')}` : null);
+    const waits = p.rooms.flatMap((r) => r.waiting || []).slice(0, PAGE);
+    const approvals = p.rooms.reduce((n, r) => n + r.approvals.length, 0);
+    return {
+      text: [card(p),
+        ...Object.entries(MILESTONES).map(([g, head]) => part(head, (groups?.[g] || []).map((m) => `• ${short(m.title)} ${m.pct}%${m.due ? `（${m.due} 到期）` : ''}`))),
+        groups?.done?.length ? `已完成：${groups.done.length} 個` : null,
+        part('做緊嘢嘅 chat', p.rooms.flatMap((r) => r.project.working).map((c) => `• ${short(c.title)}${c.doing ? `：${short(c.doing)}` : ''}`)),
+        part('等你答或者揀（撳數字睇）', waits.map((w, i) => `${i + 1}. ${w.kind === 'goal' ? '新目標' : short(w.who, 40)}：${short(clean(w.text))}`), PAGE),
+        approvals ? `等你批：${approvals} 樣（撳「${KEYS.list}」）` : null].filter(Boolean).join('\n\n'),
+      reply_markup: { inline_keyboard: [...rowsOf(waits.map((w, i) => ({ text: `${w.kind === 'goal' ? '🎯' : '🙋'} ${i + 1}`, callback_data: `w:${w.key}:show` })), 4), [{ text: '⬅️ 返回', callback_data: 'today' }]] },
+    };
   }
 
   // No name needed: see pickProject. The reply always says which project took it.
@@ -196,6 +255,82 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     return say(project.rooms[0], words, { sure, named });
   }
 
+  // ── Answering what waits ──
+  // Our own refusals are in Chinese; anything else went wrong inside and is only logged.
+  const why = (e) => { if (/[一-鿿]/.test(e.message)) return e.message; console.error(e.message); return '⚠️ 未處理到，請再試一次。'; };
+  // direct: a chat that ended a 做到完 on "等你決定", told before the app has listed it as asking. It is answered the same way.
+  const findWaiting = (key) => {
+    for (const r of overview()) { const w = (r.waiting || []).find((x) => x.key === key); if (w) return { ...w, room: r }; }
+    return load().direct?.[key];
+  };
+  // After an answer: the message shows it, and the same question asked again later is new.
+  async function settled(cfg, w, id, text, said) {
+    // Nothing here may fail loudly: the answer is given, and must not be asked for again.
+    try {
+      const state = load();
+      delete state.askedKeys?.[w.key];
+      delete state.direct?.[w.key];
+      write(stateFile(), state);
+    } catch (e) { console.error(e.message); }
+    await api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: id, text: whole(`${text.slice(0, 3400)}\n\n${said}`) }).catch((e) => console.error(e.message));
+  }
+  const textOf = (w) => pieces(w.shown || waitMessage(w.room.name, w).text).at(-1);
+
+  async function pressWaiting(cfg, q, msg) {
+    const [, key, act] = String(q.data).split(':');
+    const toast = (text) => api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id, ...(text && { text }) }).then(() => true, () => false);
+    const w = findWaiting(key);
+    if (!w) {
+      const seen = await toast('呢樣已經處理咗。');
+      if (act !== 'show') await api(cfg.token, 'editMessageReplyMarkup', { chat_id: cfg.chatId, message_id: msg.message_id }).catch(() => {});
+      return seen || void await reply(cfg, '呢樣已經處理咗。');
+    }
+    if (act === 'show') {
+      await toast();
+      write(stateFile(), queued(load(), [{ ...(({ text, reply_markup }) => ({ text, extra: { reply_markup } }))(waitMessage(w.room.name, w)), to: { key } }]));
+      return tryFlush(cfg);
+    }
+    if (act === 'own') {
+      await toast();
+      return reply(cfg, `打低你嘅答案：\n「${short(clean(w.text), 200)}」`, { reply_markup: { force_reply: true } }, { key, at: msg.message_id });
+    }
+    let line;
+    try {
+      if (w.kind === 'goal') line = goal({ dir: w.dir, id: w.id, choice: act });
+      else if (act === 'sug' && w.suggested) line = answer({ dir: w.dir, kind: w.kind, id: w.id, text: w.suggested });
+      else throw new Error('呢個掣用唔到。');
+    } catch (e) { await toast(); return reply(cfg, why(e)); }
+    await toast();
+    return settled(cfg, w, msg.message_id, msg.text || textOf(w), `✓ ${w.kind === 'goal' ? `你揀咗：${CHOICE[act]}` : '你答：照建議'}\n${line}`);
+  }
+
+  // What the founder writes as a reply to a question goes to whoever asked it, and to nobody else. Returns false when it
+  // is not such a reply.
+  async function answerReply(cfg, msg, text) {
+    const to = load().replyTo?.[msg.reply_to_message?.message_id];
+    if (!to || Object.values(KEYS).includes(text) || /^\/[a-z]+$/.test(text)) return false;
+    const w = findWaiting(to.key);
+    if (!w) { await reply(cfg, '呢樣已經處理咗，所以你呢句冇交俾任何人。'); return true; }
+    const at = to.at || msg.reply_to_message.message_id;
+    const shown = (!to.at && msg.reply_to_message.text) || textOf(w);
+    try {
+      if (w.kind !== 'goal') {
+        const line = answer({ dir: w.dir, kind: w.kind, id: w.id, text });
+        await settled(cfg, w, at, shown, `✓ 你答：${short(text, 400)}`);
+        await reply(cfg, line);
+        return true;
+      }
+      const choice = Object.keys(CHOICE).find((c) => CHOICE[c] === text);
+      if (choice) await settled(cfg, w, at, shown, `✓ 你揀咗：${CHOICE[choice]}\n${goal({ dir: w.dir, id: w.id, choice })}`);
+      else {
+        // Not one of the choices: the project hears what they think of it, and the goal goes on waiting.
+        const line = say(w.room, `關於新目標「${w.text}」：${text}`, { sure: true, named: true });
+        if (line) await reply(cfg, line);
+      }
+    } catch (e) { await reply(cfg, why(e)); }
+    return true;
+  }
+
   // Tell the founder what changed without being asked: a chat that worked a while has stopped, a chat is asking
   // something, and a short brief every morning. At night see night.mjs, and never more than a few lines an hour.
   const hourOf = (ms) => new Date(ms).getHours();
@@ -206,8 +341,9 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     const wait = atLaptop() ? LAPTOP_WAIT : 0;
     const watch = { ...state.watch };
     const stopped = { ...state.stopped };
-    const asked = { ...state.askedGroups };
-    const waiting = {};
+    const asked = { ...state.askedKeys };
+    const direct = { ...state.direct };
+    const waiting = new Map();
     const first = state.watch === undefined;
     const live = new Set();
     for (const r of rooms) for (const c of r.project.working) {
@@ -221,12 +357,15 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       delete watch[id];
       if (w.last - w.since >= 90e3 && !first) stopped[id] = { at: w.last, project: w.project, title: w.title, doing: w.doing };
     }
-    // A chat asking something: kept until it has waited long enough, and dropped the moment it is answered.
-    for (const r of rooms) for (const g of r.asks || []) {
-      const key = crypto.createHash('sha256').update(`${r.name}|${String(g.title).replace(/\d+/g, '#')}|${String(g.needs).replace(/\d+/g, '#').slice(0, 160)}`).digest('hex').slice(0, 16);
-      if (asked[key]) continue;
-      if (first) { asked[key] = t; continue; }
-      waiting[key] = { since: state.waitAsk?.[key]?.since || t, project: r.name, title: g.title, needs: g.needs, doing: g.doing };
+    // What waits for their words: kept until it has waited long enough, and dropped the moment it is answered. What was
+    // there before the first look is only counted.
+    let old = 0;
+    for (const r of rooms) for (const w of r.waiting || []) {
+      if (asked[w.key]) continue;
+      if (!state.askedKeys) { asked[w.key] = t; old += 1; continue; }
+      if (w.kind === 'chat' && Object.values(direct).some((d) => d.id === w.id && w.atMs < d.at + 2 * 60e3)) { asked[w.key] = t; continue; }
+      waiting.set(w.key, { w, name: r.name, since: state.waitAsk?.[w.key]?.since || t });
+      if (w.kind === 'chat') delete stopped[w.id]; // the question says that it stopped
     }
     const mins = (ms) => Math.max(1, Math.round(ms / 60e3));
     const said = Object.assign({}, ...rooms.map((r) => r.project.said || {}));
@@ -246,11 +385,17 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       delete watch[g.chat];
       if (wait && t - g.at < wait && !night) { goalsLater.push(g); continue; }
       const line = { text: newsText(g), needs: g.kind === 'waiting' || g.needs === true };
+      if (g.kind === 'waiting' && g.dir) {
+        // It says what the chat needs, so it can be answered like any other question.
+        let key = [...waiting.values()].find(({ w }) => w.kind === 'chat' && w.id === g.chat)?.w.key;
+        if (!key) { key = hashOf(`${g.dir}|${g.chat}`); direct[key] = { key, kind: 'chat', dir: g.dir, id: g.chat, who: g.title, text: g.words || g.goal || '', shown: line.text, at: g.at }; }
+        Object.assign(line, { to: { key }, extra: { reply_markup: { inline_keyboard: [[{ text: '✍️ 自己答', callback_data: `w:${key}:own` }]] } } });
+      }
       if (night) kept.push(line.text);
       if (!night || line.needs) lines.push(line);
     }
-    const goalTitles = new Set(goals.map((g) => g.title).filter(Boolean));
-    for (const [key, w] of Object.entries(waiting)) if (goalTitles.has(w.title)) { delete waiting[key]; asked[key] = t; }
+    // Told, or about to be, with how its goal ended.
+    for (const [key, { w }] of waiting) if (w.kind === 'chat' && goals.some((g) => ['waiting', 'paused'].includes(g.kind) && (g.chat === w.id || g.title === w.who))) { waiting.delete(key); asked[key] = t; }
     for (const [id, s] of Object.entries(stopped)) {
       if (t - s.at < wait) continue;
       delete stopped[id];
@@ -258,11 +403,13 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       const text = `✅ 【${s.project}】${s.title} 停咗${wait ? ` ${mins(t - s.at)} 分鐘` : ''}${said[id] ? `\n佢話：${said[id]}` : last(s.doing)}${next ? `\n項目下一步：${String(next).slice(0, 140)}` : ''}`;
       if (night) kept.push(text); else lines.push({ text });
     }
-    for (const [key, w] of Object.entries(waiting)) {
-      if (t - w.since < wait) continue;
-      delete waiting[key];
+    if (old) lines.push({ needs: true, text: `🙋 有 ${old} 樣之前問落、等緊你答或者揀。撳「${KEYS.today}」，再撳個項目睇。` });
+    for (const [key, { w, name, since }] of waiting) {
+      if (t - since < wait) continue;
+      waiting.delete(key);
       asked[key] = t;
-      lines.push({ needs: true, text: `💬 【${w.project}】${w.title} 等你${wait ? `（已等 ${mins(t - w.since)} 分鐘）` : ''}\n要你：${String(w.needs || '等你答').slice(0, 160)}${last(w.doing)}` });
+      const { text, reply_markup } = waitMessage(name, w, wait ? `（已等 ${mins(t - since)} 分鐘）` : '');
+      lines.push({ needs: true, text, extra: { reply_markup }, to: { key } });
     }
     for (const k of Object.keys(asked).slice(0, Math.max(0, Object.keys(asked).length - 300))) delete asked[k];
     // At most 6 an hour of what needs nothing; the rest wait for the next day's brief.
@@ -271,8 +418,8 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     let left = 6 - sentThisHour;
     const out = lines.filter((l) => l.needs || (left -= 1) >= 0);
     const over = [...(state.over || []), ...lines.filter((l) => !out.includes(l)).map((l) => ({ day: new Date(t).toDateString(), text: l.text }))].slice(-40);
-    write(stateFile(), queued({ ...load(), watch, stopped, askedGroups: asked, waitAsk: waiting, hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: [...new Set(kept)].slice(-40), over },
-      out.map((l) => ({ text: l.text, later: !l.needs }))));
+    write(stateFile(), queued({ ...load(), watch, stopped, askedGroups: undefined, askedKeys: asked, direct: Object.fromEntries(Object.entries(direct).slice(-50)), waitAsk: Object.fromEntries([...waiting].map(([key, { since }]) => [key, { since }])), hour, hourCount: sentThisHour + out.filter((l) => !l.needs).length, goalSeen: ended.length ? top : goalSeen, goals: goalsLater, night: [...new Set(kept)].slice(-40), over },
+      out.map((l) => ({ text: l.text, extra: l.extra, to: l.to, later: !l.needs }))));
   }
 
   // Once a day, after the brief hour: where each project is, and what to do first.
@@ -333,7 +480,6 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     if (list.length) all[id] = list;
     write(stateFile(), { ...load(), ticks: Object.fromEntries(Object.entries(all).slice(-40)) });
   };
-  const rowsOf = (list, n) => list.reduce((rows, b, i) => { if (i % n) rows.at(-1).push(b); else rows.push([b]); return rows; }, []);
   const since = (ms) => { const m = Math.max(1, Math.round((clock() - ms) / 60e3)); return m < 60 ? `${m} 分鐘` : m < 1440 ? `${Math.round(m / 60)} 個鐘` : `${Math.round(m / 1440)} 日`; };
 
   // Everything waiting, numbered; tap numbers to tick, then one button for all the ticked ones.
@@ -390,6 +536,8 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     const [act, key, a, b] = data.split(':');
     if (act === 'list') return listView(id);
     if (act === 'status') return statusView();
+    if (act === 'today') return todayView();
+    if (act === 'p') { const p = projects().find((x) => markOfProject(x.name) === key); return p ? projectText(p) : todayView(); }
     if (act === 'mode') { if (['auto', 'away', 'laptop'].includes(key)) write(stateFile(), { ...load(), mode: key }); return modeView(); }
     if (act === 'none') { setTicks(id, []); return listView(id); }
     if (act === 'all') {
@@ -450,6 +598,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     if (q) {
       const show = (view) => api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, ...view, text: view.text.slice(0, 4000) }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
       const [yn, key] = String(q.data || '').split(':');
+      if (yn === 'w') return void await pressWaiting(cfg, q, msg);
       if (yn === 'open') { // from the list: the request gets a message of its own to choose in
         const ap = findAsk(key);
         await api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
@@ -468,7 +617,10 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       if (yn === 'rule') {
         const pending = load().rules?.[key];
         if (pending) {
-          try { addRule(pending.dirs, pending.text); result = '✅ 記低咗，之後開嘅 chat 都會跟。'; } catch (e) { result = e.message; }
+          // A project can live in two folders: one that fails is named, and the others still get the rule.
+          const failed = [];
+          for (const dir of pending.dirs) try { addRule([dir], pending.text); } catch (e) { failed.push(`• ${dir.replace(os.homedir(), '~')}：${e.message}`); }
+          result = !failed.length ? '✅ 記低咗，之後開嘅 chat 都會跟。' : `⚠️ ${failed.length < pending.dirs.length ? '記低咗，但係呢個資料夾未記到' : '未記到'}：\n${failed.join('\n')}`;
           const rules = { ...load().rules };
           delete rules[key];
           write(stateFile(), { ...load(), rules });
@@ -493,8 +645,14 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       await api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, text: `${msg.text || ''}\n\n${result}` });
       return;
     }
-    const text = String(msg.text || '').trim();
-    if (!text) return;
+    const text = String(msg.text || msg.caption || '').trim();
+    // Several pictures sent together come one by one, and only one of them has the words: they are answered once.
+    const album = msg.media_group_id;
+    const again = album && load().album === album;
+    if (album && !again) write(stateFile(), { ...load(), album });
+    if (!text) { if (unseen(msg) && !again) await reply(cfg, unseen(msg)); return; }
+    const wordsOnly = async () => { if (unseen(msg)) await reply(cfg, '（淨係收到你打嘅字，附件我睇唔到。）'); };
+    if (await answerReply(cfg, msg, text)) return void await wordsOnly();
     const rule = text.match(/^(?:規矩|\/rule|rule)\s*[:：]?\s+([\s\S]+)$|^規矩\s*[:：]\s*([\s\S]+)$/);
     if (rule) {
       const body = (rule[1] || rule[2]).trim().slice(0, 500);
@@ -502,7 +660,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       if (!list.length) return void await reply(cfg, '未有項目。');
       const target = list.find((p) => p.name === load().last) || list[0];
       const key = crypto.randomBytes(8).toString('hex');
-      const rules = { ...load().rules, [key]: { text: body, dirs: target.rooms.flatMap((r) => [r.dir, ...r.approvals.map((a) => a.dir || r.dir)]).filter((d, i, all) => all.indexOf(d) === i) } };
+      const rules = { ...load().rules, [key]: { text: body, dirs: target.rooms.flatMap((r) => [...(r.dirs || [r.dir]), ...r.approvals.map((a) => a.dir || r.dir)]).filter((d, i, all) => all.indexOf(d) === i) } };
       write(stateFile(), { ...load(), rules });
       await reply(cfg, `【${target.name}】新規矩：${body}\n所有 chat 都要跟。記低？`, { reply_markup: { inline_keyboard: [[{ text: '✅ 記低', callback_data: `rule:${key}` }, { text: '❌ 唔使', callback_data: `norule:${key}` }]] } });
     } else if (/^(\/away|出門|唔喺度)$/.test(text) || /^(\/laptop|喺電腦前|返工)$/.test(text) || /^(\/auto|自動)$/.test(text)) {
@@ -519,7 +677,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
       const view = statusView();
       await reply(cfg, view.text, { reply_markup: view.reply_markup });
     } else if (text === '/rule' || text === '規矩') await reply(cfg, '咁打：規矩：你想所有 chat 跟嘅嘢');
-    else if (text === '/today' || text === '今日' || text === KEYS.today) await reply(cfg, today());
+    else if (text === '/today' || text === '今日' || text === KEYS.today) { const view = todayView(); await reply(cfg, view.text, { reply_markup: view.reply_markup }); }
     else if (text === '/start') await reply(cfg, WELCOME, { reply_markup: KEYBOARD });
     else if (CLEAR.test(text) || text === '/clear') {
       const n = waiting().length;
@@ -529,6 +687,7 @@ export function telegramBot({ overview, decide, say, idle = idleSeconds, main = 
     } else {
       const now_ = route(text);
       if (now_) await reply(cfg, now_); else await api(cfg.token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
+      await wordsOnly();
     }
   }
 

@@ -102,12 +102,12 @@ export function decideGoal(store, id, choice) {
   if (!CHOICES.includes(c)) throw new Error('唔識呢個選擇。');
   const goal = store.read('goals').find((g) => g.id === String(id));
   if (!goal) throw new Error('搵唔到呢個目標。');
-  const out = callTool(store, 'decide_goal', { agent: store.config().commander, goalId: goal.id, choice: c, founderWords: `chose "${c}" on the war-room page` });
+  const out = callTool(store, 'decide_goal', { agent: store.config().commander, goalId: goal.id, choice: c, founderWords: `chose "${c}" with a button` });
   if (out.error) throw new Error(goal.decision ? '呢個目標已經揀咗。' : out.error);
   // A kept goal needs a plan next: the commander carries on without the founder opening a chat. Nothing is started for
   // one that is put aside.
   const go = ['keep', 'improve'].includes(c);
-  const told = toCommander(store, `Founder chose "${c}" for goal ${goal.id} on the page. ${go ? 'Plan it: set_plan, hire the roles it needs, hand out the first tasks.' : `It is ${c === 'later' ? 'put aside for later' : 'dropped'}: plan nothing for it, and stop work that was only for it.`}`, { start: go });
+  const told = toCommander(store, `Founder chose "${c}" for goal ${goal.id} with a button. ${go ? 'Plan it: set_plan, hire the roles it needs, hand out the first tasks.' : `It is ${c === 'later' ? 'put aside for later' : 'dropped'}: plan nothing for it, and stop work that was only for it.`}`, { start: go });
   return go ? told : c === 'later' ? '記低咗：遲啲先做。' : '記低咗：唔做。';
 }
 
@@ -123,7 +123,7 @@ export function waitingFor(store, { chats, project = '' }) {
   const answered = (c) => coming.has(c.id) || (recs[c.id]?.answeredMs || 0) >= (c.lastMs || 0);
   const asks = groupAsks(chats.filter((c) => c.now === 'needs' && !answered(c)));
   const waiting = [
-    ...asks.map((g) => ({ kind: 'chat', key: keyOf('chat', project, plain(g.title), plain(g.needs)), id: g.chatId, who: g.title, text: g.needs, suggested: '', recommendation: '', atMs: g.lastMs, count: g.count })),
+    ...asks.map((g) => ({ kind: 'chat', key: keyOf('chat', project, plain(g.title), plain(g.needs)), id: g.chatId, who: g.title, text: g.needs === 'waiting for the founder' ? '佢停低咗等你，但冇寫低要乜。喺電腦睇返佢最後嗰段。' : g.needs, suggested: '', recommendation: '', atMs: g.lastMs, count: g.count })),
     ...store.read('memory').filter((m) => m.kind === 'question' && m.status === 'active').map((q) => {
       const { text, suggested } = parts(q);
       return { kind: 'question', key: keyOf('question', project, q.id, plain(text)), id: q.id, who: asker(recs, q.source)?.title || q.source, text, suggested, recommendation: '', atMs: time(q.date) };

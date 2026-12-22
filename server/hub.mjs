@@ -148,7 +148,7 @@ export function decide({ dir, id, yes, items }) {
 // The founder's words for one item of "waiting" (see overview): to the chat that asked. Returns the line they read.
 export function answer({ dir, kind, id, text }) {
   const p = rooms().find((x) => x.dir === dir);
-  if (!p) throw new Error('That war room is not on this computer.');
+  if (!p) throw new Error('呢部機搵唔到呢個項目。');
   if (kind === 'chat') return answerChat(storeOf(p.dir), String(id), text);
   if (kind !== 'question') throw new Error('Unknown kind of question.');
   const q = inCopies(p.dir, 'memory', id);
@@ -160,10 +160,10 @@ export function answer({ dir, kind, id, text }) {
 // Their choice on a new goal: keep, improve, later or drop.
 export function goal({ dir, id, choice }) {
   const p = rooms().find((x) => x.dir === dir);
-  if (!p) throw new Error('That war room is not on this computer.');
+  if (!p) throw new Error('呢部機搵唔到呢個項目。');
   const same = inCopies(p.dir, 'goals', id);
   const said = decideGoal(storeOf(p.dir), String(id), choice);
-  for (const s of same) callTool(s, 'decide_goal', { agent: s.config().commander, goalId: String(id), choice: String(choice), founderWords: `chose "${choice}" on the war-room page` });
+  for (const s of same) callTool(s, 'decide_goal', { agent: s.config().commander, goalId: String(id), choice: String(choice), founderWords: `chose "${choice}" with a button` });
   return said;
 }
 

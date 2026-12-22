@@ -3,6 +3,7 @@
 // over. It lets the chat stop when the task is reported, when it waits on the founder (an approval or a question),
 // or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
 import fs from 'node:fs';
+import path from 'node:path';
 import { sharedMemory } from './brain.mjs';
 import { addGoalNews, isNight } from './night.mjs';
 import { now, overlap } from './store.mjs';
@@ -107,7 +108,7 @@ export function goalOnStop(store, chat, said, changedSinceRun = false, at = Date
   // How it ended, for the founder's phone: the part of the chat's own words that says so.
   const tell = (kind, mark) => {
     const words = mark ? text.slice(text.search(mark)).replace(/^\W*(目標完成|等你決定)\s*[:：]\s*/, '') : '';
-    try { addGoalNews({ kind, chat: chat.id, title: chat.title || 'chat', project: store.config().project, goal: goal.text.slice(0, 120), words: SECRET.test(words) || KEYS.test(words) ? '' : words.trim().slice(0, 300), at }); } catch {}
+    try { addGoalNews({ kind, dir: path.dirname(store.root), chat: chat.id, title: chat.title || 'chat', project: store.config().project, goal: goal.text.slice(0, 120), words: SECRET.test(words) || KEYS.test(words) ? '' : words.trim().slice(0, 300), at }); } catch {}
   };
   if (WAITING.test(text)) { tell('waiting', WAITING); return null; }
   const max = Number.isFinite(store.config().goalTurns) ? store.config().goalTurns : night ? GOAL_MAX_NIGHT : GOAL_MAX;

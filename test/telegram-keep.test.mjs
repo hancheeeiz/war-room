@@ -23,6 +23,7 @@ const { publicWords } = await import('../server/carryon.mjs');
 const { projectView } = await import('../server/projectview.mjs');
 
 const on = (h, m = 0) => new Date(2026, 11, 22, h, m).getTime();
+const asking = (who, text) => ({ kind: 'chat', key: who, id: who, dir: '/p', who, text, suggested: '', atMs: Date.now(), count: 1 });
 const stateFile = path.join(process.env.WAR_ROOM_HOME, 'telegram-state.json');
 
 // A pretend Telegram whose connection can break: fail(text) says how a message goes wrong ('' when it does not).
@@ -49,7 +50,7 @@ async function phone(t, { deps = {}, from = on(12), ...cfg } = {}) {
   process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
   fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7, briefHour: false, ...cfg }));
   fs.rmSync(stateFile, { force: true });
-  const rooms = () => [{ dir: '/p', name: 'Forge', approvals: [], asks: p.asks, project: { working: p.working, groups: { late: [] }, next: p.next, said: p.said } }];
+  const rooms = () => [{ dir: '/p', name: 'Forge', approvals: [], waiting: p.asks, project: { working: p.working, groups: { late: [] }, next: p.next, said: p.said } }];
   const bot = telegramBot({ overview: rooms, decide: () => {}, say: () => '', idle: () => Infinity, clock: () => p.at, ...deps });
   p.round = () => bot.once({ wait: 0 });
   p.texts = () => p.got.map((m) => m.text);
@@ -61,12 +62,12 @@ const breakOnce = (p, word) => { let done = false; p.fail = (text) => { if (done
 test('a question whose message broke off arrives once, on the next round', async (t) => {
   const p = await phone(t);
   breakOnce(p, 'Guardian');
-  p.asks = [{ title: 'Guardian', needs: 'Which colour?', count: 1, lastMs: p.at }];
+  p.asks = [asking('Guardian', 'Which colour?')];
   await p.round();
   assert.equal(p.got.length, 0);
   await p.round();
   await p.round();
-  assert.equal(p.texts().filter((x) => /Guardian 等你/.test(x)).length, 1);
+  assert.equal(p.texts().filter((x) => /Guardian 問/.test(x)).length, 1);
 });
 
 test('the morning brief and the night list survive a broken connection, and stand in the thread once', async (t) => {
@@ -147,10 +148,10 @@ test('what needs the founder is never held back by the hourly limit; the rest is
   for (let i = 1; i <= 8; i += 1) tell(`line ${i}`, { project: 'Forge' });
   await p.round();
   assert.equal(p.got.length, 6);
-  p.asks = [{ title: 'Asker', needs: 'Which one?', count: 1, lastMs: p.at }];
+  p.asks = [asking('Asker', 'Which one?')];
   tell('要你充值', { needs: true });
   await p.round();
-  assert.deepEqual(p.texts().slice(6).sort(), ['要你充值', '💬 【Forge】Asker 等你\n要你：Which one?'].sort());
+  assert.deepEqual(p.texts().slice(6).sort(), ['要你充值', '🙋 【Forge】Asker 問：\nWhich one?'].sort());
   p.at = on(2) + 86400e3;
   tell('夜晚小事');
   tell('夜晚急事', { needs: true });

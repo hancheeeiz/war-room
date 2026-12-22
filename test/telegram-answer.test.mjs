@@ -1,0 +1,280 @@
+// Answering from Telegram: a button or a reply reaches whoever asked, and nobody else.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const base = path.join(path.dirname(fileURLToPath(import.meta.url)), '.scratch-telegram-answer');
+fs.rmSync(base, { recursive: true, force: true });
+process.on('exit', () => { try { fs.rmSync(base, { recursive: true, force: true }); } catch {} });
+process.env.WAR_ROOM_HOME = path.join(base, 'home');
+process.env.WAR_ROOM_APP_DIR = path.join(base, 'app');
+process.env.WAR_ROOM_NO_PUSH = '1';
+fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
+
+const { Store } = await import('../server/store.mjs');
+const { callTool } = await import('../server/tools.mjs');
+const { registerProject } = await import('../server/brain.mjs');
+const { addGoalNews } = await import('../server/night.mjs');
+const { overview, decide, answer, goal } = await import('../server/hub.mjs');
+const { card, telegramBot, telegramFile, waitMessage } = await import('../server/telegram.mjs');
+
+const CMD = '11111111-2222-3333-4444-555555555555';
+const A = '22222222-2222-3333-4444-555555555555';
+const B = '33333333-2222-3333-4444-555555555555';
+let made = 0;
+function room(project) {
+  const dir = path.join(base, `p${made += 1}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const store = new Store(path.join(dir, '.warroom'));
+  store.init({ project });
+  fs.writeFileSync(path.join(store.root, 'config.json'), JSON.stringify({ ...store.config(), commanderChat: CMD, autoCommander: false }));
+  store.update('chats', (c) => { c[CMD] = { id: CMD, title: 'Boss', state: 'idle', lastMs: Date.now() }; });
+  registerProject(store);
+  return { dir, store };
+}
+const tool = (store, name, args) => { const r = callTool(store, name, args); assert.ok(!r.error, r.error); return JSON.parse(r.text); };
+const inbox = (store) => store.read('messages').filter((m) => m.from === 'founder').map((m) => [m.to, m.text]);
+// The app's own record of a chat that ended its turn on a question.
+function appChat(id, title, needs, cwd) {
+  const folder = path.join(process.env.WAR_ROOM_APP_DIR, 'claude-code-sessions', 'a', 'b');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, `local_${id}.json`), JSON.stringify({ sessionId: `local_${id}`, recordKind: 'ccd', cliSessionId: id, title, cwd, lastActivityAt: Date.now() - 1000, lastAssistantUuid: 'u', postTurnSummaryFor: 'u', postTurnSummary: { status_category: 'blocked', needs_action: needs } }));
+}
+
+// A pretend Telegram that numbers its messages and shows what each looks like now.
+async function phone(t, deps = {}) {
+  fs.rmSync(path.join(process.env.WAR_ROOM_HOME, 'telegram-state.json'), { force: true });
+  fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7, briefHour: false }));
+  const p = { messages: [], toasts: [], said: [], n: 0, old: false };
+  let updates = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      const method = req.url.split('/').pop();
+      const b = JSON.parse(body || '{}');
+      for (const k of (b.reply_markup?.inline_keyboard || []).flat()) assert.ok(Buffer.byteLength(k.callback_data) <= 64, 'Telegram allows 64 bytes');
+      let result = {};
+      if (method === 'getUpdates') result = updates.splice(0);
+      if (method === 'sendMessage') { result = { message_id: 100 + p.messages.length }; p.messages.push({ id: result.message_id, text: b.text, markup: b.reply_markup }); }
+      if (method.startsWith('editMessage')) Object.assign(p.messages.find((m) => m.id === b.message_id) || {}, { ...(b.text && { text: b.text }), markup: b.reply_markup });
+      if (method === 'answerCallbackQuery') {
+        if (p.old) return res.end(JSON.stringify({ ok: false, error_code: 400, description: 'query is too old' }));
+        p.toasts.push(b.text);
+      }
+      return res.end(JSON.stringify({ ok: true, result }));
+    });
+  });
+  await new Promise((r) => { fake.listen(0, '127.0.0.1', r); });
+  t.after(() => fake.close());
+  process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
+  const noon = new Date(2026, 11, 22, 12, 0).getTime();
+  const bot = telegramBot({ overview, decide, answer, goal, say: (r, text, how) => { p.said.push([r.name, text, how]); return '收到'; }, clock: () => noon, ...deps });
+  p.round = () => bot.once({ wait: 0 });
+  p.send = async (msg, from = 7) => { updates = [{ update_id: p.n += 1, message: { from: { id: from }, chat: { id: from }, ...msg } }]; await p.round(); return p.last(); };
+  p.write = (text, to, from) => p.send({ text, ...(to && { reply_to_message: { message_id: to.id, text: to.text } }) }, from);
+  p.tap = async (m, label, from = 7) => {
+    const b = (m.markup?.inline_keyboard || []).flat().find((x) => x.text.includes(label));
+    assert.ok(b, `no button ${label} in: ${m.text}`);
+    await p.press(m, b.callback_data, from);
+  };
+  p.press = async (m, data, from = 7) => { updates = [{ update_id: p.n += 1, callback_query: { id: 'q', from: { id: from }, data, message: { message_id: m.id, chat: { id: from }, text: m.text } } }]; await p.round(); };
+  p.last = () => p.messages.at(-1);
+  p.find = (word) => p.messages.find((m) => m.text.includes(word));
+  await p.round(); // the first look only counts what is there
+  return p;
+}
+
+test('two chats asking the same thing: a reply reaches the one it is written to, and nobody else', async (t) => {
+  const { dir, store } = room('Two');
+  // The list of the app's chats is kept for some seconds.
+  const real = Date.now;
+  let ahead = 0;
+  Date.now = () => real() + ahead;
+  t.after(() => { Date.now = real; });
+  const p = await phone(t);
+  appChat(A, 'Website', 'Which colour?', dir);
+  appChat(B, 'Leaflet', 'Which colour?', dir);
+  ahead += 6000;
+  await p.round();
+  const [a, b] = ['Website', 'Leaflet'].map((x) => p.find(x));
+  assert.equal(a.text, '🙋 【Two】Website 問：\nWhich colour?');
+  assert.deepEqual(a.markup.inline_keyboard.flat().map((k) => k.text), ['✍️ 自己答'], 'nothing was suggested');
+  await p.write('hello', b, 99);
+  assert.deepEqual(inbox(store), [], 'a stranger is not heard');
+  await p.write('綠色', b);
+  assert.deepEqual(inbox(store), [[B, '綠色']]);
+  assert.match(b.text, /Leaflet 問[\s\S]*✓ 你答：綠色$/);
+  assert.equal(b.markup, undefined);
+  assert.match(p.last().text, /Leaflet/, 'and says whether it arrived');
+  // Through the button: Telegram opens a reply to the message that asks for the answer.
+  await p.tap(a, '自己答');
+  const prompt = p.last();
+  assert.equal(prompt.markup.force_reply, true);
+  assert.match(prompt.text, /^打低你嘅答案：\n「Which colour\?」/);
+  await p.write('今日', prompt);
+  assert.deepEqual(inbox(store), [[B, '綠色'], [A, '今日']], 'also words that are a command elsewhere');
+  assert.match(a.text, /✓ 你答：今日$/);
+  assert.deepEqual(p.said, [], 'the project is not told as well');
+  await p.write('多一句', prompt);
+  assert.match(p.last().text, /已經處理咗.*冇交/);
+  assert.equal(inbox(store).length, 2);
+  await p.write('下一件事');
+  await p.write('☀️ 今日', prompt);
+  assert.match(p.last().text, /【Two】/, 'a key under the box stays a key');
+  assert.deepEqual(p.said.map((x) => x[1]), ['下一件事'], 'plain words go where they went before');
+});
+
+test('the suggestion with one tap: stored as the decision, once', async (t) => {
+  const { store } = room('Tap');
+  const p = await phone(t);
+  const ask = (question, suggested) => tool(store, 'ask_founder', { agent: 'designer', question, suggested });
+  ask('Round corners?', 'yes, 8 px');
+  await p.round();
+  const m = p.find('Round corners');
+  assert.match(m.text, /^🙋 【Tap】designer 問：\nRound corners\?\n建議：yes, 8 px$/);
+  await p.tap(m, '照建議', 99);
+  assert.ok(!store.read('memory').some((x) => x.kind === 'decision'));
+  const before = { ...m };
+  await p.tap(m, '照建議');
+  assert.ok(store.read('memory').some((x) => x.kind === 'decision' && /8 px/.test(x.text)));
+  assert.match(m.text, /✓ 你答：照建議\n\S/);
+  const n = p.messages.length;
+  await p.tap(before, '照建議');
+  assert.equal(p.toasts.at(-1), '呢樣已經處理咗。');
+  assert.match(m.text, /✓ 你答/, 'what it said stays');
+  assert.equal(p.messages.length, n);
+  p.old = true; // the Mac slept: Telegram no longer shows a toast for this press
+  await p.tap(before, '照建議');
+  assert.equal(p.last().text, '呢樣已經處理咗。');
+  p.old = false;
+
+  ask('Which mail service?', 'any');
+  await p.round();
+  const q = p.find('mail service');
+  await p.write('個 token 係 abcd1234efgh5678', q);
+  assert.match(p.last().text, /冇記低/);
+  assert.ok(!JSON.stringify([store.read('memory'), store.read('messages')]).includes('abcd1234'));
+  await p.write('x'.repeat(4001), q);
+  assert.match(p.last().text, /太長/);
+  await p.press(q, q.markup.inline_keyboard[0][0].callback_data.replace(':sug', ':keep'));
+  assert.equal(p.last().text, '呢個掣用唔到。');
+  assert.equal(store.read('memory').filter((x) => x.kind === 'question' && x.status === 'active').length, 1, 'it can still be answered');
+});
+
+test('a new goal: choose with a button or a word; other words go to its project', async (t) => {
+  const { store } = room('Goals');
+  const p = await phone(t);
+  const idea = (title, strongerVersion) => {
+    const g = tool(store, 'propose_goal', { agent: 'commander', title, founderWords: title, what: 'x', forWhom: 'x', byWhen: 'x', doneLooksLike: 'x', mustNever: 'x' });
+    const id = (g.goal || g).id;
+    tool(store, 'judge_goal', { agent: 'commander', goalId: id, fit: 'x', cost: 'x', risks: 'x', strongerVersion, learn: [], recommendation: 'later', reason: '出街先' });
+    return id;
+  };
+  const status = (id) => store.read('goals').find((g) => g.id === id).status;
+  const one = idea('Sell mugs', 'Sell mugs to order');
+  await p.round();
+  const m = p.find('Sell mugs');
+  assert.equal(m.text, '🎯 【Goals】新目標：Sell mugs\n改良版：Sell mugs to order\n建議：遲啲，因為 出街先');
+  assert.deepEqual(m.markup.inline_keyboard.flat().map((k) => k.text), ['照做', '做改良版', '遲啲', '唔做']);
+  await p.write('可以，但係唔好賣杯', m);
+  assert.deepEqual(p.said, [['Goals', '關於新目標「Sell mugs」：可以，但係唔好賣杯', { sure: true, named: true }]]);
+  assert.equal(status(one), 'judged');
+  await p.tap(m, '遲啲');
+  assert.equal(status(one), 'later');
+  assert.match(m.text, /✓ 你揀咗：遲啲\n記低咗：遲啲先做。$/);
+  const two = idea('Print posters', 'none');
+  await p.round();
+  const n = p.find('Print posters');
+  assert.deepEqual(n.markup.inline_keyboard.flat().map((k) => k.text), ['照做', '遲啲', '唔做'], 'no better version, no button for it');
+  await p.write('唔做', n);
+  assert.equal(status(two), 'dropped');
+});
+
+test('a goal that ended on "等你決定" can be answered at once, and is not asked a second time', async (t) => {
+  const { dir, store } = room('Ended');
+  store.update('chats', (c) => { c[A] = { id: A, title: 'Builder', state: 'idle', lastMs: Date.now() }; });
+  let waiting = [];
+  const at = new Date(2026, 11, 22, 12, 0).getTime();
+  const p = await phone(t, { overview: () => [{ dir, name: 'Ended', approvals: [], waiting, project: { working: [], groups: {} } }] });
+  addGoalNews({ kind: 'waiting', dir, chat: A, title: 'Builder', project: 'Ended', goal: 'shop', words: '幾時出街？', at });
+  await p.round();
+  const m = p.find('幾時出街');
+  // The app lists the same chat a little later.
+  waiting = [{ kind: 'chat', key: 'k'.repeat(16), id: A, dir, who: 'Builder', text: 'Release date?', atMs: at + 5000 }];
+  await p.round();
+  assert.equal(p.messages.filter((x) => /Builder/.test(x.text)).length, 1);
+  await p.tap(m, '自己答');
+  await p.write('星期五', p.last());
+  assert.deepEqual(inbox(store), [[A, '星期五']]);
+  assert.match(m.text, /要你決定[\s\S]*✓ 你答：星期五$/);
+  waiting = [{ ...waiting[0], key: 'n'.repeat(16), text: 'Which day?', atMs: at + 3600e3 }];
+  await p.round();
+  assert.match(p.last().text, /Which day\?/, 'a new question is told');
+});
+
+test('what waited before is not sent one by one: it is counted, and found under its project', async (t) => {
+  const { store } = room('Before');
+  tool(store, 'ask_founder', { agent: 'designer', question: 'Dark or light?', suggested: 'dark' });
+  store.update('goals', (g) => { g.push({ id: 'g1', title: 'G', status: 'active', milestones: [{ id: 'm1', title: '開店', due: '2030-01-02', checks: [{ id: 'c1', text: '整付款頁' }] }] }); });
+  const p = await phone(t, { overview: () => overview().filter((r) => r.name === 'Before') });
+  assert.deepEqual(p.messages.map((m) => m.text), ['🙋 有 1 樣之前問落、等緊你答或者揀。撳「☀️ 今日」，再撳個項目睇。']);
+  await p.round();
+  assert.equal(p.messages.length, 1);
+  const today = await p.write('☀️ 今日');
+  assert.equal(today.text, '【Before】0%（0/1）\n下一步：整付款頁 · 1 樣等你');
+  await p.tap(today, 'Before');
+  assert.match(today.text, /之後：\n• 開店 0%（2030-01-02 到期）[\s\S]*1\. designer：Dark or light\?/);
+  await p.tap(today, '🙋 1');
+  assert.match(p.last().text, /Dark or light\?\n建議：dark/);
+  await p.tap(p.last(), '照建議');
+  assert.ok(store.read('memory').some((x) => x.kind === 'decision'));
+  await p.tap(today, '🙋 1');
+  assert.equal(p.toasts.at(-1), '呢樣已經處理咗。');
+  await p.tap(today, '返回');
+  assert.match(today.text, /冇嘢等你/);
+});
+
+test('the card of a project: with a goal, without one, and in two folders', () => {
+  const r = (project, extra = {}) => ({ dir: '/a', name: 'X', approvals: [], waiting: [], ...extra, project: { working: [], groups: {}, ...project } });
+  const goal_ = { pct: 41, done: 7, total: 17 };
+  assert.equal(card({ name: 'X', rooms: [r({ goal: goal_, next: '寫封信', groups: { late: [{ title: '付款' }] } }, { approvals: [{}], waiting: [{}, {}] })] }), '【X】41%（7/17） · 落後：付款\n下一步：寫封信 · 3 樣等你');
+  assert.equal(card({ name: 'X', rooms: [r({ working: [{}, {}] })] }), '【X】未有目標 · 2 個 chat 做緊\n冇嘢等你');
+  assert.equal(card({ name: 'X', rooms: [r({}, { waiting: [{}] }), r({ goal: goal_ }, { approvals: [{}] })] }), '【X】41%（7/17）\n2 樣等你');
+});
+
+test('a question with a key in it is not shown, and cannot be agreed to unseen', () => {
+  const m = waitMessage('X', { kind: 'question', key: 'k', who: 'a', text: 'Use it?', suggested: 'password: hunter2222' });
+  assert.ok(!m.text.includes('hunter'));
+  assert.deepEqual(m.reply_markup.inline_keyboard.flat().map((b) => b.text), ['✍️ 自己答']);
+});
+
+test('a rule is saved in every folder of the project; one that fails is named', async (t) => {
+  const saved = [];
+  const rooms = [{ dir: '/a', dirs: ['/a', '/b', '/c'], name: 'X', approvals: [], project: { working: [] } }];
+  const p = await phone(t, { overview: () => rooms, addRule: (dirs, text) => { if (dirs[0] === '/b') throw new Error('disk full'); saved.push([...dirs, text]); } });
+  const m = await p.write('規矩：用中文');
+  await p.tap(m, '記低');
+  assert.deepEqual(saved, [['/a', '用中文'], ['/c', '用中文']]);
+  assert.match(m.text, /⚠️ 記低咗，但係呢個資料夾未記到：\n• \/b：disk full/);
+});
+
+test('words under a picture are heard; what cannot be looked at is said to be so, once', async (t) => {
+  room('Media');
+  const p = await phone(t);
+  await p.send({ voice: { file_id: 'v' } });
+  assert.equal(p.last().text, '聽唔到錄音。用鍵盤個咪講就得。');
+  await p.send({ photo: [{}], caption: '呢度壞咗', media_group_id: 'g' });
+  assert.deepEqual(p.said.map((x) => x[1]), ['呢度壞咗']);
+  assert.match(p.last().text, /附件我睇唔到/);
+  const n = p.messages.length;
+  await p.send({ photo: [{}], media_group_id: 'g' });
+  assert.equal(p.messages.length, n, 'the rest of the same album');
+  await p.send({ sticker: {} });
+  assert.match(p.last().text, /睇唔到/);
+  await p.send({ pinned_message: {} });
+  assert.equal(p.messages.length, n + 1, 'Telegram\'s own notes are not answered');
+});

@@ -309,6 +309,13 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   async function answerReply(cfg, msg, text) {
     const to = load().replyTo?.[msg.reply_to_message?.message_id];
     if (!to || Object.values(KEYS).includes(text) || /^\/[a-z]+$/.test(text)) return false;
+    if (to.project) {
+      const room = projects().find((p) => p.name === to.project)?.rooms[0];
+      if (!room) return false;
+      const line = say(room, `關於「${short(to.about, 200)}」：${text}`, { sure: true, named: true });
+      if (line) await reply(cfg, line);
+      return true;
+    }
     const w = findWaiting(to.key);
     if (!w) { await reply(cfg, '呢樣已經處理咗，所以你呢句冇交俾任何人。'); return true; }
     const at = to.at || msg.reply_to_message.message_id;
@@ -378,13 +385,15 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const ended = goalNews();
     const top = ended.reduce((n, x) => Math.max(n, x.id), 0);
     const goalSeen = state.goalSeen ?? top;
-    const goals = [...(state.goals || []), ...ended.filter((x) => x.id > goalSeen)].filter((g) => !live.has(g.chat));
+    const goals = [...(state.goals || []), ...ended.filter((x) => x.id > goalSeen)].filter((g) => g.kind === 'line' || !live.has(g.chat));
     const goalsLater = [];
     for (const g of goals) {
       delete stopped[g.chat];
       delete watch[g.chat];
       if (wait && t - g.at < wait && !night) { goalsLater.push(g); continue; }
       const line = { text: newsText(g), needs: g.kind === 'waiting' || g.needs === true };
+      // A reply to it is for that project, not for the one they spoke of last.
+      if (g.kind === 'line' && line.needs && g.project) line.to = { project: g.project, about: line.text.split('\n')[0] };
       if (g.kind === 'waiting' && g.dir) {
         // It says what the chat needs, so it can be answered like any other question.
         let key = [...waiting.values()].find(({ w }) => w.kind === 'chat' && w.id === g.chat)?.w.key;

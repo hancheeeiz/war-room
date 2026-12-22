@@ -19,6 +19,7 @@ import { address, chatList, claimCommander, deliveryText, findChat, goesOn, link
 import { answerQuestion, decideGoal } from '../server/answers.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
 import { autoRemember, brief, callTool, dailyCheck, founderSays, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
+import { memoryNote, rulesInForce } from '../server/memory.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name, dflt) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : dflt; };
@@ -395,7 +396,7 @@ switch (cmd) {
     }
     console.log('Starter rules (built in):');
     for (const r of starterRules({ includeOff: true })) console.log(`  ${r.id}${r.off ? ' (off)' : ''} [${r.kind}] ${r.text}`);
-    const mine = store.exists() ? store.read('memory').filter(ruleInForce) : [];
+    const mine = store.exists() ? rulesInForce(store) : [];
     console.log(`\nYour confirmed rules here: ${mine.length}`);
     for (const m of mine) console.log(`  ${m.id} [${m.kind}] ${m.text}`);
     console.log('\nAdd your own rule: tell the commander "new rule: …" in chat, then tap Approve on the page.');
@@ -406,10 +407,15 @@ switch (cmd) {
     // The founder signs rules that came from elsewhere (an import, an older war room) so they take effect here.
     const pending = store.read('memory').filter((m) => ['rule', 'never'].includes(m.kind) && ['active', 'proposed'].includes(m.status) && !ruleInForce(m));
     if (!pending.length) { console.log('All rules are confirmed.'); break; }
-    for (const m of pending) console.log(`  ${m.id} [${m.kind}] ${m.text}`);
+    const retires = (m, list) => m.replaces && list.find((x) => x.id === m.replaces && x.status === 'active');
+    for (const m of pending) { const old = retires(m, store.read('memory')); console.log(`  ${m.id} [${m.kind}] ${m.text}${old ? `\n     takes the place of ${old.id}: ${old.text}` : ''}`); }
     if (!rest.includes('--yes')) { console.log(`\n${pending.length} rule(s) are not in force. Read them, then run: war-room confirm-rules --yes`); break; }
     store.update('memory', (memory) => {
-      for (const m of memory) if (pending.some((p) => p.id === m.id)) Object.assign(m, { status: 'active', confirmedBy: 'founder (cli)', sig: sign(`rule|${m.id}|${m.kind}|${m.text}`) });
+      for (const m of memory) if (pending.some((p) => p.id === m.id)) {
+        Object.assign(m, { status: 'active', confirmedBy: 'founder (cli)', sig: sign(`rule|${m.id}|${m.kind}|${m.text}`) });
+        const old = retires(m, memory);
+        if (old) Object.assign(old, { status: 'replaced', replacedBy: m.id });
+      }
     });
     store.log({ agent: 'founder (cli)', event: 'rules_confirmed', count: pending.length });
     console.log(`${pending.length} rule(s) confirmed and now shown to every chat.`);
@@ -928,10 +934,13 @@ If macOS asks to let it use your project folder, choose Allow.`);
       if (event === 'prompt') {
         const { goalFromPrompt } = await import('../server/carryon.mjs');
         const goal = goalFromPrompt(room, chat, input.prompt);
+        // A goal brings what is known about it along itself.
+        let note = null;
+        try { note = memoryNote(room, chat, input.prompt, { hints: !goal }); } catch {}
         const msgs = undelivered(room, chat);
         const got = takeMessages(room, chat, msgs.map((m) => m.id));
-        if (!got.length && !goal) break;
-        const additionalContext = [goal, got.length ? deliveryText(got) : null].filter(Boolean).join('\n\n');
+        if (!got.length && !goal && !note) break;
+        const additionalContext = [goal, got.length ? deliveryText(got) : null, note].filter(Boolean).join('\n\n');
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
       } else {
         // Sent on: it is still at work, so nothing beside it takes it for idle.

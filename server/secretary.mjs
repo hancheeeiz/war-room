@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { which } from './agents.mjs';
 import { userDir } from './store.mjs';
-import { DEFAULT_MODELS, logUsage } from './brain.mjs';
+import { logUsage, models } from './brain.mjs';
 
 export const DAILY_LIMIT = 100;
 const WAIT_MS = 90e3;
@@ -19,7 +19,7 @@ const SYSTEM = `你係 War Room 嘅秘書，幫創辦人睇住佢啲項目。用
 創辦人成日一段話講幾件唔同嘅事，甚至幾個唔同項目。你要逐件分開，放入 parts：
 - kind "do"：想有人做、改、整、查、停、諗方案。問題而你答唔到嘅，都要放入嚟，等嗰個項目嘅大佬答。
 - kind "idea"：啱啱諗到嘅新諗法，未叫人做。
-- kind "remember"：佢嘅喜好、決定、做嘢方式，以後都要記住。
+- kind "remember"：佢嘅喜好、決定、做嘢方式，以後都要記住。佢改咗主意先寫 "replaces"：記憶入面俾今次嗰句推翻咗嗰一樣嘅編號（同一個項目嘅 "m12"，所有項目嘅 "b3"）。冇推翻、或者唔肯定，就唔好寫。
 - words：由創辦人今次講嘅嘢原文照抄嗰一段，一個字都唔好改、唔好譯、唔好撮寫；連埋「唔好」「先唔使」呢啲字。
 - project：「而家情況」入面嗰個項目名。睇記憶同目標判斷。清楚講緊第二樣嘢（例如未開嘅遊戲）就寫嗰樣嘢嘅短名；唔知就 null（"do" 嘅話系統會交俾佢上次講緊嗰個項目，所以唔好話唔知交俾邊個）。唔好夾硬塞。講緊佢自己、所有項目都啱嘅 remember（例如點樣同佢講嘢）→ "*"。
 同一件事唔好分開幾份。淨係問嘢（你答得到）、打招呼、閒聊、口頭禪 → 唔使放入 parts。
@@ -44,7 +44,7 @@ export async function runApi(prompt, key = apiKey()) {
   const res = await fetch(`${base}/v1/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: DEFAULT_MODELS.small, max_tokens: 8000, system: SYSTEM, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: models().small, max_tokens: 8000, system: SYSTEM, messages: [{ role: 'user', content: prompt }] }),
     signal: AbortSignal.timeout(WAIT_MS),
   });
   const out = await res.json().catch(() => ({}));
@@ -91,7 +91,7 @@ export function parseAnswer(out) {
 function runClaude(prompt) {
   const cwd = path.join(userDir(), 'brain');
   fs.mkdirSync(cwd, { recursive: true });
-  const args = ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', '--model', DEFAULT_MODELS.small, '--system-prompt', SYSTEM];
+  const args = ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', '--model', models().small, '--system-prompt', SYSTEM];
   return new Promise((resolve, reject) => {
     const child = spawn(which('claude'), args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
@@ -135,6 +135,6 @@ export function ask(question, run = runner || answerText) {
     try { return parseAnswer(await run(`${prompt(first.look.join(' '))}\n\n（記憶已經搵過，今次一定要答，look 寫 []。搵唔到就老實講。）`)); } catch (e) { console.error(e.message); return { ...first, reply: `${first.reply}\n⚠️ 搵記憶嗰陣出咗問題，未必答到你，請再問一次。` }; }
   });
   queue = answer.catch(() => {});
-  try { logUsage({ task: 'secretary', model: DEFAULT_MODELS.small }); } catch {}
+  try { logUsage({ task: 'secretary', model: models().small }); } catch {}
   return answer;
 }

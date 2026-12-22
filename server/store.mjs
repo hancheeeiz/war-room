@@ -171,7 +171,7 @@ export function overlap(a, b) {
 // How much a text has to do with a search, for looking things up only. Chinese has no spaces, so there the pairs of
 // neighbouring characters are compared.
 const SAYS_LITTLE = new Set(['唔好', '可以', '因為', '所以', '我哋', '佢哋', '呢個', '嗰個', '一個', '如果', '而家', '唔係', '就係', '即係', '同埋', '已經']);
-const pairs = (t) => new Set((String(t).match(/\p{Script=Han}{2,}/gu) || []).flatMap((run) => Array.from({ length: run.length - 1 }, (_, i) => run.slice(i, i + 2))).filter((x) => !SAYS_LITTLE.has(x)));
+export const pairs = (t) => new Set((String(t).match(/\p{Script=Han}{2,}/gu) || []).flatMap((run) => Array.from({ length: run.length - 1 }, (_, i) => run.slice(i, i + 2))).filter((x) => !SAYS_LITTLE.has(x)));
 export function likeness(a, b) {
   const pb = pairs(b);
   return overlap(a, b) + [...pairs(a)].filter((x) => pb.has(x)).length;
@@ -179,7 +179,11 @@ export function likeness(a, b) {
 
 // Two memory items are about the same thing only when they share several real words AND those words are most of
 // the shorter one. Numbers (dates, times, ids) never count: two unrelated facts saved the same minute share them.
+// In Chinese a whole sentence is one word, so there the pairs of neighbouring characters are compared too.
 export function sameTopic(a, b) {
+  const [pa, pb] = [pairs(a), pairs(b)];
+  const both = [...pa].filter((x) => pb.has(x)).length;
+  if (both >= 4 && both / Math.min(pa.size, pb.size) >= 0.5) return true;
   const real = (t) => words(t).filter((w) => !/^\d+$/.test(w));
   const wa = real(a);
   const wb = new Set(real(b));

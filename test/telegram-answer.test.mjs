@@ -17,7 +17,7 @@ fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 const { Store } = await import('../server/store.mjs');
 const { callTool } = await import('../server/tools.mjs');
 const { registerProject } = await import('../server/brain.mjs');
-const { addGoalNews } = await import('../server/night.mjs');
+const { addGoalNews, tell } = await import('../server/night.mjs');
 const { overview, decide, answer, goal } = await import('../server/hub.mjs');
 const { card, telegramBot, telegramFile, waitMessage } = await import('../server/telegram.mjs');
 
@@ -250,6 +250,32 @@ test('a question with a key in it is not shown, and cannot be agreed to unseen',
   const m = waitMessage('X', { kind: 'question', key: 'k', who: 'a', text: 'Use it?', suggested: 'password: hunter2222' });
   assert.ok(!m.text.includes('hunter'));
   assert.deepEqual(m.reply_markup.inline_keyboard.flat().map((b) => b.text), ['✍️ 自己答']);
+});
+
+test('an answer to "stopped after three tries" goes to that project, not to the one spoken of last', async (t) => {
+  const rooms = ['Stuck', 'Other'].map((name) => ({ dir: `/${name}`, name, approvals: [], waiting: [], project: { working: [] } }));
+  const p = await phone(t, { overview: () => rooms });
+  await p.write('Other 改個標題');
+  tell('🛑 【Stuck】「加搜尋」試咗三次都唔得，停低咗。\n原因：太慢', { project: 'Stuck', needs: true });
+  await p.round();
+  await p.write('試下第二個方法', p.find('試咗三次'));
+  assert.deepEqual(p.said.map(([name, text]) => [name, text]), [['Other', 'Other 改個標題'], ['Stuck', '關於「🛑 【Stuck】「加搜尋」試咗三次都唔得，停低咗。」：試下第二個方法']]);
+  assert.deepEqual(p.said[1][2], { sure: true, named: true });
+});
+
+test('a chat that gave up is told once, not also as stopped', async (t) => {
+  let at = new Date(2026, 11, 22, 12, 0).getTime();
+  const working = [{ id: A, title: 'Builder', doing: 'x' }];
+  const p = await phone(t, { clock: () => at, overview: () => [{ dir: '/g', name: 'Give', approvals: [], waiting: [], project: { working } }] });
+  at += 5 * 60e3;
+  await p.round();
+  working.length = 0;
+  tell('⏸ 【Give】Builder 做極都未完：「加搜尋」。', { project: 'Give', needs: true, chat: A, at });
+  at += 60e3;
+  await p.round();
+  at += 60e3;
+  await p.round();
+  assert.deepEqual(p.messages.map((m) => m.text).filter((x) => x.includes('Builder')), ['⏸ 【Give】Builder 做極都未完：「加搜尋」。']);
 });
 
 test('a rule is saved in every folder of the project; one that fails is named', async (t) => {

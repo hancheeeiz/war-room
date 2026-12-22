@@ -13,6 +13,9 @@ export function isReady(t, tasks) {
   return before.status === 'verified' || (!!t.review && before.status === 'reported');
 }
 
+// Reports the commander has to check. A review whose fail stopped the work is not one: that task itself says so (stuck).
+export const toCheck = (tasks) => tasks.filter((t) => t.status === 'reported' && !(t.review && t.report?.verdict === 'fail' && tasks.find((x) => x.id === t.after)?.status === 'stuck'));
+
 // ── Who is on duty ───────────────────────────────────
 // Each wait_for_work call is a heartbeat. A chat counts as on duty for 10 minutes after its last call, or for up to
 // 3 hours while it holds a task it took (it stops calling while it works). While a role is on duty the war room
@@ -139,6 +142,7 @@ export function stepState(t, tasks) {
   if (t.status === 'verified') return ['done', 'Checked'];
   if (t.status === 'reported') return ['check', t.review ? 'Review done, commander checks' : 'Done, waiting for its check'];
   if (t.status === 'claimed') return ['working', 'Working'];
+  if (t.status === 'stuck') return ['back', 'Stuck: needs a decision'];
   const held = ['open', 'rejected'].includes(t.status) && blocker(t, tasks);
   if (held) return ['wait', `Waits: ${held.id} (${held.agent}) has the same files`];
   if (t.status === 'rejected') return ['back', t.sentBackBy ? `Sent back by ${t.sentBackBy}` : 'Sent back'];

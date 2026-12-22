@@ -220,6 +220,8 @@ export function seeChat(store, input = {}, event) {
     if (as) c.as = as;
     // One the war room started itself: nobody can open it, and it is started again instead of woken.
     if (process.env.WAR_ROOM_AGENT) c.background = true; else delete c.background;
+    // Its context was summed up: what memory showed it may be gone from it (see memoryFor).
+    if (event === 'start' && input.source === 'compact') delete c.shown;
     if (doing) { c.doing = doing; c.doingMs = nowMs; }
     if (event === 'prompt') { c.turns = (c.turns || 0) + 1; if (doing) c.task = doing; }
     if (event === 'stop') c.doing = c.task ? `Finished: ${c.task}`.slice(0, 100) : c.doing;

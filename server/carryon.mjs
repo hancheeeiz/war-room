@@ -4,9 +4,9 @@
 // or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
 import fs from 'node:fs';
 import path from 'node:path';
-import { sharedMemory } from './brain.mjs';
-import { addGoalNews, isNight } from './night.mjs';
-import { now, overlap } from './store.mjs';
+import { allMemory, newestFirst, rulesInForce, search } from './memory.mjs';
+import { addGoalNews, isNight, tell } from './night.mjs';
+import { now } from './store.mjs';
 import { SECRET as KEYS, agentSecret, saysSecret } from './tools.mjs';
 
 const DEFAULT_MAX = 8;
@@ -29,6 +29,8 @@ export function carryOn(store, chat) {
     if (!before.gaveUp) {
       store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].carry = { ...before, gaveUp: now() }; });
       store.log({ agent: 'war-room', event: 'carry_on_gave_up', text: `${chat.name} did not finish ${mine.map((t) => t.id).join(', ')} after ${max} pushes` });
+      const what = mine.map((t) => `「${String(t.title || t.id).slice(0, 60)}」`).join('、');
+      try { tell(`⏸ 【${cfg.project}】${chat.title || chat.name} 做極都未完：${what}。\n想佢再做，喺個 chat 講「繼續」。`, { project: cfg.project, needs: true, chat: chat.id, key: `carry:${chat.id}:${key}:${now().slice(0, 10)}` }); } catch {}
     }
     return null;
   }
@@ -70,13 +72,12 @@ const setGoal = (store, id, goal) => store.update('chats', (chats) => { if (!cha
 // What is already known about how the founder likes things, handed over with the goal: their latest preferences, and
 // the decisions that share words with the goal. The chat looks up the rest itself with recall.
 function known(store, words) {
-  const mine = store.read('memory').filter((m) => m.status === 'active');
-  const prefs = mine.filter((m) => m.kind === 'pref').slice(-12);
-  const close = !words ? [] : mine.filter((m) => ['decision', 'rule', 'never'].includes(m.kind)).map((m) => ({ m, score: overlap(m.text, words) }))
-    .filter((x) => x.score > 0).sort((a, b) => b.score - a.score || String(b.m.date).localeCompare(String(a.m.date))).slice(0, 8).map((x) => x.m);
-  const everywhere = sharedMemory().filter((m) => m.kind === 'pref').slice(-8);
-  const list = [...new Map([...prefs, ...close, ...everywhere].map((m) => [m.id, m])).values()];
-  return list.length ? `\n\nFrom memory (what the founder said or chose before; a part of it, recall has the rest):\n${list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}: ${String(m.text).slice(0, 260)}`).join('\n')}` : '';
+  const all = allMemory(store);
+  const everywhere = (m) => m.from === 'all projects';
+  const prefs = newestFirst(all.filter((m) => m.kind === 'pref'));
+  const close = search([...all.filter((m) => m.kind === 'decision'), ...rulesInForce(store)], words, { limit: 8 }).hits;
+  const list = [...new Map([...prefs.filter((m) => !everywhere(m)).slice(0, 12), ...close, ...prefs.filter(everywhere).slice(0, 8)].map((m) => [m.id, m])).values()];
+  return list.length ? `\n\nFrom memory (what the founder said or chose before; a part of it, recall has the rest):\n${list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}: ${m.text.slice(0, 200)}`).join('\n')}` : '';
 }
 
 // The founder's message, as the chat receives it. Returns a note for the chat, or null.

@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { commanderBrain, recipes, runStatus, startWorker, wakeCommander, which } from './agents.mjs';
 import { teamCalls } from './chats.mjs';
 import { now, userDir } from './store.mjs';
-import { blockedOnly, isReady, mayStartCli } from './relay.mjs';
+import { blockedOnly, isReady, mayStartCli, toCheck } from './relay.mjs';
 import { searchCatalogue, suggest } from './skills.mjs';
 
 const today = () => now().slice(0, 10);
@@ -28,8 +28,9 @@ export function tidyInbox(store) {
     if (!m.open) return null;
     const rep = m.kind === 'handoff' && /^Task (t\d+) \(/.exec(m.text);
     const rt = rep && tasks.get(rep[1]);
-    if (rt && ['verified', 'rejected'].includes(rt.status)) return `closed by the war room: ${rep[1]} was ${rt.status}`;
+    if (rt && ['verified', 'rejected', 'stuck'].includes(rt.status)) return `closed by the war room: ${rep[1]} was ${rt.status}`;
     if (rt?.review && rt.status === 'open') return `closed by the war room: ${rep[1]} sent the work back and waits for the fix`;
+    if (rt?.status === 'reported' && !toCheck([...tasks.values()]).includes(rt)) return `closed by the war room: ${rep[1]} stopped ${rt.after}, which waits for a decision`;
     const stale = m.from === 'war-room-watch' && /^stale (t\d+) /.exec(m.text);
     if (stale && tasks.get(stale[1])?.status !== 'claimed') return `closed by the war room: ${stale[1]} is no longer stuck`;
     if (isDaily(m) && m.id !== lastDaily) return 'closed by the war room: a newer daily check replaced it';
@@ -203,8 +204,10 @@ export function commanderNeeds(store) {
   // The war room's own daily summary is always there; it is not a reason to wake the commander.
   const open = store.read('messages').filter((m) => m.open && (m.to === cfg.commander || m.to === 'all') && m.from !== 'war-room').length;
   if (open) need.push(`${open} open message(s)`);
-  const reported = tasks.filter((t) => t.status === 'reported').length;
+  const reported = toCheck(tasks).length;
   if (reported) need.push(`${reported} report(s) to verify`);
+  const stuck = tasks.filter((t) => t.status === 'stuck').length;
+  if (stuck) need.push(`${stuck} stuck task(s) to decide`);
   const mine = tasks.filter((t) => t.agent === cfg.commander && t.status !== 'verified').length;
   if (mine) need.push(`${mine} task(s) still on the commander`);
   if (goals.some((g) => g.milestones?.some((m) => !m.due))) need.push('plans without dates');
@@ -214,7 +217,7 @@ export function commanderNeeds(store) {
 }
 
 // Once a day, at the first watcher pass after morningAt (default 08:00, local time), wake the commander if anything
-// needs it. Off with "morningRun": false in .warroom/config.json. Model: commanderModel, else "sonnet".
+// needs it. Off with "morningRun": false in .warroom/config.json. Model: commanderModel, else the commander's usual one.
 export function morningRun(store, { force = false } = {}) {
   const cfg = store.config();
   if (cfg.morningRun === false && !force) return null;
@@ -229,7 +232,7 @@ export function morningRun(store, { force = false } = {}) {
   const last = store.read('runs').filter((r) => r.name === cfg.commander).pop();
   if (last && runStatus(last) === 'running') return { skipped: 'the commander is already running' };
   if (!mayStartCli(store, cfg.commander)) return { skipped: 'the commander is on duty in an app and sees this itself' };
-  const run = startWorker(store, { name: cfg.commander, agent: brain.agent, model: brain.model || (brain.agent === 'claude' ? 'sonnet' : undefined), prompt: morningPrompt(cfg.commander) });
+  const run = startWorker(store, { name: cfg.commander, agent: brain.agent, model: brain.model, prompt: morningPrompt(cfg.commander) });
   store.log({ agent: 'war-room', event: 'morning_run', id: run.id, text: need.join(', ') });
   return { run, need };
 }

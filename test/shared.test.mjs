@@ -18,7 +18,8 @@ const { readShared, updateShared } = await import('../server/shared.mjs');
 const { FROM_FOUNDER, brainBrief, fromChat, keepLoose, looseThoughts, placeLoose, rememberEverywhere, sharedMemory } = await import('../server/brain.mjs');
 const { addToThread, collectReplies, linkMessage, readThread } = await import('../server/talk.mjs');
 const { addGoalNews, goalNews } = await import('../server/night.mjs');
-const { callTool } = await import('../server/tools.mjs');
+const { callTool, founderSays } = await import('../server/tools.mjs');
+const { undelivered } = await import('../server/chats.mjs');
 const { founderYesReason } = await import('../server/guard.mjs');
 const sort = await import('../server/sort.mjs');
 
@@ -113,6 +114,31 @@ test('a cut-off file of one project goes on from its copy too, is kept, and is t
   fs.writeFileSync(file('approvals.json.bak'), JSON.stringify([{ id: 'a1', type: 'command', status: 'approved' }, { id: 'a2', type: 'command', status: 'pending' }]));
   fs.writeFileSync(file('approvals.json'), '[{');
   assert.deepEqual(store.read('approvals').map((a) => a.status), ['expired', 'pending']);
+});
+
+test('an order in the copy of a damaged file is not handed over again, and a 做到完 that ended stays ended', () => {
+  fresh();
+  const { dir, store } = project('Shop');
+  const boss = { id: '11111111-2222-3333-4444-555555555555' };
+  store.update('chats', (c) => { c[boss.id] = { ...boss, title: 'Boss', state: 'idle', goal: { text: 'delete the old products', n: 1 } }; });
+  fs.writeFileSync(path.join(store.root, 'config.json'), JSON.stringify({ ...store.config(), commanderChat: boss.id }));
+  const [mine] = addToThread({ from: 'me', kind: 'say', project: 'Shop', text: '寄單俾李生' });
+  linkMessage(mine.id, { dir, msgId: founderSays(store, 'Founder: 寄單俾李生', { goal: true, words: '寄單俾李生' }).id, project: 'Shop' });
+  founderSays(store, 'Founder: 改個掣', { words: '改個掣' });
+  store.update('messages', (all) => { all[1].deliveredTo = [boss.id]; all.push({ id: 3, from: 'designer', to: 'commander', kind: 'info', text: 'Logo ready', open: true }); });
+  for (const name of ['messages', 'chats']) {
+    fs.copyFileSync(path.join(store.root, `${name}.json`), path.join(store.root, `${name}.json.bak`));
+    fs.writeFileSync(path.join(store.root, `${name}.json`), '[{"id');
+  }
+  assert.deepEqual(undelivered(store, boss).map((m) => m.text), ['Logo ready']);
+  assert.equal(store.read('chats')[boss.id].goal, undefined);
+  assert.equal(store.read('chats')[boss.id].title, 'Boss');
+  for (const name of ['messages', 'chats']) store.update(name, () => {});
+  assert.deepEqual(undelivered(store, boss).map((m) => m.text), ['Logo ready']);
+  assert.deepEqual(store.read('messages').map((m) => m.open), [false, true, true], 'one a chat has is its to answer');
+  collectReplies((d, id) => store.read('messages').find((m) => m.id === id));
+  assert.equal(readThread().at(-1).text, '訊息檔案壞過，唔知呢句做咗未：「寄單俾李生」。未做就再講一次。');
+  assert.match(goalNews().at(-1).text, /「chat 清單同做到完」個檔案壞咗/);
 });
 
 test('the good copy is made once a day', () => {

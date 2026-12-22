@@ -44,7 +44,7 @@ const CALLED = {
   'brain/projects.json': '項目清單', 'brain/inbox.json': '未分項目嘅諗法', 'brain/inbox-archive.json': '未分項目嘅舊諗法', 'brain/thread.json': '你同 War Room 嘅對話', 'brain/reminders.json': '提醒', 'goal-news.json': '通知清單',
 };
 // project: { name, root } when it is a file of one project.
-const IN_PROJECT = { memory: '記憶', 'memory-archive': '舊記憶', goals: '目標', tasks: '工作', approvals: '等你批嘅請求', messages: '訊息', team: '團隊' };
+const IN_PROJECT = { memory: '記憶', 'memory-archive': '舊記憶', goals: '目標', tasks: '工作', approvals: '等你批嘅請求', messages: '訊息', team: '團隊', chats: 'chat 清單同做到完' };
 export function tellDamaged(name, copyMs, project) {
   const called = project ? IN_PROJECT[name] : CALLED[name];
   if (!called) return;

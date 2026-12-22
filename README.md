@@ -374,7 +374,7 @@ No switch.
 
 ### A damaged file does not lose your data
 
-Files are changed by one program at a time, and once a day of use a good copy is kept beside each (`.bak`). A file that got cut off is kept as `.damaged-…` and the work goes on from the copy; you are told which file and from when. At most what was added since the copy is missing. A yes that stands unused in a copy is asked again.
+Files are changed by one program at a time, and once a day of use a good copy is kept beside each (`.bak`). A file that got cut off is kept as `.damaged-…` and the work goes on from the copy; you are told which file and from when. At most what was added since the copy is missing. A yes that stands unused in a copy is asked again. An order of yours that no chat had taken when the copy was made is not handed over a second time: you are told, and say it again if it was not done. When the list of chats was damaged, a running `做到完` ends; give it again.
 
 No switch.
 

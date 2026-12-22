@@ -108,8 +108,12 @@ export class Store {
   // A file that was cut off (a crash, a full disk) is read from its daily copy, and put aside at the next change.
   look(name) {
     const was = load(path.join(this.root, `${name}.json`), FILES[name] ?? []);
-    // What was decided after the copy is not known any more: no yes comes back to life out of it.
-    if (was.damaged && name === 'approvals') for (const a of was.data) if (a?.status === 'approved' && a.type !== 'rule') Object.assign(a, { status: 'expired', expired: now(), note: 'the file was damaged' });
+    if (!was.damaged) return was;
+    // What happened after the copy is not known any more: no yes comes back to life out of it, no order is handed over a
+    // second time (the founder reads that instead, as its reply), and no 做到完 that has ended goes on again.
+    if (name === 'approvals') for (const a of was.data) if (a?.status === 'approved' && a.type !== 'rule') Object.assign(a, { status: 'expired', expired: now(), note: 'the file was damaged' });
+    if (name === 'messages') for (const m of was.data) if (m?.from === 'founder' && m.open && !m.deliveredTo?.length) Object.assign(m, { open: false, closedBy: 'war-room', closed: now(), reply: `訊息檔案壞過，唔知呢句做咗未：「${String(m.words || m.text).replace(/\s+/g, ' ').slice(0, 60)}」。未做就再講一次。` });
+    if (name === 'chats') for (const c of Object.values(was.data)) for (const k of ['goal', 'carry', 'broke']) delete c?.[k];
     return was;
   }
 

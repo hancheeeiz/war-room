@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../server/store.mjs';
 import { mayStartCli } from '../server/relay.mjs';
+import { callTool } from '../server/tools.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'bin/war-room.mjs');
@@ -29,6 +30,8 @@ const room = (base) => {
 };
 const run = (dir, args, input, extra = {}) => spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env: { ...env, WAR_ROOM_DIR: dir, ...extra }, input: input === undefined ? '' : JSON.stringify(input), encoding: 'utf8' });
 const call = (dir, tool, args) => { const r = run(dir, ['call', tool, JSON.stringify(args)]); return r.status === 0 ? JSON.parse(r.stdout) : { error: r.stderr }; };
+// The page's own way in: no tool a chat can call speaks as the founder.
+const founder = (dir, text) => callTool(new Store(path.join(dir, '.warroom')), 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text });
 const chats = (dir) => JSON.parse(fs.readFileSync(path.join(dir, '.warroom/chats.json'), 'utf8'));
 
 // A chat as the Claude app leaves it: a transcript whose rename lines carry the title, in a git worktree.
@@ -104,7 +107,7 @@ test('the founder\'s own chat as commander: no background commander, and the pag
   assert.equal(set.status, 0, set.stderr);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '.warroom/config.json'), 'utf8')).commanderChat, boss.session_id);
   // The page's message is queued for the chat, and no background commander starts.
-  call(dir, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: 'Founder: focus on the website today' });
+  founder(dir, 'Founder: focus on the website today');
   const store = new Store(path.join(dir, '.warroom'));
   assert.equal(mayStartCli(store, 'commander'), false);
   assert.equal(mayStartCli(store, 'website'), true);
@@ -313,7 +316,7 @@ test('in the middle of a goal the founder\'s words are handed over at the next s
   const boss = chat(dir, '🧠 大佬');
   run(dir, ['hook-chat', 'prompt'], { ...boss, prompt: '做到完: 整好個網站' });
   assert.equal(run(dir, ['commander', '--chat', '大佬']).status, 0);
-  call(dir, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: 'Founder: 停咗佢啦' });
+  founder(dir, 'Founder: 停咗佢啦');
   const stop = () => run(dir, ['hook-chat', 'stop'], { ...boss, stop_hook_active: true }).stdout;
   assert.match(stop(), /停咗佢啦/);
   assert.doesNotMatch(stop(), /停咗佢啦/);

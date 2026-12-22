@@ -235,7 +235,9 @@ switch (cmd) {
     console.log(brief(store, flag('agent', process.env.WAR_ROOM_AGENT)));
     break;
   case 'call': {
-    const out = await callTool(store, rest[0], fromChat(rest[1] ? JSON.parse(rest[1]) : {}));
+    const args = rest[1] ? JSON.parse(rest[1]) : {};
+    // The page kept as a file gives the founder this command to run themselves; a chat has no terminal.
+    const out = await callTool(store, rest[0], { ...fromChat(args), ...(args.agent === 'founder' && process.stdin.isTTY && { agent: 'founder' }) });
     if (out.error) { console.error(out.error); process.exitCode = 1; } else console.log(out.text);
     break;
   }

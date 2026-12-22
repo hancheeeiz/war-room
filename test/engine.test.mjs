@@ -25,6 +25,11 @@ const until = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Dat
 
 const run = (dir, ...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env: { ...env, WAR_ROOM_DIR: dir }, encoding: 'utf8' });
 const call = (dir, tool, args) => { const out = run(dir, 'call', tool, JSON.stringify(args)); return { text: out.stdout || out.stderr, json: () => JSON.parse(out.stdout) }; };
+// The page's own way in: no tool a chat can call speaks as the founder.
+const founder = async (dir, text) => {
+  const [{ Store }, { callTool }] = [await import(`${ROOT}/server/store.mjs`), await import(`${ROOT}/server/tools.mjs`)];
+  callTool(new Store(path.join(dir, '.warroom')), 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text });
+};
 const read = (dir, f) => JSON.parse(fs.readFileSync(path.join(dir, '.warroom', `${f}.json`), 'utf8'));
 const write = (dir, f, v) => fs.writeFileSync(path.join(dir, '.warroom', `${f}.json`), JSON.stringify(v, null, 2));
 const config = (dir, patch) => write(dir, 'config', { ...read(dir, 'config'), ...patch });
@@ -144,7 +149,7 @@ test('morning run: wakes the commander once a day, only when something needs it'
   try {
     const store = new Store(path.join(dir, '.warroom'));
     assert.equal(morningRun(store), null);
-    call(dir, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: 'Please look at the login bug' });
+    await founder(dir, 'Please look at the login bug');
     const m = morningRun(store);
     assert.ok(m.run, 'started');
     assert.deepEqual(m.need, ['1 open message(s)']);
@@ -247,7 +252,7 @@ test('the commander is woken for a team report, with a gap, a daily cap, and the
   try {
     const store = new Store(path.join(dir, '.warroom'));
     assert.equal(commanderCall(store), null, 'nothing waiting');
-    call(dir, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: 'hello' });
+    await founder(dir, 'hello');
     assert.equal(commanderCall(store), null, 'the founder\'s own words are handled by the page, not this');
     call(dir, 'post_message', { agent: 'builder', to: 'commander', kind: 'handoff', text: 'Task t1 reported done' });
     const c = commanderCall(store);
@@ -272,7 +277,7 @@ test('the commander is woken for a team report, with a gap, a daily cap, and the
 
 test('the page shows the conversation with the commander and which brain it uses', async () => {
   const dir = project({ commanderAgent: 'codex' });
-  call(dir, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: 'Founder: make the intro shorter' });
+  await founder(dir, 'Founder: make the intro shorter');
   call(dir, 'read_messages', { agent: 'commander', close: [1], reply: 'Done: intro is 20 seconds now' });
   const { Store } = await import(`${ROOT}/server/store.mjs`);
   const { renderDashboard } = await import(`${ROOT}/server/dashboard.mjs`);

@@ -17,6 +17,7 @@ fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 const { Store } = await import('../server/store.mjs');
 const { callTool } = await import('../server/tools.mjs');
 const { registerProject } = await import('../server/brain.mjs');
+const { seeChat } = await import('../server/chats.mjs');
 const { addGoalNews, tell } = await import('../server/night.mjs');
 const { addToThread } = await import('../server/talk.mjs');
 const { overview, decide, answer, goal, stopChat } = await import('../server/hub.mjs');
@@ -421,6 +422,34 @@ test('a reply to anything a project wrote goes to that project, and a command st
   assert.deepEqual(await heardBy(m, '規矩：用中文'), []);
   assert.deepEqual(p.last().markup.inline_keyboard[0].map((b) => b.text), ['淨係 Shop', '所有項目']);
   for (const word of ['今日', '清', '記憶 付款', '出門', '狀態']) assert.deepEqual(await heardBy(m, word), [], word);
+});
+
+test('how a 做到完 ended is told, also when Telegram looks before the app has closed the turn', async (t) => {
+  const { dir, store } = room('Late');
+  const A = '66666666-2222-3333-4444-555555555555'; // in no other room of this file
+  const real = Date.now;
+  let ahead = 0;
+  Date.now = () => real() + ahead;
+  t.after(() => { Date.now = real; });
+  let at = new Date(2026, 11, 22, 12, 0).getTime();
+  const open = (yes) => fs.writeFileSync(path.join(process.env.WAR_ROOM_APP_DIR, 'claude-code-sessions', 'a', 'b', `local_${A}.json`), JSON.stringify({ sessionId: `local_${A}`, recordKind: 'ccd', cliSessionId: A, title: 'Builder', cwd: dir, lastActivityAt: Date.now(), lastAssistantUuid: 'u', postTurnSummaryFor: yes ? 't' : 'u', postTurnSummary: { status_category: 'completed' } }));
+  const chat = (event) => seeChat(store, { session_id: A, cwd: dir, prompt: '做到完：付款頁' }, event);
+  const p = await phone(t, { clock: () => at });
+  const pass = async (ms) => { ahead += ms; at += ms; await p.round(); };
+  chat('prompt');
+  open(true);
+  await pass(6000);
+  await pass(5 * 60e3);
+  chat('stop');
+  addGoalNews({ kind: 'done', dir, chat: A, title: 'Builder', project: 'Late', goal: '付款頁', at });
+  open(true);
+  await pass(6000);
+  open(true);
+  await pass(6000);
+  open(false);
+  for (let i = 0; i < 4; i += 1) await pass(30e3);
+  const about = p.messages.filter((m) => /Builder/.test(m.text)).map((m) => m.text);
+  assert.deepEqual(about, ['🎉 【Late】Builder 做完咗\n目標：付款頁'], 'once, and not as stopped too');
 });
 
 test('a chat that gave up is told once, not also as stopped', async (t) => {

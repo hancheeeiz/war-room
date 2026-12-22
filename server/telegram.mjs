@@ -519,14 +519,16 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const waiting = new Map();
     const first = state.watch === undefined;
     const live = new Set();
+    const ending = new Set(); // it has stopped, and only the app has not closed its turn yet
     for (const r of rooms) for (const c of r.project.working) {
+      if (c.ending) { ending.add(c.id); continue; }
       live.add(c.id);
       delete stopped[c.id];
       watch[c.id] = { ...watch[c.id], since: watch[c.id]?.since || t, last: t, title: c.title, doing: c.doing, project: r.name };
     }
     // A chat that worked a while and then stopped.
     for (const [id, w] of Object.entries(watch)) {
-      if (live.has(id) || t - w.last < 20e3) continue;
+      if (live.has(id) || ending.has(id) || t - w.last < 20e3) continue;
       delete watch[id];
       if (w.last - w.since >= 90e3 && !first) stopped[id] = { at: w.last, project: w.project, title: w.title, doing: w.doing };
     }

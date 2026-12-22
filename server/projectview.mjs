@@ -80,7 +80,9 @@ export function projectView(store, { chats = chatList(store, { days: 14 }) } = {
   const tasks = store.read('tasks');
   const nowMs = Date.now();
   // stop: the folder that ⏹ needs, for a chat on a 做到完.
-  const live = (c) => ({ ...view(c), ...(c.goal && { stop: path.dirname(store.root) }) });
+  // ending: its turn ended a moment ago (the Stop hook ran), and the app has not written that down yet.
+  const ending = (c) => c.state === 'idle' && c.endedMs && (c.lastMs || 0) - c.endedMs < 60e3;
+  const live = (c) => ({ ...view(c), ...(c.goal && { stop: path.dirname(store.root) }), ...(ending(c) && { ending: true }) });
   const working = chats.filter((c) => c.now === 'working');
   const activity = {
     working: working.length,

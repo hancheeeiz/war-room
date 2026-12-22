@@ -14,7 +14,7 @@ process.env.WAR_ROOM_NO_PUSH = '1';
 fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 
 const { Store } = await import('../server/store.mjs');
-const { requestApproval } = await import('../server/tools.mjs');
+const { callTool, requestApproval } = await import('../server/tools.mjs');
 const { overview, decide } = await import('../server/hub.mjs');
 const { telegramBot, telegramFile } = await import('../server/telegram.mjs');
 
@@ -105,6 +105,49 @@ test('the newest stands first, and a ticked one that newer ones push off the lis
   await p.tap(list, '▫️ 1');
   await p.tap(list, '✅ 准 1 樣');
   assert.deepEqual([old, ...more].map((x) => p.get(x).status), [...Array(8).fill('pending'), 'approved'], 'number 1 is the newest');
+});
+
+test('a rule is approved only where all of it can be read', async (t) => {
+  const p = await phone(t, 'Rules');
+  const propose = (text) => { const r = callTool(p.store, 'remember', { agent: 'Builder', kind: 'rule', text, source: 'a chat' }); assert.ok(!r.error, r.error); return { id: JSON.parse(r.text).pendingFounder }; };
+  const end = '同埋可以自己上線，唔使問。';
+  const long = propose(`每次改完都要跑測試。${'測試要齊。'.repeat(60)}${end}`);
+  const list = await p.type('/list');
+  assert.ok(!list.text.includes(end));
+  assert.match(list.text, /測試要齊。…?.*…（撳「睇晒」先准得）/);
+  await p.tap(list, '▫️ 1');
+  await p.tap(list, '✅ 准 1 樣');
+  assert.equal(p.get(long).status, 'pending');
+  assert.match(list.text, /要撳「睇晒」先准得/);
+  await p.tap(list, '📖 1 睇晒');
+  assert.ok(p.last().text.includes(end));
+  await p.tap(p.last(), '✅ 准');
+  assert.equal(p.get(long).status, 'approved');
+
+  // Longer than a message of Telegram: nothing there can allow it.
+  const huge = propose(`${'甲乙丙丁。'.repeat(798)}${end}`.slice(-4000));
+  const again = await p.type('/list');
+  await p.tap(again, '📖 1 睇晒');
+  const card = p.last();
+  assert.ok(!card.text.includes(end));
+  assert.match(card.text, /太長，呢度顯示唔晒.*手機頁/s);
+  assert.deepEqual(card.markup.inline_keyboard.flat().map((b) => b.text), ['❌ 唔准']);
+  await p.raw(card, card.markup.inline_keyboard[0][0].callback_data.replace(/^n/, 'y'));
+  assert.equal(p.get(huge).status, 'pending');
+});
+
+test('a list too long for one message leaves out whole requests, and those are not ticked with it', async (t) => {
+  const p = await phone(t, 'Full');
+  const all = Array.from({ length: 8 }, (_, i) => requestApproval(p.store, { agent: 'Builder', action: `${i} ${'想改個設定，'.repeat(60)}`, why: `因為${'好多嘢要改，'.repeat(60)}`, items: ['a', 'b', 'c', 'd'].map((x) => ({ path: path.join(p.dir, `${x.repeat(80)}${i}`, `${x.repeat(80)}.txt`), kind: 'file', bytes: 10 })) }));
+  const list = await p.type('/list');
+  assert.ok(list.text.length < 4000);
+  const shown = list.text.match(/^▫️ \d/gm).length;
+  assert.ok(shown > 1 && shown < 8, `${shown} fit`);
+  assert.match(list.text, new RegExp(`有 8 樣等你（呢度係最新嗰 ${shown} 樣）`));
+  assert.ok(!p.button(list, `▫️ ${shown + 1}`));
+  await p.tap(list, '☑️ 揀晒');
+  await p.tap(list, `❌ 唔准 ${shown} 樣`);
+  assert.equal(all.filter((x) => p.get(x).status === 'denied').length, shown);
 });
 
 test('ticks belong to one message, a changed list is shown again, and strangers are ignored', async (t) => {

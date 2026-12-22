@@ -17,6 +17,7 @@ const running = new Set();
 const stopAll = () => { for (const c of running) try { c.kill('SIGKILL'); } catch {} };
 process.on('exit', () => { stopAll(); try { fs.rmSync(base, { recursive: true, force: true }); } catch {} });
 fs.mkdirSync(path.join(base, 'home'), { recursive: true });
+fs.writeFileSync(path.join(base, 'home', 'config.json'), JSON.stringify({ phoneHub: true })); // as "telegram --on" leaves it
 Object.assign(process.env, { WAR_ROOM_HOME: path.join(base, 'home'), WAR_ROOM_APP_DIR: path.join(base, 'app'), WAR_ROOM_NO_PUSH: '1', DAY_CLOCK: path.join(base, 'clock') });
 
 // A Tuesday that is over: files written now are never older than the pretend day (locks go by that).

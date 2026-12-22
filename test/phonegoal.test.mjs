@@ -205,6 +205,10 @@ test('it waits for others and nobody does anything any more: said once', () => {
   ago(B, 46);
   round(new Date(2026, 11, 22, 3, 0).getTime());
   assert.equal(lines().length, 0, 'not at night');
+  set(store, B, { state: 'working' });
+  round(NOON);
+  assert.equal(lines().length, 0, 'its turn is still open: perhaps one long step');
+  ago(B, 181);
   round(NOON);
   round(NOON);
   assert.deepEqual(lines().map((x) => [x.text.split('\n')[0], x.chat, x.dir, x.needs]), [['⏳ 【Stalled】「Boss」等緊其他 chat，但已經好一陣冇人做嘢。', CMD, dir, true]]);

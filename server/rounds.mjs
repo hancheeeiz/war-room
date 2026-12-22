@@ -21,6 +21,7 @@ import { commanderReach } from './wake.mjs';
 
 const MIN = 60e3;
 const LATE = 45 * MIN;
+const LONG_STEP = 3 * 60 * MIN;
 const TOO_OLD = 2 * 24 * 60 * MIN; // what waited before this version, or while the Mac was off for days, is not told now
 const time = (date) => Date.parse(String(date || '').replace(' ', 'T')) || 0;
 
@@ -80,7 +81,8 @@ export function stalled(nowMs = Date.now()) {
     const store = storeOf(dir);
     const chats = Object.values(store.read('chats'));
     const waiting = chats.filter((c) => c.goal?.rest === 'others' && !c.background && !c.broke && nowMs - (c.lastMs || 0) < TOO_OLD);
-    if (!waiting.length || chats.some((c) => nowMs - (c.lastMs || 0) < LATE)) continue;
+    // A turn that is still open may be one long step, or was cut off without a word: that one is given longer.
+    if (!waiting.length || chats.some((c) => nowMs - (c.lastMs || 0) < (c.state === 'working' ? LONG_STEP : LATE))) continue;
     if (store.read('runs').some((r) => runStatus(r) === 'running') || Object.keys(store.read('duty')).some((name) => dutyOf(store, name)?.working)) continue;
     const project = projectName(store);
     for (const c of waiting) tell(`⏳ 【${project}】「${c.title || c.name || '一個 chat'}」等緊其他 chat，但已經好一陣冇人做嘢。\n想佢自己做落去，覆「繼續」佢，或者喺電腦開返佢講。`, { project, needs: true, chat: c.id, dir, key: `stalled:${dir}:${c.id}:${goalSince(c.goal)}`, at: nowMs });

@@ -3,9 +3,9 @@
 // over. It lets the chat stop when the task is reported, when it waits on the founder (an approval or a question),
 // or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
 import fs from 'node:fs';
-import { sharedMemory } from './brain.mjs';
+import { allMemory, newestFirst, rulesInForce, search } from './memory.mjs';
 import { addGoalNews, isNight } from './night.mjs';
-import { now, overlap } from './store.mjs';
+import { now } from './store.mjs';
 import { SECRET as KEYS } from './tools.mjs';
 
 const DEFAULT_MAX = 8;
@@ -69,13 +69,12 @@ const setGoal = (store, id, goal) => store.update('chats', (chats) => { if (!cha
 // What is already known about how the founder likes things, handed over with the goal: their latest preferences, and
 // the decisions that share words with the goal. The chat looks up the rest itself with recall.
 function known(store, words) {
-  const mine = store.read('memory').filter((m) => m.status === 'active');
-  const prefs = mine.filter((m) => m.kind === 'pref').slice(-12);
-  const close = !words ? [] : mine.filter((m) => ['decision', 'rule', 'never'].includes(m.kind)).map((m) => ({ m, score: overlap(m.text, words) }))
-    .filter((x) => x.score > 0).sort((a, b) => b.score - a.score || String(b.m.date).localeCompare(String(a.m.date))).slice(0, 8).map((x) => x.m);
-  const everywhere = sharedMemory().filter((m) => m.kind === 'pref').slice(-8);
-  const list = [...new Map([...prefs, ...close, ...everywhere].map((m) => [m.id, m])).values()];
-  return list.length ? `\n\nFrom memory (what the founder said or chose before; a part of it, recall has the rest):\n${list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}: ${String(m.text).slice(0, 260)}`).join('\n')}` : '';
+  const all = allMemory(store);
+  const everywhere = (m) => m.from === 'all projects';
+  const prefs = newestFirst(all.filter((m) => m.kind === 'pref'));
+  const close = search([...all.filter((m) => m.kind === 'decision'), ...rulesInForce(store)], words, { limit: 8 }).hits;
+  const list = [...new Map([...prefs.filter((m) => !everywhere(m)).slice(0, 12), ...close, ...prefs.filter(everywhere).slice(0, 8)].map((m) => [m.id, m])).values()];
+  return list.length ? `\n\nFrom memory (what the founder said or chose before; a part of it, recall has the rest):\n${list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}: ${m.text.slice(0, 200)}`).join('\n')}` : '';
 }
 
 // The founder's message, as the chat receives it. Returns a note for the chat, or null.

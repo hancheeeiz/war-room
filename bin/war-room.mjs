@@ -18,6 +18,7 @@ import { alertBox, createApp, launchApp } from '../server/macapp.mjs';
 import { address, chatList, claimCommander, deliveryText, findChat, linkFolder, markDelivered, roomFor, seeChat, setCommanderChat, undelivered } from '../server/chats.mjs';
 import { STARTER_RULES, starterRules } from '../server/starter-rules.mjs';
 import { autoRemember, brief, callTool, dailyCheck, founderSays, resolveApproval, markRead, ruleInForce, tickToday } from '../server/tools.mjs';
+import { rulesInForce } from '../server/memory.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name, dflt) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : dflt; };
@@ -402,7 +403,7 @@ switch (cmd) {
     }
     console.log('Starter rules (built in):');
     for (const r of starterRules({ includeOff: true })) console.log(`  ${r.id}${r.off ? ' (off)' : ''} [${r.kind}] ${r.text}`);
-    const mine = store.exists() ? store.read('memory').filter(ruleInForce) : [];
+    const mine = store.exists() ? rulesInForce(store) : [];
     console.log(`\nYour confirmed rules here: ${mine.length}`);
     for (const m of mine) console.log(`  ${m.id} [${m.kind}] ${m.text}`);
     console.log('\nAdd your own rule: tell the commander "new rule: …" in chat, then tap Approve on the page.');

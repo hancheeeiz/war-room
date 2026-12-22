@@ -162,7 +162,7 @@ export function models() {
 }
 
 // Work that never runs below strong: the guard and ask policy, secrets, money, and what a delete may remove.
-const FLOOR = /\b(guard|ask policy|approvals?|secrets?|passwords?|api keys?|tokens?|payments?|billing|money|delete list|security)\b|付款|收費|退款|密碼|金鑰|權限|保安|刪除/i;
+export const FLOOR = /\b(guard|ask policy|approvals?|secrets?|passwords?|api keys?|tokens?|payments?|billing|money|delete list|security)\b|付款|收費|退款|密碼|金鑰|權限|保安|刪除/i;
 
 // The model for one Claude run the plugin starts. A model named by the founder (on a role, or for the commander) is a
 // pin and beats the table; a tier name is looked up; "cheap" from older tasks reads as standard. Work that failed twice

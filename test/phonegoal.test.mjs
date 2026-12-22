@@ -48,7 +48,8 @@ const at = NOON;
 const stops = (store, said, look) => goalOnStop(store, boss, said, look, at);
 const texts = (project) => thread().filter((e) => e.from === 'it' && e.project === project && e.kind !== 'ack').map((e) => e.text);
 const news = (project) => goalNews().filter((x) => x.project === project && x.kind !== 'silent').map((x) => x.kind);
-const EDITED = { edited: true, tested: true };
+const EDITED = { edited: true, tested: true }; // and no helper has checked it: see secondcheck.test.mjs
+const CHECKED = { ...EDITED, checked: true };
 
 test('words from the phone wake the commander with a goal; no tool can set one', async () => {
   const { store } = room('Start');
@@ -91,8 +92,8 @@ test('done: it must be checked, then one reply reaches the founder, not two', ()
   // They type a goal in the chat itself meanwhile: what came from the phone stays part of it.
   goalFromPrompt(store, boss, '做到完：改埋個 logo');
   assert.equal(rec(store).goal.text, '改埋個 logo\n另外：加個搜尋');
-  assert.match(stops(store, '目標完成：搜尋用得', EDITED), /Check that once/);
-  assert.equal(stops(store, '目標完成：搜尋用得，12 個測試過', EDITED), null);
+  assert.match(stops(store, '目標完成：搜尋用得', EDITED), /Start one fresh helper/);
+  assert.equal(stops(store, '目標完成：搜尋用得，12 個測試過', CHECKED), null);
   assert.equal(rec(store).goal, undefined);
   assert.deepEqual(texts('Done'), ['做完咗：搜尋用得，12 個測試過']);
   assert.deepEqual(texts('Done').length, 1, 'also at the next look');
@@ -107,8 +108,8 @@ test('work whose message was closed early is still carried on, and its end is to
   assert.match(stops(store, '寫緊', EDITED), /not finished/);
   // The change is no longer in the part of the record that is read.
   assert.match(stops(store, '寫緊', { edited: false, tested: true }), /not finished/);
-  stops(store, '目標完成：得', EDITED);
-  assert.equal(stops(store, '目標完成：得', EDITED), null);
+  assert.ok(stops(store, '目標完成：得', EDITED));
+  assert.equal(stops(store, '目標完成：得', CHECKED), null);
   assert.deepEqual(news('Early'), ['done']);
   assert.deepEqual(texts('Early').sort(), ['開始做', '🎉 【Early】Boss 做完咗\n目標：加個搜尋\n得']);
 });

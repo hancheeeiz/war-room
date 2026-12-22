@@ -302,10 +302,10 @@ test('做到完: "done" is refused while files were changed after the last comma
   assert.match(JSON.parse(stop()).reason, /nothing has tested them/);
   assert.match(JSON.parse(stop()).reason, /nothing has tested them/, 'saying it again does not help');
   use('Bash', { command: 'npm test' });
+  use('Agent', { prompt: 'Try it. Say PASS or list what fails.' });
   use('Write', { file_path: '/x/NOTES.md' });
-  const next = stop();
-  assert.ok(next === '' || !/nothing has tested/.test(next), 'tested after the change; a note does not count');
-  if (next) assert.equal(stop(), '');
+  assert.equal(stop(), '', 'tested and checked after the change; a note does not count');
+  assert.equal(chats(dir)[c.session_id].goal, undefined);
 });
 
 test('in the middle of a goal the founder\'s words are handed over at the next stop, once', () => {

@@ -4,6 +4,7 @@
 // or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
 import fs from 'node:fs';
 import path from 'node:path';
+import { FLOOR } from './brain.mjs';
 import { busy, namesOf } from './chats.mjs';
 import { allMemory, newestFirst, rulesInForce, search } from './memory.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
@@ -53,12 +54,13 @@ export function carryOn(store, chat) {
 
 // ── 做到完：a goal the founder gives one chat, in that chat ──
 // "做到完：add search" (or just 做到完, for the work already under way). Each time the chat means to stop it is sent
-// on, until it says the goal is done (asked once to check that against real evidence), says it waits on the founder,
-// or has used its turns. The founder's next message gives it fresh turns; "唔使做到完" ends it.
+// on, until it says the goal is done (when it changed files, a fresh helper has to have tried the result; else it is
+// asked once to check that against real evidence), says it waits on the founder, or has used its turns. The founder's
+// next message gives it fresh turns; "唔使做到完" ends it.
 // Work the founder gives from the phone or the page runs the same way (goalFromMessages).
-// On the chat's record: goal { text, n: pushes used, since, sinceMs, checked: it said "done" once, edited: it changed
-// files, phone: it began with words from the phone, msgIds: those messages, rest: why the chat may lie still
-// ('founder' | 'others' | 'paused') }.
+// On the chat's record: goal { text, n: pushes used, since, sinceMs, checked: it said "done" once, asks: times its
+// "done" was sent back for a test or a helper, edited: it changed files, phone: it began with words from the phone,
+// msgIds: those messages, rest: why the chat may lie still ('founder' | 'others' | 'paused') }.
 const GOAL = /^\s*做到完(?:\s*[:：]\s*|\s+|$)([\s\S]*)$/;
 const GOAL_OFF = /^\s*(唔使做到完|停止做到完)\s*[。.!！]?\s*$/;
 const DONE = /^\W*目標完成\s*[:：]/m;
@@ -68,6 +70,7 @@ const GO_ON = /^\s*(繼續|再做|continue|go on)\s*[。.!！]?\s*$/i;
 const GOAL_MAX = 20;
 const GOAL_MAX_NIGHT = 60; // no one is there to say "go on"
 const NO_WORK_MAX = 4; // from the phone, and still nothing was changed or handed out: perhaps only a question
+const MAX_ASKS = 2; // then "done" is taken, and the founder reads what was not checked: a chat is never trapped here
 const NOTE_ROOM = 9000; // what a hook may hand to a chat in one go is about 10,000 characters
 const ASLEEP = ' The founder is asleep and wants to find this finished in the morning. Keep going. If an approval is not answered, leave that one thing and finish everything else; never look for a way around it.';
 // Words that look like a key, a card or a password never leave for the phone.
@@ -88,7 +91,9 @@ const HOW = [
 const setGoal = (store, id, goal) => store.update('chats', (chats) => { if (!chats[id]) return; if (goal) chats[id].goal = goal; else delete chats[id].goal; });
 // A goal that goes on: not brought back when the founder has stopped it at this very moment.
 const keepGoal = (store, id, goal) => store.update('chats', (chats) => { if (chats[id]?.goal) chats[id].goal = goal; });
-const fresh = (goal) => ({ ...goal, n: 0, checked: false, rest: undefined });
+const fresh = (goal) => ({ ...goal, n: 0, checked: false, asks: undefined, rest: undefined });
+// The one who checks is not the one who made it.
+const helper = (goal) => `Start one fresh helper with the Agent tool (model: ${FLOOR.test(goal.text) ? 'opus' : 'sonnet'}) and wait for its answer: it may read and run, not edit. Give it only the goal and the list of changed files, not your reasoning. It must try the result itself, and say PASS or list what fails, in short plain Traditional Chinese. Fix what it finds, and test again. Then write "目標完成：" with its verdict word for word.`;
 
 // The founder's messages a goal came from, as long as nobody closed them. reply: what the founder reads as the answer.
 const stillOpen = (goal) => (m) => m.open && (goal.msgIds || []).includes(m.id);
@@ -199,7 +204,7 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   if (!goal || cfg.carryOn === false) return null;
   const text = String(said || '');
   const night = isNight(at);
-  const { edited: changed = false, tested = true } = look || {};
+  const { edited: changed = false, tested = true, checked = false, helped = false } = look || {};
   const edited = changed || !!goal.edited;
   const worked = edited || handedOut(store, chat, goal).length > 0;
   const open = store.read('messages').filter(stillOpen(goal)).map((m) => m.id);
@@ -222,13 +227,19 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   if (goal.phone && !open.length && !worked) { news('silent'); return end('answered'); }
 
   const done = DONE.test(text);
-  // "Done" does not count while files were changed after the last command it ran: nothing has tested them.
+  // "Done" does not count while files were changed after the last check it ran: nothing has tested them.
   const untested = done && !tested;
-  if (done && goal.checked && !untested) {
-    end(`after ${goal.n} pushes`);
+  // Nor, when it changed files, before a helper has looked at the last change. Off with "secondCheck": false.
+  const second = edited && cfg.secondCheck !== false;
+  const asks = goal.asks || 0;
+  const unseen = done && second && !checked && !(asks && helped);
+  const missing = [untested && '未見有測試', unseen && '未經第二個 chat 檢查'].filter(Boolean);
+  if (done && (missing.length ? second && (asks >= MAX_ASKS || goal.n >= max) : second || goal.checked)) {
+    end(`after ${goal.n} pushes${missing.length ? `, without ${[untested && 'a test', unseen && 'a second check'].filter(Boolean).join(' and ')} since its last change` : ''}`);
+    const but = missing.length ? `\n（最後改動之後，${missing.join('，亦')}）` : '';
     // What came from the phone gets this as its reply. The reply and the goal's own news would say the same thing twice.
-    const replied = closeMessages(store, goal, 'war-room', `做完咗：${ending(DONE, 1200) || '詳情喺電腦嗰個 chat 睇。'}`);
-    news(replied ? 'silent' : 'done', ending(DONE));
+    const replied = closeMessages(store, goal, 'war-room', `做完咗：${ending(DONE, 1200) || '詳情喺電腦嗰個 chat 睇。'}${but}`);
+    news(replied ? 'silent' : 'done', `${ending(DONE)}${but}`.trim());
     return null;
   }
   if (goal.n >= max) {
@@ -237,10 +248,11 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
     news('paused');
     return rest('paused');
   }
-  keepGoal(store, chat.id, { ...goal, n: goal.n + 1, checked: done, rest: undefined, ...(edited && { edited }) });
+  keepGoal(store, chat.id, { ...goal, n: goal.n + 1, checked: done, ...(missing.length && { asks: asks + 1 }), rest: undefined, ...(edited && { edited }) });
   const what = aim(goal);
   const count = `(${goal.n + 1} of ${max})`;
-  if (untested) return `War room: ${what} You said it is done, but files were changed after the last command you ran, so nothing has tested them. Run the project's checks and try the result now, fix whatever fails, and run them again until all pass. ${HOW} ${count}`;
+  if (untested) return `War room: ${what} You said it is done, but files were changed after the last check you ran, so nothing has tested them. Run the project's checks and try the result now, fix whatever fails, and run them again until all pass.${unseen ? ` When they pass: ${helper(goal)}` : ''} ${HOW} ${count}`;
+  if (unseen) return `War room: ${what} You said it is done. ${asks ? 'No helper has looked at it since your last change.' : 'Before the founder hears that, somebody who did not make it has to try it.'} ${helper(goal)} ${HOW} ${count}`;
   if (done) return `War room: ${what} You said it is done. Check that once now: go through each part and look at real evidence (run it, test it, open it). Fix what is missing, and check your choices against memory (recall). ${HOW}`;
   return [
     `War room: ${what} It is not finished yet.`,
@@ -284,19 +296,31 @@ export function publicWords(text, most = 300) {
   return (kept.length > most ? `…${kept.slice(1 - most)}` : kept).replace(/^…[\uDC00-\uDFFF]/, '…');
 }
 
-// What the chat's record shows, read once from the end: edited: project files were changed with the edit tools since the
-// goal began (notes do not count); tested: a command, browser or simulator step came after the last change, if any.
+// Does this shell command try something out? Looking at files, committing or installing does not, whatever words stand in it.
+const CHECKS = /\b(tests?|type-?check|tsc|lint|eslint|build|vitest|jest|pytest|node|python3?|curl|xcodebuild|make)\b|\b(npm|pnpm|yarn|bun) run\b|^\.\//i;
+const LOOKS = /^(cd|ls|cat|head|tail|less|wc|diff|grep|rg|find|git|gh|echo|printf|sed|awk|cp|mv|rm|mkdir|touch|chmod|which|open|sleep|kill|pkill|\[|test\s+-\w|(npm|pnpm|yarn|bun)\s+(i|install|ci|add|remove)|\S+\s+(--version|-v)$)(?![\w-])/i;
+export function isCheck(command) {
+  // What is written into a file, and quoted words (but not a command in quotes: bash -c "npm test"), are not run.
+  const run = String(command || '').replace(/<<-?\s*(['"]?)(\w+)\1[\s\S]*?\n\s*\2(?=\s|$)/g, '').replace(/(\b(?:ba|z)?sh\s+-l?c\s+)?(["'])[\s\S]*?\2/g, (all, c) => (c ? `; ${all.slice(c.length + 1, -1)}` : '""'));
+  return run.split(/&&|\|\||[;|\n]/).map((s) => s.replace(/^[\s(]*(?:(?:\w+=\S*|env|time|timeout\s+\S+|if|then|else|do)\s+)*/, '').trim()).some((s) => CHECKS.test(s) && !LOOKS.test(s));
+}
+
+// What the chat's record shows, read once from the end. edited: project files were changed with the edit tools since the
+// goal began (notes do not count). After the last change: tested: a check, browser or simulator step; checked: a helper
+// that was asked for a PASS; helped: any helper.
 const EDITS = /^(Edit|Write|MultiEdit|NotebookEdit)$/;
-const RUNS = /^Bash$|browser|chrome|simulator|computer-use|terminal/i;
+const RUNS = /browser|chrome|simulator|computer-use|terminal/i;
+const HELPER = /^(Agent|Task)$/;
 export function workSince(input = {}, goal = {}) {
   const from = goal.sinceMs || Date.parse(String(goal.since || '').replace(' ', 'T')) || 0;
-  let tested = false;
+  const seen = { tested: false, checked: false, helped: false };
   for (const r of recordBackwards(input.transcript_path, 4e6)) {
     for (const c of [...parts(r)].reverse()) {
       if (c.type !== 'tool_use') continue;
-      if (RUNS.test(c.name)) tested = true;
-      if (EDITS.test(c.name) && !/\.(md|txt)$/i.test(String(c.input?.file_path || c.input?.notebook_path || ''))) return { edited: !r.timestamp || Date.parse(r.timestamp) >= from, tested };
+      if (c.name === 'Bash' ? isCheck(c.input?.command) : RUNS.test(c.name)) seen.tested = true;
+      if (HELPER.test(c.name)) { seen.helped = true; if (/\bPASS\b/.test(c.input?.prompt || '')) seen.checked = true; }
+      if (EDITS.test(c.name) && !/\.(md|txt)$/i.test(String(c.input?.file_path || c.input?.notebook_path || ''))) return { edited: !r.timestamp || Date.parse(r.timestamp) >= from, ...seen };
     }
   }
-  return { edited: false, tested: true };
+  return { edited: false, ...seen, tested: true };
 }

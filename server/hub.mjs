@@ -128,7 +128,7 @@ function perFolder() {
       return {
         dir: p.dir, id: a.id, who: whoAsks(a), title: titleOf(a, e, reasons), askedBy: e.fromGuard ? 'guard' : 'chat', says: e.says, kind: a.type === 'rule' ? 'rule' : a.items?.length ? 'delete' : 'approve',
         reasons, risks: reasons.map(shortWhat), command: a.command ? String(a.command).slice(0, 600) : undefined,
-        items: a.items?.map((x) => ({ path: x.path, show: shortPath(x.path, p.dir), kind: x.kind, size: x.bytes != null ? `${x.atLeast ? 'at least ' : ''}${plainSize(x.bytes)}` : '' })),
+        items: a.items?.map((x) => ({ path: x.path, show: shortPath(x.path, p.dir), kind: x.kind, size: x.bytes != null ? `${x.atLeast ? '最少 ' : ''}${plainSize(x.bytes)}` : '' })),
         ...(a.quiet && a.way && { way: String(a.way.title) }), times: a.times || 1, askedMs: a.askedMs, expiresMs: a.type === 'rule' || !a.askedMs ? null : a.askedMs + limit,
       };
     });
@@ -153,9 +153,11 @@ function perFolder() {
 // on a delete (only those may go).
 export function decide({ dir, id, yes, items }) {
   const p = rooms().find((x) => x.dir === dir);
-  if (!p) throw new Error('That war room is not on this computer.');
-  if (items !== undefined && !(Array.isArray(items) && items.length <= 200 && items.every((x) => typeof x === 'string' && x.length < 2000))) throw new Error('Bad list of items.');
+  if (!p) throw new Error('呢部機搵唔到呢個項目。');
+  if (items !== undefined && !(Array.isArray(items) && items.length <= 200 && items.every((x) => typeof x === 'string' && x.length < 2000))) throw new Error('剔咗嘅清單唔啱，冇郁過任何嘢。');
   const store = storeOf(p.dir);
+  expireApprovals(store);
+  if (!store.read('approvals').some((a) => a.id === String(id) && a.status === 'pending')) throw new Error('呢個請求已經處理咗或者過期。');
   const ap = resolveApproval(store, { id: String(id), yes: yes === true, by: 'founder (phone)', items });
   const what = ap.chosen ? `${ap.id} approved by the founder for these items only: ${ap.chosen.join(', ')}` : `${ap.id} ${ap.status} by the founder: ${askLine(ap)}`;
   callTool(store, 'post_message', { agent: 'founder', to: ap.agent, kind: 'info', text: what });

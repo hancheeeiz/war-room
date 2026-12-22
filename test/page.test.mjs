@@ -93,6 +93,8 @@ function page({ reply = () => ({}) } = {}) {
   p.data = { at: new Date().toISOString(), rooms: [], talk: [] };
   p.document = document;
   p.run = (code) => vm.runInContext(code, context);
+  // The names a browser keeps for itself: a script that declares one of them at its top level does not run at all.
+  p.run("for(const k of ['top','window','document','location'])Object.defineProperty(globalThis,k,{value:globalThis[k],configurable:false})");
   p.run(PAGE.match(/<script>([\s\S]*)<\/script>/)[1]);
   p.take = (rooms, talk = []) => { p.data = { at: new Date().toISOString(), rooms, talk }; context.next = p.data; p.run('take(next)'); };
   p.main = () => node('main').innerHTML;
@@ -157,6 +159,32 @@ test('a card that a newer one just replaced does not take the tap meant for it',
   p.take([project('a', { approvals: [ask('t2', 4)], waiting: [asked, question('q10', 10)] })]);
   await no('t2');
   assert.deepEqual(decided(), ['new', 't2'], 'the same card is still there');
+});
+
+test('the Mac cannot be reached: it says so in Chinese, that this is old, and goes away when it is back', async () => {
+  let up = false;
+  const p = page({ reply: () => (up ? {} : null) });
+  await p.run('load()');
+  assert.equal(p.head(), '未連到');
+  assert.match(p.node('lost').textContent, /^連唔到部 Mac：.*自己更新。$/);
+  assert.doesNotMatch(p.node('lost').textContent, /舊資料/, 'nothing old is on screen yet');
+  up = true;
+  p.data.rooms = [project('a', { approvals: [ask('p1', 1)] })];
+  await p.run('load()');
+  assert.equal(p.node('lost').hidden, true);
+  assert.equal(p.head(), '有 1 件事等你。');
+  up = false;
+  await p.run('load()');
+  assert.equal(p.head(), '有 1 件事等你。');
+  assert.equal(p.node('lost').hidden, false);
+  assert.match(p.node('lost').textContent, /舊資料，而家撳唔到掣/);
+  assert.match(PAGE, /\.lost #main \.b[^}]*pointer-events:none/);
+});
+
+test('what may be deleted is described in Chinese', () => {
+  const p = page();
+  p.take([project('a', { approvals: [{ ...ask('rm', 1, 'delete'), items: [{ path: '/a/old', kind: 'folder', size: '最少 40.1 MB' }, { path: '/a/n.md', kind: 'file', size: '2 KB' }, { path: '/a/x*', kind: 'pattern' }] }] })]);
+  assert.deepEqual([...p.main().matchAll(/<div class="s">([^<]*)</g)].map((m) => m[1]), ['資料夾 · 最少 40.1 MB', '檔案 · 2 KB', '符合嘅全部']);
 });
 
 test('a card per kind, with everything from outside escaped', () => {

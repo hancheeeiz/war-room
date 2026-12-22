@@ -964,12 +964,12 @@ If macOS asks to let it use your project folder, choose Allow.`);
         // The founder's own words keep a chat going after it meant to stop, also in the middle of a goal. Each message
         // is handed over once, so this ends by itself.
         const got = takeMessages(room, chat, undelivered(room, chat, { founderOnly: true }).map((m) => m.id));
-        const { carryOn, goalFromMessages, goalOnStop, workSince } = ending;
+        const { carryOn, goalFromMessages, goalOnStop, handedIn, workSince } = ending;
         if (got.length) { sendOn([deliveryText(got, { stopping: true }), goalFromMessages(room, chat, got)].filter(Boolean).join('\n\n')); break; }
         // So does the founder's 做到完, or a task it took and has not reported (each has its own limit).
         const { goal } = room.read('chats')[chat.id] || {};
         const reason = goal ? goalOnStop(room, chat, said, workSince(input, goal)) : carryOn(room, chat);
-        if (reason) sendOn(reason);
+        if (reason) sendOn(reason); else if (!goal) handedIn(room, chat);
       }
     } catch {}
     break;

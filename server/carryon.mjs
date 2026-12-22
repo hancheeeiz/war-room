@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { FLOOR, projectName } from './brain.mjs';
-import { busy, namesOf, workName } from './chats.mjs';
+import { busy, chatReach, namesOf, workName } from './chats.mjs';
 import { allMemory, newestFirst, rulesInForce, search, wayFor, wayNote } from './memory.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
 import { now } from './store.mjs';
@@ -39,6 +39,16 @@ export function leftUndone(store, chat) {
 }
 // Is this break told on its own (rounds.mjs)? One the war room started itself nobody can open, and the commander sees it.
 export const tellsBreak = (store, chat) => !!chat.broke && !(chat.background && chat.broke.kind !== 'limit') && leftUndone(store, chat);
+
+// It stops because it has just reported its task: the commander's chat checks that now, and the founder hears how it ends.
+// Until then "it stopped" tells them nothing. When that chat is not there to check, it is said as for any other chat.
+const JUST_NOW = 5 * 60e3;
+export function handedIn(store, chat, nowMs = Date.now()) {
+  const name = workName(store, chat);
+  if (!name || !['working', 'listening'].includes(chatReach(store, store.config().commanderChat))) return;
+  const fresh = (t) => t.agent === name && t.status === 'reported' && nowMs - Date.parse(String(t.report?.date).replace(' ', 'T')) < JUST_NOW;
+  if (store.read('tasks').some(fresh)) addGoalNews({ kind: 'silent', chat: chat.id, project: projectName(store), at: nowMs });
+}
 
 export function carryOn(store, chat) {
   const cfg = store.config();

@@ -706,7 +706,7 @@ export const TOOLS = [
       const item = { id: nextId(memory, 'm'), kind: 'question', text: `${a.question} (suggested: ${a.suggested})`, date: now(), source: a.agent, tags: [], status: 'active' };
       memory.push(item);
       store.log({ agent: a.agent, event: 'ask_founder', id: item.id, text: a.question });
-      return { queued: true, item };
+      return { queued: true, item, next: 'It goes to the founder\'s phone now, and their answer comes back to you. If your turn ends on this question, ask it in the same words, so they do not get it twice.' };
     }),
   },
   {

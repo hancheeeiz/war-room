@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { askedBefore } from './answers.mjs';
 import { goalNews, isNight, newsText, nightHours } from './night.mjs';
 import { userDir } from './store.mjs';
 import { shortAsk, shortWhatAll } from './explain.mjs';
@@ -556,6 +557,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
         const paused = g.kind === 'paused'; // its buttons are its own, whatever else the app lists for that chat
         let key = !paused && [...waiting.values()].find(({ w }) => w.kind === 'chat' && w.id === g.chat)?.w.key;
         if (!key) { key = hashOf(`${g.dir}|${g.chat}`); direct[key] = { key, kind: 'chat', dir: g.dir, id: g.chat, who: g.title, text: g.words || g.goal || '', shown: line.text, at: g.at, ...(paused && { suggested: '繼續' }) }; }
+        if (g.kind === 'waiting' && rooms.some((r) => askedBefore(r.waiting || [], g.chat, g.words))) continue;
         const button = (text, act) => ({ text, callback_data: `w:${key}:${act}` });
         Object.assign(line, { to: { key }, extra: { reply_markup: { inline_keyboard: [paused ? [button('▶️ 繼續', 'sug'), button('⏹ 停', 'stop')] : [button('✍️ 自己答', 'own')]] } } });
       }

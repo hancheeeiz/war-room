@@ -6,6 +6,7 @@ import { runStatus, wakeCommander, wakeMember } from './agents.mjs';
 import { whenText } from './broke.mjs';
 import { endGoal, endsGoal, leaveTasks } from './carryon.mjs';
 import { chatList, chatReach, groupAsks } from './chats.mjs';
+import { covers } from './memory.mjs';
 import { dutyOf } from './relay.mjs';
 import { now } from './store.mjs';
 import { callTool, founderSays, saysSecret, stuckKey, stuckText } from './tools.mjs';
@@ -157,6 +158,9 @@ const time = (date) => Date.parse(String(date || '').replace(' ', 'T')) || 0;
 
 export function waitingFor(store, { chats, project = '' }) {
   const recs = store.read('chats');
+  const { commander, commanderChat } = store.config();
+  // chat: the one that waits for the answer.
+  const chatOf = (source) => ([commander, 'commander'].includes(source) ? commanderChat : asker(recs, source)?.id);
   const coming = new Set(store.read('messages').filter((m) => m.open && m.answer).map((m) => m.to));
   const answered = (c) => coming.has(c.id) || (recs[c.id]?.answeredMs || 0) >= (c.lastMs || 0);
   const asks = groupAsks(chats.filter((c) => c.now === 'needs' && !answered(c)));
@@ -168,14 +172,18 @@ export function waitingFor(store, { chats, project = '' }) {
     ...asks.map((g) => ({ kind: 'chat', key: keyOf('chat', project, plain(g.title), plain(g.needs)), id: g.chatId, who: g.title, text: g.needs === 'waiting for the founder' ? '佢停低咗等你，但冇寫低要乜。喺電腦睇返佢最後嗰段。' : g.needs, suggested: '', recommendation: '', atMs: g.lastMs, count: g.count })),
     ...store.read('memory').filter((m) => m.kind === 'question' && m.status === 'active').map((q) => {
       const { text, suggested } = parts(q);
-      return { kind: 'question', key: keyOf('question', project, q.id, plain(text)), id: q.id, who: asker(recs, q.source)?.title || q.source, text, suggested, recommendation: '', atMs: time(q.date) };
+      return { kind: 'question', key: keyOf('question', project, q.id, plain(text)), id: q.id, chat: chatOf(q.source), who: asker(recs, q.source)?.title || q.source, text, suggested, recommendation: '', atMs: time(q.date) };
     }),
     // told: the key it was told with (tell in night.mjs), so Telegram shows it once.
-    ...store.read('tasks').filter((t) => t.status === 'stuck' && !t.answered && !over.has(t.goalId)).map((t) => ({ kind: 'task', key: keyOf('task', project, t.id, t.lastFail?.date || ''), id: t.id, who: t.agent, title: saysSecret(t.title) ? '' : t.title, text: `${stuckText(saysSecret(t.lastFail?.why) ? { ...t, lastFail: { why: '（入面有似密碼嘅嘢，冇顯示）' } } : t)}\n想點做？`, suggested: '', recommendation: '', atMs: time(t.lastFail?.date), told: stuckKey(store, t) })),
+    ...store.read('tasks').filter((t) => t.status === 'stuck' && !t.answered && !over.has(t.goalId)).map((t) => ({ kind: 'task', key: keyOf('task', project, t.id, t.lastFail?.date || ''), id: t.id, chat: commanderChat, who: t.agent, title: saysSecret(t.title) ? '' : t.title, text: `${stuckText(saysSecret(t.lastFail?.why) ? { ...t, lastFail: { why: '（入面有似密碼嘅嘢，冇顯示）' } } : t)}\n想點做？`, suggested: '', recommendation: '', atMs: time(t.lastFail?.date), told: stuckKey(store, t) })),
     ...store.read('goals').filter((g) => g.status === 'judged').map((g) => {
       const v = g.verdict || {};
       return { kind: 'goal', key: keyOf('goal', project, g.id, plain(g.title)), id: g.id, who: '', text: g.title, suggested: v.strongerVersion && v.strongerVersion !== 'none' ? v.strongerVersion : '', recommendation: v.recommendation || '', reason: v.reason || '', atMs: time(v.date) };
     }),
   ].sort((a, b) => b.atMs - a.atMs);
-  return { asks, waiting };
+  return { asks, waiting: waiting.filter((w) => w.kind !== 'chat' || !askedBefore(waiting, w.id, w.text)) };
 }
+
+// A chat that left a question with ask_founder, or whose task is stuck, often ends its turn on the same thing. Only when
+// most of its words are in what already waits: anything more it needs is told too.
+export const askedBefore = (waiting, chatId, words) => waiting.some((w) => ['question', 'task'].includes(w.kind) && w.chat === chatId && covers({ text: `${w.text} ${w.suggested}` }, words));

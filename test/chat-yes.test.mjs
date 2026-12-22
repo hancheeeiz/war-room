@@ -29,8 +29,8 @@ test('a chat the founder sits in asks in the chat; a background member files on 
 
 test('asking in the chat retires the same request left on the page, and never allows by itself', () => {
   const dir = room();
-  guard(dir, 'git push origin a', { WAR_ROOM_AGENT: 'shipper' });
-  assert.equal(guard(dir, 'git push origin a').permissionDecision, 'ask');
+  guard(dir, 'git push origin release/a', { WAR_ROOM_AGENT: 'shipper' });
+  assert.equal(guard(dir, 'git push origin release/a').permissionDecision, 'ask');
   assert.equal(requests(dir)[0].status, 'expired');
 });
 

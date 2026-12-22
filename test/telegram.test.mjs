@@ -289,10 +289,10 @@ test('a chat the founder sits in waits for the phone and carries on by itself', 
       await new Promise((r) => setTimeout(r, 250));
     }
   };
-  const [yes] = await Promise.all([run('git push origin hold-a'), answer(true)]);
+  const [yes] = await Promise.all([run('git push origin release/hold-a'), answer(true)]);
   assert.equal(yes.permissionDecision, 'allow');
   assert.match(yes.permissionDecisionReason, /founder approved/);
-  const [no] = await Promise.all([run('git push origin hold-b'), answer(false)]);
+  const [no] = await Promise.all([run('git push origin release/hold-b'), answer(false)]);
   assert.equal(no.permissionDecision, 'deny');
   assert.match(no.permissionDecisionReason, /said no/);
 });

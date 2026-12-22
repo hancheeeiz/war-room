@@ -1,6 +1,7 @@
 // The guard: which tool calls need the founder's yes, including what a script would run. It only ever adds a
 // question; it cannot see everything (a program can build a command at run time), so what a chat is allowed to do
 // (war-room access) is the stronger limit.
+import { branchPushOnly, dropSearchWords, dropUnusedImport, fillPlainNames, undoable } from './calm.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -116,11 +117,16 @@ function dropHarmlessSecretTouches(command) {
     .replace(/\|\s*(?:grep|rg|egrep|fgrep)\b(?:\s+-[\w-]+)*\s+(["'])[^"']*\1\s*(?=$|[|;&\n)])/g, '')
     .replace(/(^|[;&|\n(]\s*)(?:cp|mv)\s+(?:-[\w-]+\s+)*[^\s;&|<>]+\s+[^\s;&|<>]*\.env[^\s;&|<>]*\s*(?=$|[;&|\n)])/g, '$1');
 }
+// Rules about doing something, which a search for the same words does not do.
+const DOING = new Set(['git push', 'deploy', 'publishing', 'sending messages for the founder', 'App Store / TestFlight upload', 'deleting data', 'money']);
 const applies = (command, why, re, roots = []) => {
+  if (re && DOING.has(why) && !re.test(dropSearchWords(command))) return false;
+  if (why === 'git push') return !branchPushOnly(command, roots[0]);
+  if (why === 'running hidden commands from typed code' && re) return re.test(dropUnusedImport(command));
   if (why.startsWith('approving, answering')) return !isReadOnly(command);
   if (why === "switching off or changing the safety guard" && isReadOnly(command) && !/settings/.test(command)) return false;
   if (why === 'switching off or changing the safety guard') return GUARD_FILES.test(command.replace(WAR_ROOM_CLI, 'war-room.mjs'));
-  if (why === 'deleting data' && re) { const rest = dropDisposableRm(command, roots); return rest === command || re.test(rest); }
+  if (why === 'deleting data' && re) { const rest = dropDisposableRm(fillPlainNames(dropSearchWords(command)), roots); return re.test(rest); }
   if (why === 'passwords or keys (secret file)' && re) { const rest = dropHarmlessSecretTouches(command); return rest === command || re.test(rest); }
   return true;
 };
@@ -271,6 +277,16 @@ export function runGuard(input, { store, notify = () => {} }) {
   // approval covers that exact command once, within 30 min. "approveIn": "page" sends every chat to the page.
   const deleting = reason === 'deleting data' && !!command;
   const items = deleting ? itemsOf(command, input.cwd) : null;
+  // A small delete inside the project that can be put back: keep the copy, check it holds everything, and go ahead.
+  // Anything else the command does that needs a yes still asks.
+  if (deleting && store.exists() && store.config().undoableDeletes !== false && undoable(items) && commandRisks(command, input.cwd).every((r) => r.why === 'deleting data') && !scriptReason(command, input.cwd || process.cwd())) {
+    let kept = null;
+    try { kept = snapshot(store, { command, cwd: input.cwd || process.cwd(), items }); } catch {}
+    if (kept && kept.files.length === items.length && !kept.skipped.length) {
+      store.log({ agent: who, event: 'undoable_delete', text: items.map((x) => x.path).join(', ').slice(0, 400) });
+      return decision('allow', `War room: a copy of these ${items.length} item(s) was kept for 7 days (war-room undo ${kept.stamp}).`);
+    }
+  }
   // Before a delete may run, keep a copy of what it removes (war-room undo puts it back).
   const keepCopy = () => { if (deleting && store.exists()) try { snapshot(store, { command, cwd: input.cwd || process.cwd(), items: items || [] }); } catch {} };
   if (command && store.exists() && store.config().remoteApprovals === true) {

@@ -61,19 +61,26 @@ export function dropGitReads(command) {
   return s.replace(GIT_READ_CALL, (all, items) => (UNSAFE_ITEM.test(items) ? all : 'None'));
 }
 
-// S=/private/tmp/x; rm -rf $S/shots → the folder is known, so it can be judged. Only a name set once, to plain
-// words, as a step of its own, in a command with no conditions, loops or other ways to change it.
-export function fillPlainNames(command) {
+// Python that starts an ordinary program by its own name (the time, a picture tool, a node script): the same thing
+// typed in the shell does not ask. The name stands first in a list, so nothing goes through a shell; what comes after
+// it is still judged by every other rule. Any other start in the same code keeps the question.
+const ORDINARY = 'date|sips|magick|convert|montage|identify|ffmpeg|ffprobe|cwebp|ls|wc|du|stat|file|which|uname|sw_vers';
+// node and python3 only with a script file, never with code or another tool's name after them.
+const SCRIPT_FILE = String.raw`(?:\w+\s*\+\s*)?(?:f?'(?:[\w./ -]|\{\w+\})+\.(?:mjs|cjs|js|py)'|f?"(?:[\w./ -]|\{\w+\})+\.(?:mjs|cjs|js|py)")`;
+const TEXT = String.raw`'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"`;
+// The whole call: one list, then only options that start nothing. A list followed by anything else (if … else …) is not it.
+const VALUE = String.raw`(?:${TEXT}|\((?:${TEXT}|[^()'"])*\)|[^()\[\]'",])+`;
+const ORDINARY_CALL = new RegExp(String.raw`\bsubprocess\.(?:run|check_output|check_call|call)\(\s*\[((?:${TEXT}|[^\[\]'"])*)\]\s*(?:,\s*(?:check|capture_output|text|timeout|cwd|encoding|errors|stdout|stderr|stdin|input|universal_newlines)\s*=${VALUE})*,?\s*\)`, 'g');
+const ORDINARY_FIRST = new RegExp(String.raw`^\s*(?:(?:'(?:${ORDINARY})'|"(?:${ORDINARY})")|(?:'(?:node|python3)'|"(?:node|python3)")\s*,\s*${SCRIPT_FILE})\s*(?=,|$)`);
+// asks(line): would the same thing typed in the shell ask?
+export function dropOrdinaryStarts(command, asks = () => false) {
   const s = String(command);
-  if (/<<|`|\$\(|\$'|\b(if|then|else|for|while|until|case|function|eval|read|unset|source|declare|local|export|readonly|printf\s+-v)\b/.test(s)) return s;
-  let out = s;
-  for (const m of s.matchAll(/(?:^|[;\n])[ \t]*([A-Za-z_]\w*)=(?:"([\w./@ -]+)"|'([\w./@ -]+)'|([\w./@-]+))[ \t]*(?=[;\n]|&&)/g)) {
-    const name = m[1];
-    const value = m[2] ?? m[3] ?? m[4];
-    if ((s.match(new RegExp(`(?<![\\w$])(?<!\\$\\{)${name}(?!\\w)`, 'g')) || []).length !== 1 || /\s/.test(value)) continue;
-    out = out.replace(new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, 'g'), () => value);
-  }
-  return out;
+  if (/environ|putenv|\bos\.(?:exec|spawn|posix_spawn|system|popen|startfile)|\bPATH=|\bsubprocess\s*(=|\.\w+\s*=[^=])|\b(shell|executable|env|preexec_fn)\s*=/.test(s)) return s;
+  return s.replace(ORDINARY_CALL, (all, items) => {
+    if (!ORDINARY_FIRST.test(items) || /war-room|node_modules/.test(items)) return all;
+    const line = items.replace(new RegExp(`(?:\\b[fr])?(${TEXT})|,`, 'g'), (m, q) => (q ? q.slice(1, -1) : ' ')).replace(/\s+/g, ' ').trim();
+    return asks(line) ? all : `None([0${items.replace(ORDINARY_FIRST, '')}]${all.slice(all.indexOf(items) + items.length + 1)}`;
+  }).replace(/=\s*subprocess\.(?:PIPE|DEVNULL|STDOUT)\b/g, '=0');
 }
 
 // ── A push that only keeps work on its own branch ────

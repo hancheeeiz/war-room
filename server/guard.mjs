@@ -1,7 +1,8 @@
 // The guard: which tool calls need the founder's yes, including what a script would run. It only ever adds a
 // question; it cannot see everything (a program can build a command at run time), so what a chat is allowed to do
 // (war-room access) is the stronger limit.
-import { branchPushOnly, dropGitReads, dropSearchWords, dropUnusedImport, fillPlainNames, undoable } from './calm.mjs';
+import { branchPushOnly, dropGitReads, dropOrdinaryStarts, dropSearchWords, dropUnusedImport, undoable } from './calm.mjs';
+import { fillPlainNames, onlyLooks, runText } from './shelltext.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -72,8 +73,9 @@ const CHAT_TO_CHAT = /^(SendMessage|mcp__(ccd_session_mgmt__send_message|(plugin
 export const isChatToChat = (name) => CHAT_TO_CHAT.test(String(name || ''));
 
 // Looking at the war room's files is fine; only changing them needs the founder. A plain ls/cat/head/tail/grep/wc
-// with no redirect, pipe, chain or substitution cannot change anything, and the per-user secret stays guarded.
-const isReadOnly = (command) => /^\s*(ls|cat|head|tail|wc|grep)\b[^;&|<>`$\n]*$/.test(command) && !/\.config\/war-room|WAR_ROOM_HOME/.test(command);
+// cannot change anything, nor can several of them in a row or in a pipe that writes no file. The per-user secret
+// stays guarded.
+const isReadOnly = (command) => (/^\s*(ls|cat|head|tail|wc|grep)\b[^;&|<>`$\n]*$/.test(command) || onlyLooks(command)) && !/\.config\/war-room|WAR_ROOM_HOME/.test(command);
 // Running the war room's own command from where Claude installed it names the plugin folder, but only runs it: that is
 // not changing the guard. (What it is asked to do is checked by the war-room rules above.)
 const WAR_ROOM_CLI = /(["']?)[^\s"'|;&]*\.claude\/plugins\/[^\s"'|;&]*\/bin\/war-room\.mjs\1/g;
@@ -119,23 +121,26 @@ function dropHarmlessSecretTouches(command) {
 }
 // Rules about doing something, which a search for the same words does not do.
 const DOING = new Set(['git push', 'deploy', 'publishing', 'sending messages for the founder', 'App Store / TestFlight upload', 'deleting data', 'money']);
+// What a rule looks at: the command without the text it only writes down (see shelltext.mjs).
+const seen = (read, why) => (DOING.has(why) || why === 'running downloaded or decoded code' ? read.words : read.all);
 const applies = (command, why, re, roots = []) => {
   if (re && DOING.has(why) && !re.test(dropSearchWords(command))) return false;
   if (why === 'git push') return !branchPushOnly(command, roots[0]);
-  if (why === 'running hidden commands from typed code' && re) return re.test(dropUnusedImport(dropGitReads(command)));
+  if (why === 'running hidden commands from typed code' && re) return re.test(dropUnusedImport(dropOrdinaryStarts(dropGitReads(command), (line) => !!founderYesReason({ tool_name: 'Bash', tool_input: { command: line }, cwd: roots[0] }))));
   if (why.startsWith('approving, answering')) return !isReadOnly(command);
   if (why === "switching off or changing the safety guard" && isReadOnly(command) && !/settings/.test(command)) return false;
   if (why === 'switching off or changing the safety guard') return GUARD_FILES.test(command.replace(WAR_ROOM_CLI, 'war-room.mjs'));
-  if (why === 'deleting data' && re) { const rest = dropDisposableRm(fillPlainNames(dropSearchWords(command)), roots); return re.test(rest); }
+  if (why === 'deleting data' && re) { const rest = dropDisposableRm(fillPlainNames(dropSearchWords(command), roots[0]), roots); return re.test(rest); }
   if (why === 'passwords or keys (secret file)' && re) { const rest = dropHarmlessSecretTouches(command); return rest === command || re.test(rest); }
   return true;
 };
 
 // Every rule a command trips, with the line that tripped it, so the founder's page can say what to look at.
 export function commandRisks(command, cwd) {
-  const text = String(command || '');
+  const read = runText(command || '', cwd);
   const found = new Map();
   for (const [re, why] of FOUNDER_YES) {
+    const text = seen(read, why);
     const m = applies(text, why, re, rootsOf(text, cwd)) && text.match(re);
     if (!m || found.has(why)) continue;
     // The end of a match is the telling part (the delete call inside typed code, not the word "python").
@@ -164,10 +169,11 @@ export function founderYesReason(input) {
   const ti = { ...raw, ...(raw.file_path ? { file_path: String(raw.file_path).replace(/\\/g, '/') } : {}), ...(raw.notebook_path ? { notebook_path: String(raw.notebook_path).replace(/\\/g, '/') } : {}) };
   if (name === 'Bash') {
     const command = ti.command || '';
+    const read = runText(command, input.cwd);
     const roots = rootsOf(command, input.cwd);
-    const hit = FOUNDER_YES.find(([re, why]) => re.test(command) && applies(command, why, re, roots));
+    const hit = FOUNDER_YES.find(([re, why]) => re.test(seen(read, why)) && applies(seen(read, why), why, re, roots));
     if (hit) return hit[1];
-    return scriptReason(command, input.cwd || process.cwd());
+    return scriptReason(read.words, input.cwd || process.cwd());
   }
   if (['Read', 'Grep'].includes(name) && /\.config\/war-room\/(telegram\.json|secretary-key)$/.test(String(ti.file_path || ti.path || '').replace(/\\/g, '/'))) return 'passwords or keys (secret file)';
   if (['Read', 'Grep'].includes(name) && SECRET_FILE.test(String(ti.file_path || ti.path || '').replace(/\\/g, '/'))) return 'passwords or keys (secret file)';

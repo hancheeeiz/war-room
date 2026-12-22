@@ -4,6 +4,7 @@
 // or after a few pushes in a row on the same task, so a stuck chat never loops and never burns the plan.
 import fs from 'node:fs';
 import { sharedMemory } from './brain.mjs';
+import { addGoalNews, isNight } from './night.mjs';
 import { now, overlap } from './store.mjs';
 
 const DEFAULT_MAX = 8;
@@ -47,6 +48,10 @@ const GOAL_OFF = /^\s*(唔使做到完|停止做到完)\s*[。.!！]?\s*$/;
 const DONE = /^\W*目標完成\s*[:：]/m;
 const WAITING = /^\W*等你決定\s*[:：]/m;
 const GOAL_MAX = 20;
+const GOAL_MAX_NIGHT = 60; // no one is there to say "go on"
+const ASLEEP = ' The founder is asleep and wants to find this finished in the morning. Keep going. If an approval is not answered, leave that one thing and finish everything else; never look for a way around it.';
+// Words that look like a key, a card or a password never leave for the phone.
+const SECRET = /(sk-[a-z0-9]{10,}|AKIA[0-9A-Z]{12,}|-----BEGIN|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|(password|token|secret|密碼)\s*[:=：])/i;
 const HOW = [
   'The founder wants to be handed something that works, not questions or half-finished work.',
   'Do not ask which option, whether to go on, or for a review along the way. Decide the way the founder would, in this order: (1) what they said in this chat; (2) the war room\'s memory: before each real choice use recall, more than once and with English words too, since most of it is written in English (kinds decision, pref, rule and never); the newest decision wins; (3) nothing recorded: what they chose, approved or turned down in similar cases before. The safest or quickest option is not the answer just because it is safe or quick.',
@@ -93,22 +98,30 @@ export function goalFromPrompt(store, chat, prompt) {
 }
 
 // The chat means to stop. Returns what sends it on, or null to let it stop.
-export function goalOnStop(store, chat, said, changedSinceRun = false) {
+export function goalOnStop(store, chat, said, changedSinceRun = false, at = Date.now()) {
   const goal = store.read('chats')[chat.id]?.goal;
   if (!goal || store.config().carryOn === false) return null;
   const text = String(said || '');
-  if (WAITING.test(text)) return null;
-  const max = Number.isFinite(store.config().goalTurns) ? store.config().goalTurns : GOAL_MAX;
+  const night = isNight(at);
+  // How it ended, for the founder's phone: the part of the chat's own words that says so.
+  const tell = (kind, mark) => {
+    const words = mark ? text.slice(text.search(mark)).replace(/^\W*(目標完成|等你決定)\s*[:：]\s*/, '') : '';
+    try { addGoalNews({ kind, chat: chat.id, title: chat.title || 'chat', project: store.config().project, goal: goal.text.slice(0, 120), words: SECRET.test(words) ? '' : words.trim().slice(0, 300), at }); } catch {}
+  };
+  if (WAITING.test(text)) { tell('waiting', WAITING); return null; }
+  const max = Number.isFinite(store.config().goalTurns) ? store.config().goalTurns : night ? GOAL_MAX_NIGHT : GOAL_MAX;
   const done = DONE.test(text);
   // "Done" does not count while files were changed after the last command it ran: nothing has tested them.
   const untested = done && changedSinceRun;
   if (done && goal.checked && !untested) {
     setGoal(store, chat.id, null);
     store.log({ agent: 'war-room', event: 'chat_goal_done', text: `${chat.title || chat.id} after ${goal.n} pushes` });
+    tell('done', DONE);
     return null;
   }
   if (goal.n >= max) {
     store.log({ agent: 'war-room', event: 'chat_goal_paused', text: `${chat.title || chat.id}: ${max} pushes used` });
+    tell('paused');
     return null;
   }
   setGoal(store, chat.id, { ...goal, n: goal.n + 1, checked: done });
@@ -116,7 +129,7 @@ export function goalOnStop(store, chat, said, changedSinceRun = false) {
   if (untested) return `War room: ${what} You said it is done, but files were changed after the last command you ran, so nothing has tested them. Run the project's checks and try the result now, fix whatever fails, and run them again until all pass. ${HOW} (${goal.n + 1} of ${max})`;
   return done
     ? `War room: ${what} You said it is done. Check that once now: go through each part and look at real evidence (run it, test it, open it). Fix what is missing, and check your choices against memory (recall). ${HOW}`
-    : `War room: ${what} It is not finished yet. Carry on with the next step. ${HOW} (${goal.n + 1} of ${max})`;
+    : `War room: ${what} It is not finished yet. Carry on with the next step. ${HOW}${night ? ASLEEP : ''} (${goal.n + 1} of ${max})`;
 }
 
 // The end of the chat's own record, newest entry first.

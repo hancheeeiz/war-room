@@ -549,6 +549,11 @@ If macOS asks to let it use your project folder, choose Allow.`);
     // War Room on Telegram, from anywhere: war-room telegram [--on | --off]. Only the founder, in a real terminal.
     const tg = await import('../server/telegram.mjs');
     if (rest.includes('--off')) { fs.rmSync(tg.telegramFile(), { force: true }); console.log('Telegram turned off.'); break; }
+    if (rest.includes('--night')) {
+      const { setNight } = await import('../server/night.mjs');
+      try { const n = setNight(rest[rest.indexOf('--night') + 1]); console.log(n.from === n.to ? 'No quiet night.' : `Night is ${n.from}:00 to ${n.to}:00: chats keep working, no sound, one message in the morning.`); } catch (e) { console.error(e.message); process.exitCode = 1; }
+      break;
+    }
     if (rest.includes('--brief')) {
       const cfg = tg.telegramConfig();
       const v = rest[rest.indexOf('--brief') + 1];

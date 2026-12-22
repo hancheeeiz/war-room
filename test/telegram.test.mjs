@@ -18,6 +18,7 @@ const { requestApproval } = await import('../server/tools.mjs');
 const { overview, decide } = await import('../server/hub.mjs');
 const { telegramBot, telegramFile } = await import('../server/telegram.mjs');
 const { founderYesReason } = await import('../server/guard.mjs');
+const freshState = () => fs.rmSync(path.join(process.env.WAR_ROOM_HOME, 'telegram-state.json'), { force: true });
 
 test('Telegram: asks arrive with buttons, only the founder is heard, money cannot be approved there', async (t) => {
   const dir = path.join(base, 'Shop');
@@ -46,7 +47,8 @@ test('Telegram: asks arrive with buttons, only the founder is heard, money canno
   const push = requestApproval(store, { agent: 'Builder', action: 'git push: git push origin main', command: 'git push origin main' });
   const pay = requestApproval(store, { agent: 'Builder', action: 'money: stripe refunds create', command: 'stripe refunds create' });
   const said = [];
-  const bot = telegramBot({ overview, decide, say: (room, text) => { said.push([room.name, text]); return 'ok'; } });
+  const evening = new Date(2026, 0, 5, 21, 0).getTime(); // after the brief hours, whatever time the tests run
+  const bot = telegramBot({ overview, decide, say: (room, text) => { said.push([room.name, text]); return 'ok'; }, clock: () => evening });
   await bot.once({ wait: 0 });
   const asks = sent.filter((s) => s.method === 'sendMessage');
   assert.equal(asks.length, 2);
@@ -239,6 +241,7 @@ test('Telegram: tells you when a chat has stopped or asks, quietly at night, and
   t.after(() => fake.close());
   process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
   fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7 }));
+  freshState();
   let at = new Date(2026, 11, 22, 7, 0).getTime();
   let working = [{ id: 'c1', title: 'Builder', doing: 'Editing page.js', agoMs: 0 }];
   let asks = [];
@@ -250,16 +253,17 @@ test('Telegram: tells you when a chat has stopped or asks, quietly at night, and
   at += 200e3; await bot.once({ wait: 0 });
   working = []; at += 30e3; await bot.once({ wait: 0 });
   at += 30e3; await bot.once({ wait: 0 });
-  assert.ok(texts().some((x) => /Builder 停咗/.test(x) && /Editing page\.js/.test(x)));
-  assert.equal(sent.find((s) => /停咗/.test(s.text || '')).disable_notification, true, 'silent before 8:00');
+  assert.ok(!texts().some((x) => /Builder/.test(x)), 'at night a chat that stopped waits for the morning');
   asks = [{ title: 'Guardian', needs: 'Approve the test', count: 1, lastMs: at }];
   await bot.once({ wait: 0 });
   await bot.once({ wait: 0 });
   assert.equal(texts().filter((x) => /Guardian 等你/.test(x)).length, 1, 'told once');
+  assert.equal(sent.find((s) => /Guardian/.test(s.text || '')).disable_notification, true, 'silent before 8:00');
   assert.ok(!texts().some((x) => /早晨/.test(x)), 'no brief before the brief hour');
   at = new Date(2026, 11, 22, 9, 0).getTime(); await bot.once({ wait: 0 });
   await bot.once({ wait: 0 });
   assert.equal(texts().filter((x) => /早晨/.test(x)).length, 1, 'one brief a day');
+  assert.equal(texts().filter((x) => /你瞓咗之後/.test(x) && /Builder 停咗/.test(x) && /Editing page\.js/.test(x)).length, 1, 'told in the morning, once');
   assert.ok(texts().some((x) => /先做登入頁/.test(x)));
 });
 
@@ -309,6 +313,7 @@ test('Telegram modes: away tells you at once with details; at the laptop only wh
   t.after(() => fake.close());
   process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
   fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7, briefHour: false }));
+  freshState();
   let at = new Date(2026, 11, 23, 12, 0).getTime();
   let asks = [];
   const bot = telegramBot({ overview: () => [{ dir: '/p', name: 'Forge', approvals: [], asks, project: { working: [], groups: { late: [] } } }], decide: () => {}, say: () => '', clock: () => at });
@@ -337,6 +342,68 @@ test('Telegram modes: away tells you at once with details; at the laptop only wh
   asks = [{ title: 'Shipper', needs: 'Which branch?', doing: 'Finished: built', count: 1, lastMs: at }];
   await bot.once({ wait: 0 });
   assert.match(texts().find((x) => /Shipper/.test(x)), /要你：Which branch\?/, 'away: at once');
+});
+
+test('night: chats keep going, only what needs the founder is sent and silently, and the morning gets the rest at once', async (t) => {
+  const { addGoalNews, isNight, setNight } = await import('../server/night.mjs');
+  const { goalOnStop } = await import('../server/carryon.mjs');
+  const sent = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => { sent.push({ method: req.url.split('/').pop(), ...JSON.parse(body || '{}') }); res.end(JSON.stringify({ ok: true, result: req.url.endsWith('getUpdates') ? [] : {} })); });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  t.after(() => fake.close());
+  process.env.WAR_ROOM_TG_API = `http://127.0.0.1:${fake.address().port}`;
+  fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7 }));
+  freshState();
+  const on = (h, m = 0) => new Date(2026, 11, 26, h, m).getTime();
+  assert.ok(isNight(on(1)) && !isNight(on(8)) && !isNight(on(23)));
+  let at = on(1);
+  const bot = telegramBot({ overview: () => [{ dir: '/p', name: 'Forge', approvals: [], asks: [], project: { working: [], groups: { late: [] } } }], decide: () => {}, say: () => '', idle: () => Infinity, clock: () => at });
+  const msgs = () => sent.filter((s) => s.method === 'sendMessage');
+  await bot.once({ wait: 0 });
+
+  // Through the real stop rule, so the words the founder sees are the chat's own.
+  fs.mkdirSync(path.join(base, 'Night'), { recursive: true });
+  const store = new Store(path.join(base, 'Night', '.warroom'));
+  store.init({ project: 'Forge' });
+  const chat = (id, title, goal) => { store.update('chats', (c) => { c[id] = { id, title, goal: { text: goal, n: 25, checked: true } }; }); return { id, title }; };
+  const builder = chat('n1', 'NightBuilder', '加搜尋');
+  assert.match(goalOnStop(store, builder, '做緊', false, at), /asleep.*26 of 60/s, 'past 20 at night it goes on');
+  store.update('chats', (c) => { c.n1.goal.checked = true; });
+  assert.equal(goalOnStop(store, builder, '目標完成：搜尋用得，12 個測試過', false, at), null);
+  assert.equal(goalOnStop(store, chat('n2', 'NightAsker', '出新版'), '等你決定：幾時出街？', false, at), null);
+  assert.equal(goalOnStop(store, chat('n3', 'NightKey', 'z'), '目標完成：token: abc123', false, at), null);
+  await bot.once({ wait: 0 });
+  assert.equal(msgs().length, 1, 'at night only the one that needs the founder');
+  assert.match(msgs()[0].text, /NightAsker 要你決定.*幾時出街/s);
+  assert.equal(msgs()[0].disable_notification, true);
+  at = on(2); await bot.once({ wait: 0 });
+  assert.equal(msgs().length, 1);
+
+  at = on(8, 1);
+  await bot.once({ wait: 0 }); await bot.once({ wait: 0 });
+  const morning = msgs().filter((m) => /你瞓咗之後/.test(m.text));
+  assert.equal(morning.length, 1);
+  assert.match(morning[0].text, /NightBuilder 做完咗.*加搜尋.*12 個測試過/s);
+  assert.match(morning[0].text, /NightAsker/);
+  assert.ok(!sent.some((m) => /abc123/.test(m.text || '')), 'what looks like a key stays here');
+  assert.ok(!morning[0].disable_notification, 'the morning one makes a sound');
+
+  at = on(9);
+  addGoalNews({ kind: 'done', chat: 'd1', title: 'DayDone', project: 'Forge', goal: 'y', words: 'ok', at });
+  assert.equal(goalOnStop(store, chat('n4', 'DayTimer', 'x'), '做緊', false, at), null, 'by day it stops at 20');
+  await bot.once({ wait: 0 });
+  assert.ok(msgs().some((m) => /DayDone 做完咗/.test(m.text)), 'by day it is told at once');
+  assert.ok(msgs().some((m) => /DayTimer 做咗好多轉/.test(m.text)));
+  setNight('23-7');
+  assert.ok(isNight(on(23, 30)) && !isNight(on(7, 30)));
+  setNight('off');
+  assert.ok(!isNight(on(3)));
+  setNight('0-8');
+  assert.throws(() => setNight('late'));
 });
 
 test('a chat cannot set Telegram up or read its token', () => {

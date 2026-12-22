@@ -173,6 +173,19 @@ test('a busy chat is not woken: it gets the answer when it stops', async () => {
   assert.equal(stop(), '');
 });
 
+test('a war room that is busy for a moment does not end the wait: the words still get there, once', async () => {
+  const { store } = room('Held');
+  const { update } = store;
+  let held = 3;
+  store.update = (...args) => { if (held > 0) { held -= 1; throw new Error('war room is busy (lock held); try again'); } return update.apply(store, args); };
+  const waiting = waitForYes(store, cooking, { ...says, asked: true });
+  assert.deepEqual(await quiet(waiting), ['waiting']);
+  assert.equal(chatReach(store, ID), 'listening');
+  answer(store, '湯');
+  held = 2;
+  assert.match(await waiting, /湯/);
+});
+
 test('when its words do not show it, the app\'s note on the turn is looked at, once', async () => {
   const { store } = room('Note');
   let looks = 0;

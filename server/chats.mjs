@@ -466,8 +466,11 @@ export function takeMessages(store, chat, ids) {
     }
     return mine.map((m) => ({ ...m }));
   });
-  // The founder's words give a running 做到完 fresh turns, as when they type in the chat.
-  if (got.some((m) => m.from === 'founder') && store.read('chats')[chat.id]?.goal) store.update('chats', (chats) => { const g = chats[chat.id]?.goal; if (g) { Object.assign(g, { n: 0, checked: false }); delete g.rest; delete g.asks; } });
+  // The founder's words give a running 做到完 fresh turns, as when they type in the chat. They count as handed over now, so
+  // they must get there even when this cannot be written.
+  try {
+    if (got.some((m) => m.from === 'founder') && store.read('chats')[chat.id]?.goal) store.update('chats', (chats) => { const g = chats[chat.id]?.goal; if (g) { Object.assign(g, { n: 0, checked: false }); delete g.rest; delete g.asks; } });
+  } catch {}
   return got;
 }
 

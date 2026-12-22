@@ -51,6 +51,10 @@ export const asksSomething = (said) => /[?？]|等你決定/.test(String(said ||
 const openQuestion = (store, chat) => { const names = namesOf(store, chat); return store.read('memory').some((m) => m.kind === 'question' && m.status === 'active' && names.includes(m.source)); };
 
 // ── What wakes an idle chat, besides a yes ───────────
+// On a busy Mac a write can fail (the war room's lock is held too long). What waits beside a chat then does it at its next
+// look: ending there would leave the chat with nobody beside it, and nothing would reach it any more.
+const tries = (fn) => { try { return fn(); } catch { return null; } };
+
 // Each returns null when there is nothing, else { take }: take() hands it over, once, and returns { id, why, text }, or
 // null when another got there first.
 const ids = (msgs) => msgs.map((m) => m.id);
@@ -60,7 +64,7 @@ function founderWords(store, chat) {
   const msgs = undelivered(store, chat, { founderOnly: true }).filter((m) => m.wake).slice(0, 6);
   return !msgs.length ? null : { take: () => {
     const got = takeMessages(store, chat, ids(msgs));
-    return got.length ? { id: ids(got).join(', '), why: 'founder\'s words', text: [deliveryText(got, { woken: true }), goalFromMessages(store, chat, got)].filter(Boolean).join('\n\n') } : null;
+    return got.length ? { id: ids(got).join(', '), why: 'founder\'s words', text: [deliveryText(got, { woken: true }), tries(() => goalFromMessages(store, chat, got))].filter(Boolean).join('\n\n') } : null;
   } };
 }
 
@@ -100,7 +104,7 @@ function teamWork(store, chat) {
     if (!got.length) return null;
     // The morning look over the plan rides on the first of these after morningAt: no background commander does it here.
     const morning = cfg.morningRun !== false && before.morning !== day && now().slice(11) >= morningAt(cfg);
-    store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].teamWake = { day, n: n + 1, lastMs: Date.now(), morning: morning ? day : before.morning }; });
+    tries(() => store.update('chats', (chats) => { if (chats[chat.id]) chats[chat.id].teamWake = { day, n: n + 1, lastMs: Date.now(), morning: morning ? day : before.morning }; }));
     return { id: ids(got).join(', '), why: 'the team', text: teamText(got, morning) };
   } };
 }
@@ -158,11 +162,14 @@ export async function waitForYes(store, chat, { words = false, asked = false, no
   if (!wanted()) return null;
   // One waits per chat: a later stop takes over from an earlier one.
   const token = crypto.randomBytes(6).toString('hex');
-  store.update('chats', (chats) => { if (chats[chat.id]) Object.assign(chats[chat.id], { waiter: token, waiterPid: process.pid, waiterMs: Date.now() }); });
+  while (!tries(() => store.update('chats', (chats) => { if (chats[chat.id]) Object.assign(chats[chat.id], { waiter: token, waiterPid: process.pid, waiterMs: Date.now() }); return true; }))) {
+    await nap(pollMs);
+    if (!alive()) return null;
+  }
   let beat = Date.now();
   const leaves = (change) => store.update('chats', (chats) => { const c = chats[chat.id]; if (c?.waiter === token) { Object.assign(c, change); delete c.waiter; delete c.waiterPid; delete c.waiterMs; if (change) delete c.said; } });
   // It is about to be woken: nobody waits any more, and it counts as at work from now on.
-  const starts = () => leaves({ state: 'working', lastMs: Date.now() });
+  const starts = () => tries(() => leaves({ state: 'working', lastMs: Date.now() }));
   for (;;) {
     const now_ = store.read('chats')[chat.id];
     if (!alive() || now_?.waiter !== token) return null;
@@ -171,17 +178,17 @@ export async function waitForYes(store, chat, { words = false, asked = false, no
     if (look && Date.now() - from >= noteMs) { look = false; hears = !isCommander(store, chat) && note(chat.id)?.status === 'blocked'; }
     const list = store.read('approvals').filter((a) => mine(a, me()) && open(a, clock()));
     if (!list.length && !listening()) { leaves(); return null; }
-    if (Date.now() - beat > BEAT) { beat = Date.now(); store.update('chats', (chats) => { if (chats[chat.id]?.waiter === token) chats[chat.id].waiterMs = beat; }); }
+    if (Date.now() - beat > BEAT) tries(() => store.update('chats', (chats) => { beat = Date.now(); if (chats[chat.id]?.waiter === token) chats[chat.id].waiterMs = beat; }));
     const yes = list.find((a) => a.status === 'approved');
     if (yes) {
       await nap(settleMs);
       if (!alive()) return null;
-      const woken = store.update('approvals', (all) => {
+      const woken = tries(() => store.update('approvals', (all) => {
         const a = all.find((x) => x.id === yes.id);
         if (!a || a.used || a.woke || a.usedItems?.length) return null;
         a.woke = true;
         return { ...a };
-      });
+      }));
       if (woken) {
         store.log({ agent: 'war-room', event: 'woke_chat', id: woken.id, text: chat.title || chat.name || chat.id });
         starts();
@@ -196,7 +203,7 @@ export async function waitForYes(store, chat, { words = false, asked = false, no
       const rec = store.read('chats')[chat.id];
       if (!alive() || rec?.state === 'ended') return null;
       if (rec?.waiter !== token || busy(rec)) continue;
-      const got = due()?.take();
+      const got = tries(() => due()?.take());
       if (got) {
         store.log({ agent: 'war-room', event: 'woke_chat', id: got.id, text: `${got.why} · ${chat.title || chat.name || chat.id}` });
         starts();

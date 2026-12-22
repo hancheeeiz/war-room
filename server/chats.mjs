@@ -10,6 +10,7 @@ import { Store, findRoot, now, userDir } from './store.mjs';
 import { appChats } from './appchats.mjs';
 import { registerProject } from './brain.mjs';
 import { atLimit, readBreak } from './broke.mjs';
+import { agentSecret, saysSecret } from './tools.mjs';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -162,13 +163,18 @@ export function roomFor(input = {}, store = new Store()) {
   return room;
 }
 
+// What a chat does is read on the phone and in Telegram, so a text with something like a password in it is not shown.
+// The whole text is looked at: half a password no longer looks like one.
+export const publicLine = (t) => (t && (agentSecret(String(t)) || saysSecret(String(t))) ? '（入面有似密碼嘅嘢，冇顯示）' : t);
+
 // One plain line on what a chat is doing right now, from the tool it just called. Names and kinds only: never file
-// contents, and a shell command shows just its first words with anything that looks like a key left out.
+// contents, and of a shell command what the chat calls it, else only the program.
 export function describeTool(name, ti = {}) {
   const base = (f) => path.basename(String(f || '')) || 'a file';
   const n = String(name || '');
   if (n === 'Bash') {
-    const first = String(ti.description || ti.command || '').replace(/[\w-]{24,}/g, '…').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const said = String(ti.description || '');
+    const first = said ? publicLine(said) === said && said.replace(/[\w-]{24,}/g, '…').replace(/\s+/g, ' ').trim().slice(0, 60) : path.basename(String(ti.command || '').match(/^\s*([\w./-]{1,60})(?=\s|$)/)?.[1] || '');
     return first ? `Running: ${first}` : 'Running a command';
   }
   if (n === 'Edit' || n === 'MultiEdit') return `Editing ${base(ti.file_path)}`;
@@ -198,7 +204,7 @@ export function seeChat(store, input = {}, event) {
   const state = { start: before?.state === 'working' ? 'working' : 'idle', prompt: 'working', tool: 'working', stop: 'idle', broke: 'idle', end: 'ended' }[event] || before?.state || 'idle';
   // A tool call only keeps a working chat fresh: write at most once a minute, so busy chats do not queue on the lock.
   // The doing line changes with each tool, so a change is written after 5 seconds; the same line only once a minute.
-  const doing = event === 'tool' ? describeTool(input.tool_name, input.tool_input) : event === 'prompt' ? oneLine(input.prompt) : null;
+  const doing = event === 'tool' ? describeTool(input.tool_name, input.tool_input) : event === 'prompt' ? oneLine(publicLine(input.prompt)) : null;
   if (event === 'tool' && before && before.state === 'working' && !before.broke && (!as || as === before.as)) {
     const age = nowMs - (before.lastMs || 0);
     if (age < 5000 || (age < MIN && (!doing || doing === before.doing))) return before;

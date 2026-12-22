@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CARD_MOST, projectName, writtenCard } from './brain.mjs';
-import { address, chatList } from './chats.mjs';
+import { address, chatList, publicLine } from './chats.mjs';
 import { now } from './store.mjs';
 import { agentSecret, progress, saysSecret } from './tools.mjs';
 
@@ -13,7 +13,7 @@ const DAY = 86400e3;
 const SOON = 7; // days
 const open = (t) => t.status !== 'verified' && t.status !== 'dropped';
 
-const view = (c) => ({ id: c.id, title: c.name || c.title || `chat ${c.id.slice(0, 8)}`, doing: c.doing || null, model: c.model ? c.model.replace(/^claude-/, '').replace(/-(\d+)-(\d+).*$/, ' $1.$2') : null, now: c.now, agoMs: c.lastMs || 0, group: c.group || c.folder || null });
+const view = (c) => ({ id: c.id, title: publicLine(c.name || c.title) || `chat ${c.id.slice(0, 8)}`, doing: publicLine(c.doing) || null, model: c.model ? c.model.replace(/^claude-/, '').replace(/-(\d+)-(\d+).*$/, ' $1.$2') : null, now: c.now, agoMs: c.lastMs || 0, group: c.group || c.folder || null });
 
 // The next step of the plan, in the plan's own words: the first thing left on today's list, else the first check that
 // is still open. goals: the main one first.

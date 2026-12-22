@@ -38,6 +38,28 @@ test('a chat says what it is doing, in plain words and without secrets', () => {
   assert.match(describeTool('Bash', { command: 'curl x' }), /^Running: curl/);
   assert.ok(!describeTool('Bash', { command: 'echo abcdefghijklmnopqrstuvwxyz0123456789' }).includes('abcdefghijklmnopqrstuvwxyz'));
   assert.equal(describeTool('Grep', { pattern: 'secret' }), 'Searching the code');
+  // Of a command only the program: a password stands anywhere in the rest.
+  assert.equal(describeTool('Bash', { command: 'mysql -u root -pSunny2026 shop' }), 'Running: mysql');
+  assert.equal(describeTool('Bash', { command: '/usr/bin/curl -u me:Sunny2026 https://x.y' }), 'Running: curl');
+  assert.equal(describeTool('Bash', { command: 'PGPASSWORD="a Sunny2026 b" psql shop' }), 'Running a command');
+  assert.equal(describeTool('Bash', { command: 'mysql shop', description: 'Look at the orders' }), 'Running: Look at the orders');
+  assert.equal(describeTool('Bash', { command: 'mysql shop', description: 'Log in with password: Sunny2026' }), 'Running a command');
+});
+
+test('a password the founder typed in a chat is not shown as what that chat is doing', () => {
+  const { dir, store } = mk('Hidden');
+  const shown = () => JSON.stringify([store.read('chats')[ID1], projectView(store)]);
+  seeChat(store, { session_id: ID1, cwd: dir, prompt: '個後台密碼係 Sunny2026! 幫我登入睇下' }, 'prompt');
+  assert.ok(!shown().includes('Sunny'));
+  assert.match(store.read('chats')[ID1].doing, /冇顯示/);
+  // Cut in the middle of it, it would no longer look like one.
+  seeChat(store, { session_id: ID1, cwd: dir, prompt: `${'幫我睇下個後台，'.repeat(10)}密碼係 Sunny2026!` }, 'prompt');
+  assert.ok(!shown().includes('Sun'));
+  seeChat(store, { session_id: ID1, cwd: dir }, 'stop');
+  assert.ok(!shown().includes('Sun'));
+  // Written down by an older version.
+  store.update('chats', (l) => { Object.assign(l[ID1], { state: 'working', doing: '個後台密碼係 Sunny2026! 幫我登入', title: 'password: Sunny2026' }); });
+  assert.ok(!JSON.stringify(projectView(store)).includes('Sunny'));
 });
 
 test('the hooks keep each chat\'s doing line fresh and finish it when the turn ends', () => {

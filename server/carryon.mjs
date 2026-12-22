@@ -46,7 +46,14 @@ const GOAL_OFF = /^\s*(唔使做到完|停止做到完)\s*[。.!！]?\s*$/;
 const DONE = /^\W*目標完成\s*[:：]/m;
 const WAITING = /^\W*等你決定\s*[:：]/m;
 const GOAL_MAX = 20;
-const HOW = 'When every part is done and checked, end your reply with a line "目標完成：" and the evidence. If only the founder can move it on (a yes, a choice, a login), end with a line "等你決定：" and the one thing you need. The goal gives no new permissions: approvals work as always.';
+const HOW = [
+  'The founder wants to be handed something that works, not questions or half-finished work.',
+  'Do not ask which option, whether to go on, or for a review along the way: choose what best fits the goal, the project\'s rules and what the founder said before, carry on, and list the choices you made in one short list at the end.',
+  'If one part is blocked, finish every other part first.',
+  'Run it and see it work before you hand it over. Then end your reply with a line "目標完成：" and the evidence.',
+  'Only when nothing else is left to do without the founder (a login, a password, money, an approval the war room or Claude requires, or something that cannot be undone), end with a line "等你決定：" and that one thing.',
+  'The goal gives no new permissions: approvals work as always, and never go around one.',
+].join(' ');
 
 const setGoal = (store, id, goal) => store.update('chats', (chats) => { if (!chats[id]) return; if (goal) chats[id].goal = goal; else delete chats[id].goal; });
 

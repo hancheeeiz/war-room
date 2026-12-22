@@ -259,7 +259,10 @@ test('做到完: a chat with no task carries on until it says done and has check
   say('<cross-session-message>做到完：x</cross-session-message>');
   assert.equal(stop('ok'), '', 'words inside another chat\'s message set no goal');
 
-  assert.match(say('做到完：加搜尋功能'), /目標完成/);
+  const told = say('做到完：加搜尋功能');
+  assert.match(told, /目標完成/);
+  assert.match(told, /Do not ask which option/);
+  assert.match(told, /no new permissions/);
   assert.match(JSON.parse(stop('寫好一半')).reason, /加搜尋功能.*Carry on/s);
   assert.equal(stop('等你決定：用邊隻顏色？'), '', 'waits on the founder');
   say('藍色');

@@ -491,14 +491,18 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const { lines, reply_markup } = memoryLines(items);
     return reply(cfg, [`🧠 記住咗${named ? `（${named.name}）` : ''}${q ? `，同「${short(q, 60)}」有關` : ''}：`, ...lines, more ? `…仲有 ${more} 樣。打「記憶 」加個字搵。` : '', '撳 🗑 就唔再記住，之後可以復原。'].filter(Boolean).join('\n'), { reply_markup }, { mem: items.map((m) => [m.dir, m.id]) });
   }
+  // Under a line that says 取代: the old item comes back, and what took its place goes.
+  const undoButtons = (refs) => ({ reply_markup: { inline_keyboard: rowsOf(refs.map((_, i) => ({ text: `↩️ ${refs.length > 1 ? `${i + 1} ` : ''}用返舊嗰樣`, callback_data: `m:${i}:active` })), 2) } });
   async function pressMemory(cfg, q, msg) {
     const [, i, status] = String(q.data).split(':');
-    const refs = load().replyTo?.[msg.message_id]?.mem;
+    const { mem, undo } = load().replyTo?.[msg.message_id] || {};
+    const refs = mem || undo;
     const toast = (text) => api(cfg.token, 'answerCallbackQuery', { callback_query_id: q.id, ...(text && { text: short(text, 150) }) }).catch(() => {});
     if (!refs?.[i]) { await toast(); return reply(cfg, '呢張清單太舊。打「記憶」睇新嘅。'); }
     let line;
     try { line = changeMemory({ dir: refs[i][0], id: refs[i][1], status }); } catch (e) { await toast(); return reply(cfg, why(e)); }
     await toast(line);
+    if (!mem) return api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, text: `${msg.text || ''}\n\n${line}`.slice(0, 4000), reply_markup: undefined }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
     const { lines, reply_markup } = memoryLines(remembered({ project: '*', refs }));
     const text = [`🧠 記憶：`, ...lines, line].join('\n');
     return api(cfg.token, 'editMessageText', { chat_id: cfg.chatId, message_id: msg.message_id, text: whole(text.slice(0, 4000)), reply_markup }).catch((e) => { if (!/not modified/.test(e.message)) throw e; });
@@ -572,7 +576,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       if (wait && t - g.at < wait && !night && !g.onTime) { goalsLater.push(g); continue; }
       if (g.kind === 'file') { files.push(...g.files.map((file, i) => ({ text: i ? '' : newsText(g), file, to: { project: g.project, about: g.text }, later: true }))); continue; }
       // About a chat whose turn broke off: not when it works again by now.
-      if (String(g.key).startsWith('broke:') && !broke[g.chat]) continue;
+      if (g.kind === 'line' && g.dir && !broke[g.chat] && !String(g.key).startsWith('stalled:')) continue;
       // A task that failed too often stands in "waiting" too: one message for both, or none once it is answered.
       const task = stuck.get(g.key);
       if (!task && String(g.key).startsWith('stuck:')) continue;
@@ -581,6 +585,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
       const line = { text: newsText(g), needs: asks || g.needs === true };
       if (g.project) line.to = of(g.project, line.text);
       if (task) Object.assign(line, { to: { key: task }, extra: { reply_markup: { inline_keyboard: [[{ text: '✍️ 自己答', callback_data: `w:${task}:own` }]] } } });
+      if (g.undo) Object.assign(line, { to: { ...line.to, undo: [g.undo] }, extra: { ...undoButtons([g.undo]), disable_notification: true } });
       if (g.kind === 'line' && g.chat && g.dir) {
         // About one chat: the answer goes to that chat.
         const key = hashOf(`${g.dir}|${g.chat}`);
@@ -671,7 +676,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     // Ahead of the thread: it went back to an older copy of itself (see shared.mjs), and its numbers with it.
     if (told === undefined || (all.length && told > top)) return void write(stateFile(), { ...load(), told: top });
     const fresh = all.filter((x) => x.kind === 'reply' && x.id > told);
-    if (fresh.length) write(stateFile(), queued({ ...load(), told: fresh.at(-1).id }, fresh.map((e) => `【${e.project}】${e.text}`).map((text, i) => ({ text, to: of(fresh[i].project, text) }))));
+    if (fresh.length) write(stateFile(), queued({ ...load(), told: fresh.at(-1).id }, fresh.map((e) => `【${e.project}】${e.text}`).map((text, i) => ({ text, to: { ...of(fresh[i].project, text), ...(fresh[i].undo && { undo: fresh[i].undo }) }, ...(fresh[i].undo && { extra: undoButtons(fresh[i].undo) }) }))));
   }
 
   // Turning everything down is always safe: nothing runs because of it. One button, so it is never by accident.

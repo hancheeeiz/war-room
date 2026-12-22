@@ -1,6 +1,6 @@
 // War room tools. The MCP server and the CLI both call these, so every agent sees the same rules.
 import { CARD_MOST, FROM_FOUNDER, RULE_MOST, addBrainRule, brainBrief, brainRules, logUsage, projectName, rememberEverywhere, saidByFounder, sharedMemory, writeCard } from './brain.mjs';
-import { TICKED, allMemory, bringBack, covers, isRule, locate, newestFirst, projectNames, ruleInForce, rulePayload, rulesInForce, search, setMemory, tidy, twins, wayFor, wayNote } from './memory.mjs';
+import { TICKED, allMemory, bringBack, covers, founderWord, giveWay, giveWayElsewhere, isRule, locate, newestFirst, projectNames, ruleInForce, rulePayload, rulesInForce, search, setMemory, tidy, twins, wayFor, wayNote } from './memory.mjs';
 import { WAY_MOST, aboutAYes, approvedWay, roomForWay, wayAsk } from './ways.mjs';
 import path from 'node:path';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
@@ -119,13 +119,35 @@ function tickOff(store, a) {
   return { done: true, item: setMemory(place.where, m.id, 'done', { by: a.agent, how: a.text.slice(0, 300), also }) };
 }
 
+// What the page and Telegram do in the founder's name (hub.mjs). A chat can write any name in a tool call, so that alone
+// says nothing about who is asking.
+let byFounder = false;
+export const asFounder = (fn) => { byFounder = true; try { return fn(); } finally { byFounder = false; } };
+
+// What the founder said or wants was changed by a chat: they hear it once, without a sound, and can take it back.
+function tellReplaced(store, dir, old, item, a) {
+  const theirs = founderWord(old) || (['pref', 'decision'].includes(old.kind) && old.source !== a.agent);
+  if (byFounder || !theirs) return;
+  const project = projectName(store);
+  const who = a.agent === store.config().commander ? '大佬' : `「${clip(a.agent, 40)}」`;
+  const words = (m) => `「${clip(m.text.replace(/\s+/g, ' '), 120)}」`;
+  try { tell(`✏️ 【${project}】${who}改咗記住嘅嘢${dir === 'brain' ? '（所有項目）' : ''}。\n以前：${words(old)}\n而家：${words(item)}\n唔啱就復原（手機頁：「項目」入面「記住咗啲乜」）。`, { project, key: `replaced:${dir}:${old.id}:${item.id}`, undo: [dir, old.id] }); } catch {}
+}
+
 // Older items in force that seem to be about the same thing, and what to do about them.
 function clash(list, a) {
   const conflicts = list.filter((m) => m.status === 'active' && ![...LOG_KINDS, 'question'].includes(m.kind) && sameTopic(m.text, a.text)).map(({ sig, ...m }) => m);
+  // From a project, what holds for all of them is not that project's to change.
+  const general = a.everywhere ? [] : conflicts.filter((m) => m.from === 'all projects');
+  const own = general.length < conflicts.length;
   return conflicts.length ? {
     stored: false,
-    next: 'If the founder just said this, call again with replaces (for an id that starts with b: everywhere: true as well), or with keepBoth: true when both hold. Ask them only if you cannot tell.',
-    askFounder: `You said: "${a.text}". Earlier: ${conflicts.map((c) => `[${c.id}] ${c.date}: "${c.text}"`).join('; ')}. Replace the earlier one, or keep both?`,
+    next: [
+      own && `If the founder just said this, call again with replaces${a.everywhere ? ' (and everywhere: true)' : ''}, or with keepBoth: true when both hold.`,
+      general.length && `${own ? '' : 'If the founder just said this: '}${general.map((m) => m.id).join(', ')} hold${general.length > 1 ? '' : 's'} for ALL their projects. When this is only about this project, call again with keepBoth: true (here it goes before the general one). Only when they changed it for all projects: replaces with everywhere: true.`,
+      'Ask them only if you cannot tell.',
+    ].filter(Boolean).join(' '),
+    askFounder: `You said: "${a.text}". Earlier: ${conflicts.map((c) => `[${c.id}]${general.includes(c) ? ' (for all projects)' : ''} ${c.date}: "${c.text}"`).join('; ')}. ${own ? 'Replace the earlier one, or keep both?' : 'Is this only for this project, or for all of them?'}`,
     conflicts,
   } : null;
 }
@@ -230,7 +252,7 @@ export function resolveApproval(store, { id, yes, by = 'founder', note, items })
     return ap;
   });
   if (ap.type === 'rule' && !ap.way) {
-    store.update('memory', (memory) => {
+    const gone = store.update('memory', (memory) => {
       const m = memory.find((x) => x.id === ap.memoryId);
       if (!m) return;
       if (yes) {
@@ -238,9 +260,10 @@ export function resolveApproval(store, { id, yes, by = 'founder', note, items })
         else Object.assign(m, { status: 'active', confirmedBy: 'founder', sig: sign(rulePayload({ ...m, status: 'active' })) });
         // Only what the request showed them (ap.replaces) goes out of force.
         const old = ap.replaces && memory.find((x) => x.id === ap.replaces && x.status === 'active');
-        if (old) Object.assign(old, { status: 'replaced', replacedBy: general?.id || m.id });
+        if (old) { giveWay(memory, old, general?.id || m.id, by); return { ...old }; }
       } else m.status = 'rejected';
     });
+    if (gone) giveWayElsewhere(store, gone);
   }
   return ap;
 }
@@ -423,6 +446,8 @@ const asRelated = ({ id, kind, date, text, from }) => ({ id, kind, date, text, .
 const BRIEF_MAX = 9000;
 const BRAIN_ROOM = 2500;
 const DECIDED_ROOM = 1500;
+const DECIDED_LEAST = 450;
+const NOW_ROOM = 2000; // the most that is kept for what the commander needs today
 const clip = (text, max) => { const t = String(text ?? ''); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 const cost = (text) => (text ? text.length + 1 : 0);
 
@@ -457,28 +482,36 @@ export function brief(store, agent) {
   const me = team.find((m) => m.name === agent);
   if (me) own.push('', `## Your role: ${clip(me.role, 200)}`, me.does ? `You are on the founder's team to: ${clip(me.does, 400)}` : '');
   const mine = tasks.filter((t) => t.agent === agent && ['claimed', 'open', 'rejected'].includes(t.status));
-  if (mine.length) {
-    const whole = '\n… (the rest: get_task_packet)';
-    const short = (t, max) => { const p = packetText(t, goals, known, tasks, 400); return p.length > max ? p.slice(0, max - whole.length) + whole : p; };
-    const first = short(mine[0], 2600);
-    own.push('', '## Your task', first, ...mine.slice(1, 2).map((t) => short(t, 3600 - first.length)));
-  } else if (agent !== cfg.commander) {
-    own.push('', 'No task for you yet. Call get_task_packet, or wait for the commander.');
-  }
   const realChats = chatList(store);
   const isChat = realChats.some((c) => address(c) === agent);
-  if (agent && agent !== cfg.commander && !isChat && !me && !['founder'].includes(agent)) own.push('', `You ("${agent}") are not on the team, so the war room cannot hand you work or start you. Tell the commander (post_message) which role you play; it hires you, then gives you tasks.`);
   const allInbox = messages.filter((m) => m.open && (m.to === agent || m.to === 'all'));
   const inbox = allInbox.slice(-5);
-  if (inbox.length) own.push('', `## Messages for you (${allInbox.length} open${allInbox.length > 5 ? '; newest 5 shown, read_messages for all' : ''})`, ...inbox.map((m) => `- #${m.id} from ${m.from} [${m.kind}]: ${m.text.slice(0, 200)}`));
+  // The chat's own part: its role, task and messages. tight: when the rules need the room.
+  const work = (tight) => {
+    const out = [...own];
+    if (mine.length) {
+      const whole = '\n… (the rest: get_task_packet)';
+      const short = (t, max) => { const p = packetText(t, goals, known, tasks, 400); return p.length > max ? p.slice(0, max - whole.length) + whole : p; };
+      const first = short(mine[0], tight ? 2000 : 2600);
+      out.push('', '## Your task', first, ...mine.slice(1, 2).map((t) => short(t, tight ? 300 : 3600 - first.length)));
+    } else if (agent !== cfg.commander) {
+      out.push('', 'No task for you yet. Call get_task_packet, or wait for the commander.');
+    }
+    if (agent && agent !== cfg.commander && !isChat && !me && !['founder'].includes(agent)) out.push('', `You ("${agent}") are not on the team, so the war room cannot hand you work or start you. Tell the commander (post_message) which role you play; it hires you, then gives you tasks.`);
+    if (inbox.length) out.push('', `## Messages for you (${allInbox.length} open${allInbox.length > 5 ? '; newest 5 shown, read_messages for all' : ''})`, ...inbox.map((m) => `- #${m.id} from ${m.from} [${m.kind}]: ${m.text.slice(0, tight ? 80 : 200)}`));
+    return out;
+  };
 
   // What the founder shares with all projects is in the brain part above it.
   const said = newestFirst(known.filter((m) => m.status === 'active' && ['decision', 'pref'].includes(m.kind) && m.from !== 'all projects'));
-  const decided = { head: ['## What the founder decided and prefers (newest first; recall finds the rest — never ask these again)'], items: said.map((m) => `- [${m.id}] ${String(m.date || '').slice(0, 10)} ${m.text.replace(/\s+/g, ' ')}`), longest: 200, more: 'recall' };
+  const theirs = said.filter(founderWord);
+  const asLine = (m) => `- [${m.id}] ${String(m.date || '').slice(0, 10)} ${m.text.replace(/\s+/g, ' ')}`;
+  const decided = { head: ['## What the founder decided and prefers (newest first; recall finds the rest — never ask these again)'], items: theirs.map(asLine), longest: 200, more: 'recall' };
 
   // The rest, in the order shown. now: needs the commander today, so it gets its room first.
   const rest = [];
   const add = (head, items, more) => { if (!items || items.length) rest.push({ head, items, ...more }); };
+  add(['## What chats chose themselves (not the founder\'s words: what the founder says goes before it)'], said.filter((m) => !founderWord(m)).map((m) => `${asLine(m).slice(0, 180)} (${clip(m.source || 'a chat', 40)})`), { most: 6, more: 'recall' });
   if (agent !== cfg.commander && realChats.length) {
     const others = realChats.filter((c) => address(c) !== agent && c.now !== 'ended');
     add([`## Other chats in this war room (${others.filter((c) => c.now === 'working').length} working now)`, 'Reach one with SendMessage to its app id (local_…) when you have it, or post_message to its address: it gets the message at its next turn. Ask the commander when you are not sure who owns something.'],
@@ -494,14 +527,14 @@ export function brief(store, agent) {
     const active = goals.filter((g) => !['done', 'dropped'].includes(g.status));
     const late = active.filter((g) => ['approved', 'active'].includes(g.status) && pastDue(g));
     add(['## Goals past their own dates (the page marks them; bring them up to date)'], late.map((g) => `- ${g.id} ${clip(g.title, 120)}: last date ${pastDue(g)} has passed. Ask the founder in one line whether it still stands; then set new dates with set_plan, or propose_goal for what the chats are really working on now, and set the old one aside with decide_goal "later" (quote the founder's words).`), { longest: 500 });
-    add(['## Goals'], active.map((g) => { const p = progress(g, tasks, store.read('shelf')); return `- ${g.id} [${g.status}] ${clip(g.title, 250)} — ${p.percent}% (${p.verifiedChecks} checks verified)${p.study ? `; founder has read ${p.study.read} of ${p.study.total} learning notes` : ''}`; }));
+    add(['## Goals'], active.map((g) => { const p = progress(g, tasks, store.read('shelf')); return `- ${g.id} [${g.status}] ${clip(g.title, 250)} — ${p.percent}% (${p.verifiedChecks} checks verified)${p.study ? `; founder has read ${p.study.read} of ${p.study.total} learning notes` : ''}`; }), { now: true });
     const planned = active.filter((g) => g.milestones?.length);
     add(['## Behind schedule (tell the founder plainly, then re-plan or add help)'], planned.flatMap((g) => progress(g, tasks).milestones.filter((m) => m.overdue).map((m) => `- ${m.id} ${clip(m.title, 250)}: due ${m.due}, ${m.percent}% done`)), { now: true });
     add(['## Plans without dates (call set_plan again with a due date for every milestone)'], planned.filter((g) => g.milestones.some((m) => !m.due)).map((g) => `- ${g.id} ${g.title}`));
     add([`## Today ${today()}`], planned.filter((g) => g.daily?.[today()]?.length).flatMap((g) => [
       ...(g.dailyAuto?.[today()] ? [`(${g.id}: made by the war room from the plan; improve it with set_today if needed)`] : []),
       ...progress(g, tasks).today.map((it) => `- [${it.done ? 'x' : ' '}] ${it.at ? `${it.at} ` : ''}${clip(it.text, 250)}${it.taskId ? ` (${it.taskId})` : ''}${it.carried ? ' · carried over' : ''}`),
-    ]));
+    ]), { now: true });
     const idle = [...new Set(tasks.filter((t) => t.status === 'open' && t.agent !== cfg.commander && isReady(t, tasks)).map((t) => t.agent))]
       .filter((name) => { const r = store.read('runs').filter((x) => x.name === name).pop(); return !(r && runStatus(r) === 'running') && mayStartCli(store, name); });
     add(['## Open work with nobody on it (start_worker each, now; do not do it yourself)'], idle.map((n) => `- ${n}: ${tasks.filter((t) => t.agent === n && t.status === 'open').map((t) => t.id).join(', ')}`), { now: true });
@@ -519,7 +552,7 @@ export function brief(store, agent) {
     }));
     const learning = active.map((g) => [g, learningDue(store, g)]).filter(([g, due]) => due.length && ['approved', 'active'].includes(g.status));
     add(['## Learning notes still to write (one short note each, then shelve it with goalId and topic)'], learning.map(([g, due]) => `- ${g.id}: ${due.join('; ')}`));
-    if (team.length) add(['## Your team (route each piece of work to the right role; hire adds one)'], team.map((m) => `- ${m.name}: ${m.role}${m.does ? ` — ${m.does}` : ''} (${m.use || 'claude'}${m.model ? ` ${m.model}` : ''})`));
+    if (team.length) add(['## Your team (route each piece of work to the right role; hire adds one)'], team.map((m) => `- ${m.name}: ${m.role}${m.does ? ` — ${m.does}` : ''} (${m.use || 'claude'}${m.model ? ` ${m.model}` : ''})`), { now: true });
     else add(['## Your team', 'No team yet. Hire the roles this goal needs with the hire tool (e.g. designer, backend, reviewer), then hand each its work.']);
     add([`## Stuck: decide (nothing restarts these by itself; the founder was asked. ${STUCK_WAITS} Then: reassign_task starts one again, to another role or after you changed what blocks it; verify_task accepts it as it is)`], tasks.filter((t) => t.status === 'stuck').map((t) => `- ${t.id} by ${t.agent}: ${clip(t.title, 120)}. Failed ${t.fails} times, last: ${clip(t.lastFail?.why || '', 200)}. ${t.answered ? `THE FOUNDER ANSWERED (${t.answered.date}): ${clip(t.answered.text.replace(/\s+/g, ' '), 300)}` : 'The founder has not answered yet.'}`), { now: true, longest: 800 });
     add(['## Reports waiting for you to verify'], toCheck(tasks).map((t) => `- ${t.id} by ${t.agent}: ${t.title}`), { now: true });
@@ -538,22 +571,35 @@ export function brief(store, agent) {
     '\nMemory and the full plan live in the war room: use recall / war_room_status, never ask the founder what memory already answers.',
   ];
 
-  // Who gets room: the rules, the task and the messages first, then what the founder said, then the rest.
-  let left = BRIEF_MAX - [title, below, own.join('\n'), ...end].reduce((n, t) => n + cost(t), 0);
-  const take = (text) => { left -= cost(text); return text; };
-  const rules = take(fit({ head: ['## Rules (built-in starter rules and rules the founder confirmed; always apply)'], items: [...starterRules(), ...rulesInForce(store)].map((r) => `- [${r.id}] ${r.text}`), longest: Infinity, more: 'they apply too, read them with: war-room rules' }, left));
-  let brain = take(brainBrief(Math.min(BRAIN_ROOM, left)).join('\n'));
-  const choices = take(said.length ? fit(decided, Math.min(DECIDED_ROOM, left)) : '');
-  // Every section first gets its heading and two lines, so a long list never pushes out the ones behind it.
+  // Who gets room: the rules, the task and the messages first, then what the founder said, then the rest. But the newest
+  // of what they decided, and what the commander needs today, keep a little of it however much there is of the others.
   const NOTE = 160;
-  left -= NOTE;
+  // Every section first gets its heading and two lines, so a long list never pushes out the ones behind it.
+  const start = (s, room) => fit({ ...s, most: Math.min(2, s.most ?? 2) }, room);
+  const need = Math.min(NOW_ROOM, rest.filter((s) => s.now).reduce((n, s) => n + cost(start(s, BRIEF_MAX)), 0));
+  const kept = need + (theirs.length ? DECIDED_LEAST : 0);
+  const line = (r) => `- [${r.id}] ${r.text}`;
+  const roomBeside = (parts) => BRIEF_MAX - NOTE - [title, below, ...parts, ...end].reduce((n, t) => n + cost(t), 0);
+  let body = work(false).join('\n');
+  const confirmed = rulesInForce(store);
+  let items = [...starterRules(), ...confirmed].map(line);
+  const fits = () => cost(items.join('\n')) + 100 <= roomBeside([body]) - kept;
+  // Too many rules: the second task and the messages give way first. What still has no room is the oldest, never a rule
+  // the founder has just made.
+  if (!fits()) body = work(true).join('\n');
+  if (!fits()) items = [...newestFirst(confirmed).map(line), ...starterRules().map((r) => clip(line(r), 140))];
+  let left = roomBeside([body]);
+  const take = (text) => { left -= cost(text); return text; };
+  const rules = take(fit({ head: ['## Rules (built-in starter rules and rules the founder confirmed; always apply)'], items, longest: Infinity, more: 'they apply too, read them with: war-room rules' }, left - kept));
+  let brain = take(brainBrief(Math.min(BRAIN_ROOM, left - kept)).join('\n'));
+  const choices = take(theirs.length ? fit(decided, Math.min(DECIDED_ROOM, left - need)) : '');
   const texts = new Map();
-  for (const s of [...rest.filter((x) => x.now), ...rest.filter((x) => !x.now)]) texts.set(s, take(fit({ ...s, most: Math.min(2, s.most ?? 2) }, left)));
+  for (const s of [...rest.filter((x) => x.now), ...rest.filter((x) => !x.now)]) texts.set(s, take(start(s, left)));
   for (const s of rest) { left += cost(texts.get(s)); texts.set(s, take(fit(s, left))); }
   const missing = rest.filter((s) => !texts.get(s)).length;
   // A long profile gets what nobody else needed.
-  if (left > 0) { left += cost(brain); brain = take(brainBrief(BRAIN_ROOM, Math.max(0, left - BRAIN_ROOM)).join('\n')); }
-  const text = [title, rules, brain, below, own.join('\n'), choices, ...rest.map((s) => texts.get(s)), missing ? `\n… (${missing} more section${missing > 1 ? 's' : ''} did not fit: call war_room_status)` : '', ...end].filter(Boolean).join('\n');
+  if (left > 0) { left += cost(brain); brain = take(brainBrief(Math.min(BRAIN_ROOM, left), Math.max(0, left - BRAIN_ROOM)).join('\n')); }
+  const text = [title, rules, brain, below, body, choices, ...rest.map((s) => texts.get(s)), missing ? `\n… (${missing} more section${missing > 1 ? 's' : ''} did not fit: call war_room_status)` : '', ...end].filter(Boolean).join('\n');
   return text.length > BRIEF_MAX ? `${text.slice(0, BRIEF_MAX - 50)}\n… (cut; call war_room_status)` : text;
 }
 
@@ -637,7 +683,11 @@ export const TOOLS = [
       if (a.everywhere && !isNewRule) {
         if (!['fact', 'pref', 'decision'].includes(a.kind)) throw new Refused('Only a fact, pref, decision or rule can be shared with every project.');
         const older = !a.replaces && !a.keepBoth && clash(sharedMemory().filter((m) => !sameText(m.text, a.text)).map((m) => ({ ...m, status: 'active' })), a);
-        return older || { stored: true, item: rememberEverywhere({ kind: a.kind, text: a.text, source: a.source || a.agent, project: store.config().project, replaces: a.replaces, tags: a.tags }) };
+        if (older) return older;
+        const old = a.replaces && sharedMemory().find((m) => m.id === a.replaces);
+        const item = rememberEverywhere({ kind: a.kind, text: a.text, source: a.source || a.agent, project: store.config().project, replaces: a.replaces, tags: a.tags });
+        if (old && old.id !== item.id) tellReplaced(store, 'brain', old, item, a);
+        return { stored: true, item };
       }
       if (LOG_KINDS.includes(a.kind) && !a.replaces) return { stored: true, item: autoRemember(store, { kind: a.kind, text: a.text, source: a.source || a.agent, tags: a.tags }) };
       if (isNewRule) {
@@ -658,20 +708,27 @@ export const TOOLS = [
         const ap = requestApproval(store, { agent: a.agent, type: 'rule', memoryId: item.id, replaces: old?.id, scope, action: `${scope ? FOR_ALL : `New ${a.kind === 'never' ? '"never again"' : ''} rule for every chat: `}${instead}${a.text}`, why: `Proposed by ${a.agent}` });
         return { stored: false, pendingFounder: ap.id, next: `Rules only take effect after the founder confirms ${ap.id} on the war-room page.` };
       }
-      return store.update('memory', (memory) => {
+      let old;
+      const out = store.update('memory', (memory) => {
         const older = !a.replaces && !a.keepBoth && clash([...memory, ...sharedMemory().map((m) => ({ ...m, status: 'active', from: 'all projects' }))], a);
         if (older) return older;
         const item = { id: nextId(memory, 'm'), kind: a.kind, text: a.text, date: now(), source: a.source || a.agent, tags: a.tags || [], status: 'active' };
         if (a.replaces) {
-          const old = toReplace(memory, a.replaces);
-          old.status = 'replaced';
-          old.replacedBy = item.id;
-          item.replaces = old.id;
+          const was = toReplace(memory, a.replaces);
+          const inUse = was.status === 'active';
+          item.replaces = was.id;
+          if (inUse) giveWay(memory, was, item.id, a.agent); else Object.assign(was, { status: 'replaced', replacedBy: item.id });
+          if (inUse) old = { ...was };
         }
         memory.push(item);
         store.log({ agent: a.agent, event: 'remember', id: item.id, kind: item.kind, text: item.text });
         return { stored: true, item };
       });
+      if (old) {
+        giveWayElsewhere(store, old);
+        tellReplaced(store, path.dirname(store.root), old, out.item, a);
+      }
+      return out;
     },
   },
   {
@@ -700,7 +757,9 @@ export const TOOLS = [
     },
     run: (store, a) => store.update('memory', (memory) => {
       if (!a.whatChanged) {
-        const known = search(allMemory(store).filter((m) => covers(m, a.question)), a.question).hits.map(({ sig, ...m }) => m);
+        // A problem, a to-do or an idea about the same thing answers nothing.
+        const settles = (m) => isRule(m) || ['decision', 'pref', 'fact'].includes(m.kind);
+        const known = search(allMemory(store).filter((m) => settles(m) && covers(m, a.question)), a.question).hits.map(({ sig, ...m }) => m);
         if (known.length) return { queued: false, reason: 'Memory already covers this. Use it; re-ask only with whatChanged.', known };
       }
       const item = { id: nextId(memory, 'm'), kind: 'question', text: `${a.question} (suggested: ${a.suggested})`, date: now(), source: a.agent, tags: [], status: 'active' };

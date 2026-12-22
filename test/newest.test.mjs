@@ -18,9 +18,11 @@ fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 const { Store, sameTopic, sign } = await import('../server/store.mjs');
 const { registerProject, rememberEverywhere, sharedMemory } = await import('../server/brain.mjs');
 const { corrects, memoryFor, memoryNote, rulesInForce } = await import('../server/memory.mjs');
-const { callTool, resolveApproval } = await import('../server/tools.mjs');
+const { goalFromPrompt } = await import('../server/carryon.mjs');
+const { brief, callTool, resolveApproval } = await import('../server/tools.mjs');
 const { seeChat } = await import('../server/chats.mjs');
 const { overview, sayTo, thread } = await import('../server/hub.mjs');
+const { goalNews } = await import('../server/night.mjs');
 const { useRunner } = await import('../server/secretary.mjs');
 
 // Each test starts with an empty user folder and projects of its own.
@@ -108,6 +110,33 @@ test('the prompt hook says it in the chat, next to the messages, and can be swit
   assert.equal(hook(s, 'the invoices page, 唔好再改'), '');
 });
 
+test('what a chat chose itself is never handed on as the founder\'s words', () => {
+  fresh();
+  const s = room('Shop');
+  talkIn(s);
+  put(s, { text: 'Invoices are sent by post.', source: 'builder' }, { text: 'Invoices are blue.' }, { text: 'founder: invoices go out on Mondays', source: 'commander' });
+  const note = memoryNote(s, CHAT, 'the invoices page');
+  const [theirs, chats] = note.split('From memory, may matter here (a chat chose or noted this, not the founder):');
+  assert.match(theirs, /^From memory, may matter here \(the founder said it before\):[\s\S]*blue[\s\S]*Mondays|Mondays[\s\S]*blue/);
+  assert.match(chats, /by post/);
+  assert.doesNotMatch(theirs, /by post/);
+  const text = brief(s, 'someone');
+  const part = (head) => text.split(head)[1].split('\n## ')[0];
+  assert.doesNotMatch(part('## What the founder decided and prefers'), /by post/);
+  assert.match(part('## What chats chose themselves'), /by post\. \(builder\)/);
+  assert.match(goalFromPrompt(s, CHAT, '做到完：invoices page'), /decision, 2026-12-01 10:00 \(chosen or noted by a chat\): Invoices are sent by post/);
+});
+
+test('only what settles a question keeps it from the founder', () => {
+  fresh();
+  const s = room('Shop');
+  const question = 'Should the export button use the violet colour?';
+  put(s, { kind: 'problem', text: 'The export button violet colour looks wrong' }, { kind: 'todo', text: 'Try the violet colour for the export button' }, { kind: 'idea', text: 'export button in violet colour' });
+  assert.equal(tool(s, 'ask_founder', { question, suggested: 'yes' }).json.queued, true);
+  put(s, { text: 'The export button is violet, the colour of the logo' });
+  assert.equal(tool(s, 'ask_founder', { question, suggested: 'yes' }).json.queued, false);
+});
+
 test('a contradiction in Chinese is seen, and the newest word wins without asking', () => {
   assert.equal(sameTopic('要用藍色唔好用紅色', '要用紅色唔好用藍色'), true);
   assert.equal(sameTopic('夜晚唔好自動上線', '首頁標題要大啲'), false);
@@ -129,7 +158,15 @@ test('what all projects share is compared too, from a project and for all of the
   const s = room('Shop');
   tool(s, 'remember', { kind: 'pref', text: '所有版面都要用深色背景', everywhere: true });
   const light = { kind: 'pref', text: '所有版面都要用淺色背景' };
-  assert.deepEqual(tool(s, 'remember', light).json.conflicts.map((m) => [m.id, m.from]), [['b1', 'all projects']]);
+  const { json: general } = tool(s, 'remember', light);
+  assert.deepEqual(general.conflicts.map((m) => [m.id, m.from]), [['b1', 'all projects']]);
+  // One project's wish is not to change what holds for all of them.
+  assert.match(general.next, /b1 holds for ALL their projects\. When this is only about this project, call again with keepBoth: true.*Only when they changed it for all projects: replaces with everywhere: true/);
+  assert.doesNotMatch(general.next, /call again with replaces/);
+  assert.match(general.askFounder, /\[b1\] \(for all projects\).*only for this project, or for all/);
+  put(s, { id: 'm1', kind: 'pref', text: '所有版面都要用深色背景' });
+  assert.match(tool(s, 'remember', light).json.next, /call again with replaces, or.*b1 holds for ALL/);
+  s.update('memory', (all) => { all.length = 0; });
   assert.equal(tool(s, 'remember', { ...light, everywhere: true }).json.stored, false);
   assert.equal(sharedMemory().length, 1);
   assert.equal(tool(s, 'remember', { ...light, everywhere: true, replaces: 'b1' }).json.stored, true);
@@ -200,6 +237,8 @@ test('they change their mind from the phone: the old item goes out of force, and
   assert.match(line, /🧠 【Shop】記住咗：「Shop 個 logo 改做藍色」（取代：「The logo is violet\.」）/);
   assert.equal(item(s, 'm1').status, 'replaced');
   assert.equal(item(s, 'm5').replaces, 'm1');
+  assert.deepEqual(thread().findLast((e) => e.kind === 'reply').undo, [[path.dirname(s.root), 'm1']]);
+  assert.deepEqual(goalNews(), [], 'they said it themselves: not told as news');
   // A number that was made up, a rule, something out of force, an idea, a shared one: stored, and nothing is retired.
   for (const id of ['m99', 'm2', 'm3', 'm4', 'b1', 'x', 7]) {
     const { line: said } = await change(id);

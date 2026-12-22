@@ -7,7 +7,7 @@ import path from 'node:path';
 import { runStatus } from './agents.mjs';
 import { FLOOR, projectName } from './brain.mjs';
 import { busy, chatReach, liveChat, namesOf, notTyped, workName } from './chats.mjs';
-import { allMemory, newestFirst, rulesInForce, search, wayFor, wayNote } from './memory.mjs';
+import { allMemory, founderWord, newestFirst, rulesInForce, search, wayFor, wayNote } from './memory.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
 import { dutyOf, isReady } from './relay.mjs';
 import { now } from './store.mjs';
@@ -127,7 +127,7 @@ const CHECKER = 'If you changed files (not only notes), then have somebody who d
 const HOW = [
   'The founder wants to be handed something that works, not questions or half-finished work.',
   'Do not ask which option, whether to go on, or for a review along the way. Decide the way the founder would, in this order: (1) what they said in this chat; (2) the war room\'s memory: before each real choice use recall, more than once and with English words too, since most of it is written in English (kinds decision, pref, rule and never); the newest decision wins; (3) nothing recorded: what they chose, approved or turned down in similar cases before. The safest or quickest option is not the answer just because it is safe or quick.',
-  'At the end list the choices that mattered, each with what it follows (a memory id, or their words), and mark the ones you had to guess. When the founder corrects one, save it with remember (kind pref), so it is known next time.',
+  'At the end list the choices that mattered, each with what it follows (a memory id, or their words), and mark the ones you had to guess. When the founder corrects one, save it with remember (kind pref, source "founder in chat"), so it is known next time.',
   'If one part is blocked, finish every other part first.',
   'Done means tested. After your last change run the project\'s own checks (tests, type check, build, whatever it has) and use the thing itself the way the founder would. If anything fails, including something your own fix broke, find the cause, fix it and run everything again, round after round, until it all passes. Never delete, skip or loosen a test to make it pass. A failure that was there before you started and has nothing to do with the goal: say so, with proof.',
   CHECKER,
@@ -223,8 +223,8 @@ function known(store, words, room = NOTE_ROOM - HOW.length) {
   const fits = wayFor(words);
   const way = fits && wayNote(fits).length < left ? `\n\n${wayNote(fits)}` : '';
   left -= way.length;
-  const lines = list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}: ${m.text.slice(0, 200)}`).filter((l) => (left -= l.length + 1) >= 0);
-  return way + (lines.length ? `\n\nFrom memory (what the founder said or chose before; a part of it, recall has the rest):\n${lines.join('\n')}` : '');
+  const lines = list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}${founderWord(m) ? '' : ' (chosen or noted by a chat)'}: ${m.text.slice(0, 200)}`).filter((l) => (left -= l.length + 1) >= 0);
+  return way + (lines.length ? `\n\nFrom memory (what the founder said or chose before, unless it says a chat did; a part of it, recall has the rest):\n${lines.join('\n')}` : '');
 }
 
 // The founder's message, as the chat receives it. Returns a note for the chat, or null.

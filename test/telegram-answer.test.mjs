@@ -91,6 +91,29 @@ async function phone(t, deps = {}) {
   return p;
 }
 
+test('what took the place of the founder\'s words can be taken back with one button', async (t) => {
+  const { dir, store } = room('Undo');
+  const { changeMemory, thread } = await import('../server/hub.mjs');
+  const { addToThread } = await import('../server/talk.mjs');
+  const p = await phone(t, { changeMemory, news: thread });
+  const said = (text) => tool(store, 'remember', { agent: 'x', kind: 'pref', text, source: 'founder in chat', keepBoth: true }).item.id;
+  const inForce = () => store.read('memory').filter((m) => m.status === 'active').map((m) => m.text);
+  const id = said('Buttons are blue');
+  tool(store, 'remember', { agent: 'x', kind: 'pref', text: 'Buttons are red', replaces: id });
+  await p.round();
+  const line = p.find('改咗記住嘅嘢');
+  await p.tap(line, '用返舊嗰樣');
+  assert.deepEqual(inForce(), ['Buttons are blue']);
+  assert.match(line.text, /以前：「Buttons are blue」[\s\S]*↩️ 復原咗/);
+  assert.equal(line.markup, undefined);
+  // The same under the secretary's answer.
+  tool(store, 'remember', { agent: 'x', kind: 'pref', text: 'Buttons are green', replaces: id });
+  addToThread({ from: 'it', kind: 'reply', project: 'Undo', text: '🧠 記住咗（取代：「Buttons are blue」）', undo: [[dir, id]] });
+  await p.round();
+  await p.tap(p.find('（取代：'), '用返舊嗰樣');
+  assert.deepEqual(inForce(), ['Buttons are blue']);
+});
+
 test('two chats asking the same thing: a reply reaches the one it is written to, and nobody else', async (t) => {
   const { dir, store } = room('Two');
   // The list of the app's chats is kept for some seconds.
@@ -413,6 +436,11 @@ test('a turn that broke off is not told as finished', async (t) => {
   const n = p.messages.length;
   await p.round();
   assert.equal(p.messages.length, n);
+  // One that waits for others that do nothing (stalled in rounds.mjs) is not broken: that line does go out.
+  tell('⏳ 【Brk】「Told」等緊其他 chat', { project: 'Brk', needs: true, chat: A, dir: '/b', key: 'stalled:x', at });
+  await p.round();
+  await p.tap(p.find('⏳ 【Brk】'), '繼續');
+  assert.equal(answers.length, 2);
 });
 
 test('a reply to anything a project wrote goes to that project, and a command stays a command', async (t) => {

@@ -12,12 +12,12 @@ process.on('exit', () => { try { fs.rmSync(base, { recursive: true, force: true 
 process.env.WAR_ROOM_HOME = path.join(base, 'home');
 process.env.WAR_ROOM_NO_PUSH = '1';
 
-const { Store } = await import('../server/store.mjs');
+const { Store, sign } = await import('../server/store.mjs');
 const { FROM_FOUNDER, addBrainRule, brainRules, profile, registerProject, rememberEverywhere, sharedMemory } = await import('../server/brain.mjs');
 const { allMemory, rulesInForce, setMemory, tidy } = await import('../server/memory.mjs');
 const { readShared, updateShared } = await import('../server/shared.mjs');
 const { goalNews } = await import('../server/night.mjs');
-const { autoRemember, brief, callTool, dailyCheck, founderRule } = await import('../server/tools.mjs');
+const { autoRemember, brief, callTool, dailyCheck, founderRule, resolveApproval } = await import('../server/tools.mjs');
 const { aboutMe, changeMemory, overview, decide, remembered, startHub, thread } = await import('../server/hub.mjs');
 const { memoryLines } = await import('../server/sort.mjs');
 const { snapshot } = await import('../server/secretary.mjs');
@@ -75,6 +75,61 @@ test('taken out: it leaves the brief, recall and the snapshot at once, in every 
   assert.deepEqual(seenIn(a.store, 'turquoise'), ['brief', 'recall', 'history', 'snapshot']);
   assert.deepEqual([...a.store.read('memory'), ...b.store.read('memory')].map((m) => m.status), ['active', 'active', 'active', 'active']);
   assert.equal(remembered({ project: 'Shop' }).removed.length, 0);
+});
+
+test('a chat puts its own note in place of the founder\'s: they are told once, see it, and can take it back', () => {
+  fresh();
+  const { dir, store } = room('Shop');
+  const lines = () => goalNews().filter((x) => x.kind === 'line');
+  const blue = said(store, 'pref', 'Buttons are blue');
+  put(store, { id: 'm2', kind: 'decision', text: 'Use sqlite', source: 'builder', date: '2026-12-01 10:00' }, { id: 'm3', kind: 'fact', text: 'Port 80', source: 'builder', date: '2026-12-01 10:00' });
+  tool(store, 'remember', { agent: 'builder', kind: 'decision', text: 'Use postgres', replaces: 'm2' });
+  tool(store, 'remember', { agent: 'other', kind: 'fact', text: 'Port 81', replaces: 'm3' });
+  assert.equal(lines().length, 0, 'its own choice, or a plain note: nothing to hear');
+  // The name a chat gives itself changes nothing.
+  const red = tool(store, 'remember', { agent: 'founder', source: FROM_FOUNDER, kind: 'pref', text: 'Buttons are red', replaces: blue.id }).item;
+  assert.equal(lines().length, 1);
+  assert.match(lines()[0].text, /^✏️ 【Shop】「founder」改咗記住嘅嘢。\n以前：「Buttons are blue」\n而家：「Buttons are red」\n/);
+  assert.deepEqual([lines()[0].undo, lines()[0].needs], [[dir, blue.id], false]);
+  const gone = () => remembered({ project: 'Shop' }).removed.map((m) => [m.text, m.removed, m.back]);
+  assert.deepEqual(gone().find(([text]) => text === 'Buttons are blue'), ['Buttons are blue', '俾新嘅取代咗', true]);
+  assert.equal(changeMemory({ dir, id: blue.id, status: 'active' }), '↩️ 復原咗：「Buttons are blue」，唔再用：「Buttons are red」');
+  const now = () => store.read('memory').filter((m) => m.kind === 'pref' && m.status === 'active').map((m) => m.text);
+  assert.deepEqual(now(), ['Buttons are blue']);
+  assert.deepEqual(gone()[0], ['Buttons are red', '俾新嘅取代咗', true]);
+  changeMemory({ dir, id: red.id, status: 'active' });
+  assert.deepEqual(now(), ['Buttons are red'], 'and that can be taken back too');
+  // Two steps on: the newest one is what goes.
+  tool(store, 'remember', { agent: 'x', kind: 'pref', text: 'Buttons are green', replaces: red.id });
+  changeMemory({ dir, id: blue.id, status: 'active' });
+  assert.deepEqual(now(), ['Buttons are blue'], 'red took the place of blue, green that of red');
+
+  rememberEverywhere({ kind: 'pref', text: 'Long answers', source: 'founder in chat' });
+  tool(store, 'remember', { agent: 'commander', kind: 'pref', text: 'Short answers', everywhere: true, replaces: 'b1' });
+  assert.match(lines().at(-1).text, /大佬改咗記住嘅嘢（所有項目）。\n以前：「Long answers」/);
+  changeMemory({ dir: 'brain', id: 'b1', status: 'active' });
+  assert.deepEqual(sharedMemory().map((m) => m.text), ['Long answers']);
+});
+
+test('replaced in one folder of a project: the old word goes out of force in the other too, and comes back in both', () => {
+  fresh();
+  const a = room('Shop', 'new/shop');
+  const b = room('Shop', 'old/shop');
+  const old = { id: 'm1', kind: 'pref', text: 'Buttons are blue', source: FROM_FOUNDER, date: '2026-12-01 10:00' };
+  const signed = { id: 'm2', kind: 'rule', text: 'Ship on Fridays.', date: '2026-12-01 10:00', sig: sign('rule|m2|rule|Ship on Fridays.') };
+  for (const { store } of [a, b]) put(store, structuredClone(old), structuredClone(signed));
+  tool(a.store, 'remember', { agent: 'x', kind: 'pref', text: 'Buttons are red', replaces: 'm1' });
+  const ap = tool(a.store, 'remember', { agent: 'x', kind: 'rule', text: 'Ship on Mondays.', replaces: 'm2' }).pendingFounder;
+  resolveApproval(a.store, { id: ap, yes: true });
+  for (const { store } of [a, b]) {
+    assert.deepEqual(allMemory(store).filter((m) => m.kind === 'pref').map((m) => m.text), ['Buttons are red']);
+    assert.deepEqual(rulesInForce(store).map((m) => m.text), ['Ship on Mondays.']);
+  }
+  changeMemory({ dir: a.dir, id: 'm1', status: 'active' });
+  for (const { store } of [a, b]) assert.deepEqual(allMemory(store).filter((m) => m.kind === 'pref').map((m) => m.text), ['Buttons are blue']);
+  assert.deepEqual([a, b].map(({ store }) => store.read('memory')[0].status), ['active', 'active']);
+  // A replaced rule was the founder's own yes: it comes back by making it again, not with a button.
+  assert.throws(() => changeMemory({ dir: a.dir, id: 'm2', status: 'active' }), /冇改到/);
 });
 
 test('only what was in force can go, and only what went comes back', () => {

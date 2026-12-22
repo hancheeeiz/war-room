@@ -18,7 +18,7 @@ import { goalNews, newsText } from './night.mjs';
 import { readShared, updateShared } from './shared.mjs';
 import { plainSize } from './deletes.mjs';
 import { pushFounder } from './push.mjs';
-import { APPROVAL_WAIT_HOURS, SECRET, askLine, callTool, expireApprovals, founderRule, founderSays, resolveApproval, saysSecret } from './tools.mjs';
+import { APPROVAL_WAIT_HOURS, SECRET, asFounder, askLine, callTool, expireApprovals, founderRule, founderSays, resolveApproval, saysSecret } from './tools.mjs';
 import { resumeAfterApproval } from './agents.mjs';
 import { summary } from './widget.mjs';
 import { PAGE } from './hubpage.mjs';
@@ -280,11 +280,11 @@ function memoryPlaces(project) {
   return own;
 }
 // An item as the founder reads it. removed: what became of it, when it was taken out.
-const GONE_NAME = { forgotten: '唔要咗', done: '做完咗', off: '停咗' };
+const GONE_NAME = { forgotten: '唔要咗', done: '做完咗', off: '停咗', replaced: '俾新嘅取代咗' };
 const forFounder = (m) => m && {
   dir: m.dir, id: m.id, project: m.project, kind: KIND_NAME[m.kind], ticks: m.kind === 'todo' && m.status === 'active', text: SECRET.test(m.text) ? '（入面有似密碼嘅嘢，冇顯示）' : m.text,
   date: String(m.date || '').slice(0, 10), who: isRule(m) || saidByFounder(m) ? '你講' : String(m.source || '').slice(0, 40), times: m.times || 1, ...(m.archived && { old: true }),
-  ...(m.status !== 'active' && { removed: GONE_NAME[m.status] || '已經唔用', ...(m.how && !SECRET.test(m.how) && { how: m.how }), back: !!GONE_NAME[m.status] }),
+  ...(m.status !== 'active' && { removed: GONE_NAME[m.status] || '已經唔用', ...(m.how && !SECRET.test(m.how) && { how: m.how }), back: !!GONE_NAME[m.status] && (m.status !== 'replaced' || (!!m.changedMs && !isRule(m))) }),
 };
 // refs: [[dir, id], …] asks for these items, whatever became of them.
 export function remembered({ project = '', q = '', most = 20, refs } = {}) {
@@ -301,7 +301,7 @@ export function changeMemory({ dir, id, status }) {
   const also = p ? memoryPlaces(projectName(where)).filter((x) => x.dir !== dir).map((x) => x.where) : [];
   const m = setMemory(where, String(id), status, { also });
   const words = SECRET.test(m.text) ? '' : `：「${short(m.text)}」`;
-  if (status === 'active') return `↩️ 復原咗${words}`;
+  if (status === 'active') return `↩️ 復原咗${words}${m.instead && !SECRET.test(m.instead) ? `，唔再用：「${short(m.instead)}」` : ''}`;
   if (status === 'done') return `✅ 做完咗${words}`;
   if (m.kind === 'way') return `🗑 停咗呢個做法：「${short(m.title)}」。之後冇 chat 會再見到。`;
   return isRule(m) ? `🗑 停咗呢條規矩${words}。之後開嘅 chat 唔會再收到。` : `🗑 唔要咗${words}`;
@@ -377,8 +377,10 @@ function handOver(room, words, { whole = words, unsure = false, said = '', files
 const short = (t, n = 60) => { const one = String(t).replace(/\s+/g, ' ').trim(); return one.length > n ? `${one.slice(0, n)}…` : one; };
 const HIDDEN = '（回覆入面有似密碼嘅嘢，冇顯示）';
 
-// Does what the pieces ask, and says so line by line. Returns { lines, links, names }.
+// Does what the pieces ask, and says so line by line. Returns { lines, links, names, undo }: undo is what was taken out of
+// memory for something newer, as [folder, id].
 function carryOut(parts, whole, { files = [], re } = {}) {
+  const undo = [];
   const lines = [];
   const links = [];
   const names = new Set();
@@ -394,8 +396,9 @@ function carryOut(parts, whole, { files = [], re } = {}) {
     const store = storeOf(p.project.home || homeOf(p.project));
     if (p.replaces) bringBack(store, p.replaces); // it may have been in the archive
     const old = kind === 'pref' && older(p, store.read('memory'));
-    const out = callTool(store, 'remember', { agent: 'founder', kind, text: p.words, source: FROM_FOUNDER, ...(old ? { replaces: old.id } : { keepBoth: true }) });
+    const out = asFounder(() => callTool(store, 'remember', { agent: 'founder', kind, text: p.words, source: FROM_FOUNDER, ...(old ? { replaces: old.id } : { keepBoth: true }) }));
     if (out.error) throw new Error(out.error);
+    if (old) undo.push([path.dirname(store.root), old.id]);
     return instead(old);
   };
   const send = (room, words, how) => { const { note, link } = handOver(room, words.join('\n'), { ...how, files, re }); links.push(link); lines.push(`📤 【${room.name}】${words.map((w) => `「${short(w)}」`).join('、')}\n${note}`); };
@@ -431,6 +434,7 @@ function carryOut(parts, whole, { files = [], re } = {}) {
     } else if (p.kind === 'remember' && p.everywhere) {
       const old = older(p, sharedMemory());
       rememberEverywhere({ kind: 'pref', text: p.words, source: FROM_FOUNDER, max: 4096, replaces: old?.id });
+      if (old) undo.push(['brain', old.id]);
       lines.push(`🧠 記住咗（所有項目）：「${short(p.words)}」${instead(old)}`);
     } else if (!p.project) {
       const x = keepLoose({ kind: p.kind, text: p.words, about: p.about });
@@ -442,7 +446,7 @@ function carryOut(parts, whole, { files = [], re } = {}) {
   });
   // A piece that is the whole message of several things is as uncertain as one that was not found.
   for (const { room, words, unsure: lost } of work.values()) { const unsure = lost || (mixed && words.some((w) => w.trim() === whole.trim())); safely(words.join(' ') || whole, () => send(room, words.length ? words : [whole], { whole, unsure })); }
-  return { lines, links, names: [...names] };
+  return { lines, links, names: [...names], undo };
 }
 
 // Something kept apart earlier, now that the founder said where it belongs. The words are the ones kept then.
@@ -527,7 +531,7 @@ export function sayTo(room, said, { sure = false, named = sure, files = [], re =
     const now = only?.name || (done.names.length === 1 ? done.names[0] : projectNamed(list, answer.about)?.name || done.names.at(-1));
     if (now) quietly(() => aboutProject(mine.id, now));
     const replied = SECRET.test(answer.reply) ? HIDDEN : answer.reply;
-    answered = { project: done.names.length > 1 ? 'War Room' : done.names[0] || now || here.name, text: [replied, ...done.lines].filter(Boolean).join('\n\n') };
+    answered = { project: done.names.length > 1 ? 'War Room' : done.names[0] || now || here.name, text: [replied, ...done.lines].filter(Boolean).join('\n\n'), ...(done.undo.length && { undo: done.undo }) };
     addToThread({ from: 'it', kind: 'reply', ...answered });
   }).catch((e) => {
     console.error(e.message);
@@ -612,7 +616,7 @@ export function thread() {
   quietly(takeNews);
   const list = collectReplies((dir, id) => storeOf(dir).read('messages').find((m) => m.id === id), (t) => (SECRET.test(t) ? HIDDEN : t));
   // Files that are gone by now (30 days) are left out.
-  return latest(list, 60, 20).map(({ id, at, from, kind, project, text, files }) => ({ id, at, from, kind, project, text, ...(files && { files: files.filter((f) => stillKept(f.id)).map((f) => ({ ...f, picture: isPicture(f.name) })) }) }));
+  return latest(list, 60, 20).map(({ id, at, from, kind, project, text, files, undo }) => ({ id, at, from, kind, project, text, ...(undo && { undo }), ...(files && { files: files.filter((f) => stillKept(f.id)).map((f) => ({ ...f, picture: isPicture(f.name) })) }) }));
 }
 // A picture or file for the page: only one that the thread names.
 function sendFile(res, id) {

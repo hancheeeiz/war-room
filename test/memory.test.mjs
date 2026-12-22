@@ -14,7 +14,7 @@ process.env.WAR_ROOM_APP_DIR = path.join(base, 'app');
 process.env.WAR_ROOM_NO_PUSH = '1';
 fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 
-const { Store, sign } = await import('../server/store.mjs');
+const { Store, now, sign } = await import('../server/store.mjs');
 const { FROM_FOUNDER, PROFILE_CAP, brainBrief, brainDir, registerProject, rememberEverywhere, sharedMemory } = await import('../server/brain.mjs');
 const { updateShared } = await import('../server/shared.mjs');
 const { allMemory, covers, rulesInForce, search } = await import('../server/memory.mjs');
@@ -160,6 +160,32 @@ test('even a very long task and many rules keep the brief within its size', () =
   assert.match(text, /### t1[\s\S]*### t2[\s\S]*Look here\./);
   assert.match(text, /- … \d+ more: they apply too, read them with: war-room rules/);
   assert.ok(callTool(s, 'get_task_packet', { agent: 'builder' }).text.length > 7000, 'the packet itself is whole');
+});
+
+test('however full it is: the commander sees goals, today, team and reports, the newest wish and the newest rule', () => {
+  fresh();
+  const s = room('Forge');
+  const long = 'and then some more words to make the line as long as real ones are, with a reason and an example '.repeat(2);
+  const day = now().slice(0, 10);
+  put(s, ...Array.from({ length: 200 }, (_, i) => ({ kind: 'pref', source: 'founder in chat', text: `Wish ${i + 1} ${long}` })));
+  updateShared('brain/memory.json', [], (list) => { for (let i = 1; i <= 100; i += 1) list.push({ id: `b${i}`, kind: 'pref', text: `Shared ${i} ${long}`, date: '2026-12-01 10:00', source: 'commander' }); });
+  fs.writeFileSync(path.join(brainDir(), 'profile.md'), 'I like it short. '.repeat(400));
+  s.update('goals', (all) => { all.push({ id: 'g1', title: 'Launch', status: 'active', milestones: [{ id: 'g1.m1', title: 'Build', due: '2099-01-01', checks: [{ id: 'c', text: 'x' }] }], daily: { [day]: [{ text: 'finish the header' }] } }); });
+  s.update('team', (all) => { all.push({ name: 'builder', role: 'Builder' }); });
+  s.update('tasks', (all) => { all.push({ id: 't1', title: 'Checked work', agent: 'builder', status: 'reported' }); for (const id of ['t2', 't3']) all.push({ id, title: `Task ${id}`, agent: 'builder', status: 'claimed', doneCheck: 'x '.repeat(1900) }); });
+  for (let i = 0; i < 5; i += 1) for (const to of ['builder', 'commander']) callTool(s, 'post_message', { agent: 'tester', to, kind: 'info', text: `Note ${i} ${long}` });
+  for (const rules of [0, 15, 45]) {
+    const have = s.read('memory').length;
+    put(s, ...Array.from({ length: rules }, (_, i) => signed({ id: `m${have + i + 1}`, kind: 'rule', date: `2026-12-02 10:${10 + i}`, text: `Rule ${rules}-${i + 1}: ${'keep to it '.repeat(11)}` })));
+    for (const agent of ['commander', 'builder']) {
+      const text = brief(s, agent);
+      assert.ok(text.length <= 9000);
+      assert.doesNotMatch(text, /\(cut; call/, `${agent}, ${rules} rules`);
+      assert.match(text, /decided and prefers[^\n]*\n- \[m200\]/);
+      if (rules) assert.match(text, new RegExp(`Rule ${rules}-${rules}:`), 'the newest rule');
+      if (agent === 'commander') assert.match(text, /## Goals\n- g1[\s\S]*## Today [^\n]*\n- \[ \] finish the header[\s\S]*## Your team[^\n]*\n- builder[\s\S]*## Reports waiting[^\n]*\n- t1/);
+    }
+  }
 });
 
 test('a long profile is whole when there is room for it', () => {

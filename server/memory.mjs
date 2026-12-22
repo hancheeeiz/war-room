@@ -84,6 +84,9 @@ export function rulesInForce(store) {
   return [...general, ...own.filter((m) => !general.some((g) => plain(g.text) === plain(m.text)))];
 }
 
+// Is this the founder's word, or a chat's own choice? A chat often says so only in the text ("founder: keep it free").
+export const founderWord = (m) => saidByFounder(m) || isRule(m) || /\bfounder\b|創辦人/i.test(m.text.slice(0, 80));
+
 export const newestFirst = (list) => list.map((m, i) => ({ m, i }))
   .sort((a, b) => String(b.m.date || '').localeCompare(String(a.m.date || '')) || b.i - a.i).map((x) => x.m);
 
@@ -179,10 +182,12 @@ export function memoryNote(store, chat, prompt, { hints = true } = {}) {
   const all = hints ? memoryFor(store, chat, text) : [];
   const way = all.find((m) => m.kind === 'way');
   const found = all.filter((m) => m !== way);
+  const list = (head, items) => (items.length ? `${head}\n${items.map((m) => { const l = `- [${m.id}] ${String(m.date || '').slice(0, 10)} ${m.text.replace(/\s+/g, ' ')}`; return l.length > 200 ? `${l.slice(0, 199)}…` : l; }).join('\n')}` : '');
   return [
-    found.length ? `From memory, may matter here (the founder said it before):\n${found.map((m) => { const l = `- [${m.id}] ${String(m.date || '').slice(0, 10)} ${m.text.replace(/\s+/g, ' ')}`; return l.length > 200 ? `${l.slice(0, 199)}…` : l; }).join('\n')}` : '',
+    list('From memory, may matter here (the founder said it before):', found.filter(founderWord)),
+    list('From memory, may matter here (a chat chose or noted this, not the founder):', found.filter((m) => !founderWord(m))),
     way ? wayNote(way) : '',
-    corrects(text) ? 'The founder may be correcting you. Fix it, then save what they want with remember: kind pref, their own words, tags in both languages, replaces = the item it changes.' : '',
+    corrects(text) ? 'The founder may be correcting you. Fix it, then save what they want with remember: kind pref, their own words, source "founder in chat", tags in both languages, replaces = the item it changes.' : '',
   ].filter(Boolean).join('\n\n') || null;
 }
 
@@ -197,6 +202,7 @@ export function covers(m, question) {
 // ── Taking something out, ticking it off, and back ───
 // Nothing is erased: an item only gets another status, and everything that reads memory shows the active ones.
 const GONE = ['forgotten', 'done'];
+const isGone = (m) => GONE.includes(m.status) || (m.status === 'replaced' && !!m.changedMs && !isRule(m));
 export const TICKED = ['todo', 'idea']; // what can be "done"
 // What the founder confirmed for all projects: rules and ways of working, on or off.
 const fromRules = () => [...brainRules({ all: true }), ...brainWays({ all: true })];
@@ -213,6 +219,18 @@ export function bringBack(where, id) {
   at(where).update('memory-archive', (list) => { list.splice(0, list.length, ...list.filter((m) => m?.id !== id)); });
 }
 
+// Something newer takes the place of an item: it, and the same words saved more than once, go out of force. The mark
+// (changedMs) lets the founder bring them back together. to: the id of what is newer.
+const inForce = (m) => typeof m?.text === 'string' && statusOf(m) === 'active' && (!isRule(m) || ruleInForce(m));
+export function giveWay(list, old, to, by, ms = Date.now()) {
+  for (const m of [old, ...list.filter((x) => inForce(x) && x.id !== to && sameItem(old, x))]) Object.assign(m, { status: 'replaced', replacedBy: to, changed: now(), changedBy: by, changedMs: ms });
+}
+// The same in the other folders of this project, or the old word stays in force there.
+export function giveWayElsewhere(store, old) {
+  const same = (x) => inForce(x) && sameItem(old, x);
+  for (const { store: s } of twins(store)) if (itemsOf(s).some(same)) s.update('memory', (list) => { const m = list.find(same); if (m) giveWay(list, m, idIn(path.dirname(store.root), old.replacedBy), old.changedBy, old.changedMs); });
+}
+
 function change(m, status, { by, how, ms }) {
   // A rule loses its signature when it is switched off. offSig shows that the founder once confirmed these very words,
   // so a rule somebody else wrote in the file as "forgotten" cannot be turned on.
@@ -222,6 +240,15 @@ function change(m, status, { by, how, ms }) {
   // The mark of being taken out stays after it is taken back, so a second try finds the copies that failed the first time.
   if (status !== 'active') m.changedMs = ms;
   if (status === 'done' && how) m.how = how; else delete m.how;
+  if (status === 'active') delete m.replacedBy;
+}
+// What is in force now in place of an item that gave way, also after more than one step.
+function newer(list, m) {
+  const byId = new Map(list.filter(Boolean).map((x) => [x.id, x]));
+  const seen = new Set();
+  let x = m;
+  while (x?.replacedBy && !seen.has(x.id)) { seen.add(x.id); x = byId.get(x.replacedBy); }
+  return x && x !== m && !isRule(x) && inForce(x) ? x : null;
 }
 
 // Sets an item to 'forgotten', 'done' (a to-do or an idea) or back to 'active'. where: a project's store, or 'brain'.
@@ -239,10 +266,14 @@ export function setMemory(where, id, status, { by = 'founder', how, also = [] } 
   }
   bringBack(where, id);
   const fits = (m, x) => typeof x?.text === 'string' && sameItem(m, x) && (back
-    ? GONE.includes(x.status) && x.changedMs === m.changedMs && (!isRule(x) || verify(offPayload(x), x.offSig))
-    : statusOf(x) === 'active' && (!isRule(x) || ruleInForce(x)));
+    ? isGone(x) && x.changedMs === m.changedMs && (!isRule(x) || verify(offPayload(x), x.offSig))
+    : inForce(x));
+  // Taken back after something newer had its place: that one goes, and can be taken back the same way.
+  let instead = null;
   const apply = (place, list, m, ms) => {
     const hit = list.filter((x) => fits(m, x));
+    if (back && place === where) { const x = newer(list, m); if (x) { giveWay(list, x, m.id, by); instead = { ...x }; } }
+    else if (back && instead) { const x = list.find((y) => inForce(y) && sameItem(instead, y)); if (x) giveWay(list, x, hit[0]?.id || m.id, by, instead.changedMs); }
     for (const x of hit) change(x, status, { by, how, ms });
     if (hit.length) (place === 'brain' ? logBrain : (e) => place.log(e))({ agent: by, event: `memory_${back ? 'restored' : status}`, id: hit.map((x) => x.id).join(', '), text: m.text });
   };
@@ -258,7 +289,7 @@ export function setMemory(where, id, status, { by = 'founder', how, also = [] } 
     return { ...m };
   });
   if (item.changedMs) for (const s of also) s.update('memory', (list) => apply(s, list, item, item.changedMs));
-  return item;
+  return instead ? { ...item, instead: instead.text } : item;
 }
 
 // The folder an item is in, as allMemory names it: "m3" is here, "m3@old/shop" in another folder of this project.
@@ -316,7 +347,7 @@ export function memoryList(places, { q = '', most = 20 } = {}) {
   const found = typed
     ? [...new Set([...split(active.filter((m) => m.text.toLowerCase().includes(typed)), (m) => !m.archived), ...search(active, typed, { limit: Infinity }).hits])]
     : split(active, (m) => isRule(m) || ['decision', 'pref'].includes(m.kind) || saidByFounder(m));
-  const gone = single(rows.filter((m) => [...GONE, 'off'].includes(m.status)).sort((a, b) => (b.changedMs || 0) - (a.changedMs || 0)))
+  const gone = single(rows.filter((m) => isGone(m) || m.status === 'off').sort((a, b) => (b.changedMs || 0) - (a.changedMs || 0)))
     .filter((m) => !active.some((x) => x.project === m.project && sameItem(x, m)));
   return { items: found.slice(0, most), more: Math.max(0, found.length - most), removed: gone.slice(0, 10) };
 }

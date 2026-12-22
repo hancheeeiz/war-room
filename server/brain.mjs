@@ -125,7 +125,8 @@ export function rememberEverywhere({ kind, text, source, project, replaces, tags
     const item = same || { id: nextId(list.filter(Boolean), 'b'), kind, text: said, date: now(), source, project, status: 'active' };
     if (tags.length) item.tags = [...new Set([...(item.tags || []), ...tags])];
     if (old && old !== item) {
-      Object.assign(old, { status: 'replaced', replacedBy: item.id });
+      // changedMs: the founder can bring it back (setMemory in memory.mjs).
+      Object.assign(old, { status: 'replaced', replacedBy: item.id, changed: now(), changedBy: source, changedMs: Date.now() });
       item.replaces = old.id;
     }
     // Only next to a new item, which stays: the highest number is then still in the list, and none is given twice.

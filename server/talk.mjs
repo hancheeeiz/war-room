@@ -58,6 +58,9 @@ export function pickProject(list, text, last) {
   return { project: list.find((p) => p.name === last) || list[0], words: text };
 }
 
+// Closed without a word: they hear that much. Not when they stopped it themselves.
+const closedOnly = (m, e) => (m.closedBy === 'founder' ? '' : `處理咗：「${String(m.words || e.text).replace(/\s+/g, ' ').trim().slice(0, 60)}」（冇留低說明）`);
+
 // Take in the replies that have arrived since last time. lookup(dir, msgId) gives the stored message.
 export function collectReplies(lookup, clean = (t) => t) {
   const list = readThread();
@@ -68,7 +71,7 @@ export function collectReplies(lookup, clean = (t) => t) {
       if (answered) continue;
       let m;
       try { m = lookup(dir, msgId); } catch { continue; }
-      if (m && !m.open) arrived.push({ entry: e.id, dir, msgId, text: m.reply && clean(String(m.reply).slice(0, 1500)) });
+      if (m && !m.open) arrived.push({ entry: e.id, dir, msgId, text: m.reply ? clean(String(m.reply).slice(0, 1500)) : closedOnly(m, e) });
     }
   }
   if (!arrived.length) return list;

@@ -11,6 +11,7 @@ import { APPROVAL_TTL_MIN } from './tools.mjs';
 import { runStatus } from './agents.mjs';
 import { appNote } from './appchats.mjs';
 import { BEAT, busy, chatReach, commanderChat, deliveryText, namesOf, takeMessages, teamCalls, undelivered, waits, workName } from './chats.mjs';
+import { backToGoal, goalFromMessages, waitsOn } from './carryon.mjs';
 import { lastChange, morningAt, morningSteps, sweepCutoff } from './engine.mjs';
 import { CALL, dutyOf, takeable } from './relay.mjs';
 import { now } from './store.mjs';
@@ -58,8 +59,15 @@ function founderWords(store, chat) {
   const msgs = undelivered(store, chat, { founderOnly: true }).filter((m) => m.wake).slice(0, 6);
   return !msgs.length ? null : { take: () => {
     const got = takeMessages(store, chat, ids(msgs));
-    return got.length ? { id: ids(got).join(', '), why: 'founder\'s words', text: deliveryText(got, { woken: true }) } : null;
+    return got.length ? { id: ids(got).join(', '), why: 'founder\'s words', text: [deliveryText(got, { woken: true }), goalFromMessages(store, chat, got)].filter(Boolean).join('\n\n') } : null;
   } };
+}
+
+// A 做到完 that stopped on "等其他 chat" (carryon.mjs), once nobody is at work on it any more.
+function goalWork(store, chat) {
+  const { goal } = store.read('chats')[chat.id] || {};
+  if (goal?.rest !== 'others' || store.config().carryOn === false || waitsOn(store, chat, goal)) return null;
+  return { take: () => { const back = backToGoal(store, chat); return back && { id: chat.id, why: 'its goal', text: back.text }; } };
 }
 
 // The commander: reports, problems and questions from the team, all that wait in one go. At most commanderWakesPerDay
@@ -118,17 +126,17 @@ function ownWork(store, chat) {
 const elsewhere = (store, name) => { const run = store.read('runs').filter((r) => r.name === name).pop(); return (!!run && runStatus(run) === 'running') || !!dutyOf(store, name); };
 
 // Resolves to the text that wakes the chat, or null when there is nothing (left) to wait for.
-// words: not only for a yes. The commander's chat, and one that works under a war-room name, then always listen; any
-// other when it asked the founder something (asked, or an open ask_founder question), until they type in it. When
-// neither shows it, the app's own note on the turn is looked at once, after noteMs: reading it costs too much to do more
-// often.
+// words: not only for a yes. The commander's chat, one that works under a war-room name, and one with a 做到完 it has not
+// finished then always listen; any other when it asked the founder something (asked, or an open ask_founder question),
+// until they type in it. When neither shows it, the app's own note on the turn is looked at once, after noteMs: reading
+// it costs too much to do more often.
 export async function waitForYes(store, chat, { words = false, asked = false, noteMs = 0, note = appNote, pollMs = 2000, settleMs = SETTLE, graceMs = 0, alive = () => true, clock = () => Date.now() } = {}) {
   const nap = (ms) => new Promise((r) => { setTimeout(r, ms); });
   const from = Date.now();
   const { turns } = store.read('chats')[chat.id] || {};
   let hears = words && (asked || openQuestion(store, chat));
   let look = words && !hears && noteMs > 0 && !workName(store, chat);
-  const works = () => isCommander(store, chat) || !!workName(store, chat);
+  const works = () => isCommander(store, chat) || !!workName(store, chat) || !!store.read('chats')[chat.id]?.goal;
   const listening = () => words && (hears || look || works());
   const me = () => ({ ...chat, names: namesOf(store, chat) });
   const wanted = () => listening() || store.read('approvals').some((a) => mine(a, me()) && open(a, clock()));
@@ -168,7 +176,7 @@ export async function waitForYes(store, chat, { words = false, asked = false, no
       }
     }
     // A chat that is working picks its messages up by itself when it stops.
-    const due = () => (!words ? null : founderWords(store, chat) || (isCommander(store, chat) ? teamWork(store, chat) : list.length ? null : ownWork(store, chat)));
+    const due = () => (!words ? null : founderWords(store, chat) || (isCommander(store, chat) ? teamWork(store, chat) : list.length ? null : ownWork(store, chat)) || goalWork(store, chat));
     if (!busy(now_) && due()) {
       await nap(settleMs);
       const rec = store.read('chats')[chat.id];

@@ -24,7 +24,8 @@ import { PAGE } from './hubpage.mjs';
 import { keepLoose, knownProjects, looseThoughts, placeLoose, profile, rememberEverywhere, sharedMemory } from './brain.mjs';
 import { allMemory } from './memory.mjs';
 import { FROM_FOUNDER, REPLACEABLE, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
-import { answerChat, answerQuestion, decideGoal, waitingFor } from './answers.mjs';
+import { answerChat, answerQuestion, decideGoal, stopGoal, waitingFor } from './answers.mjs';
+import { endsGoal } from './carryon.mjs';
 import { commanderReach } from './wake.mjs';
 import { projectView } from './projectview.mjs';
 
@@ -53,8 +54,8 @@ export function phoneLinks(port = HUB_PORT, token = phoneToken()) {
 
 // Every war room the brain knows, plus those kept running by the engine.
 const allProjects = () => [...new Map([...knownProjects(), ...registered()].map((p) => [p.dir, p])).values()];
-const rooms = () => allProjects().filter((p) => fs.existsSync(path.join(p.dir, '.warroom', 'config.json')));
-const storeOf = (dir) => new Store(path.join(dir, '.warroom'));
+export const rooms = () => allProjects().filter((p) => fs.existsSync(path.join(p.dir, '.warroom', 'config.json')));
+export const storeOf = (dir) => new Store(path.join(dir, '.warroom'));
 const MISSED_DAYS = 7;
 const SAID_FOR = 2 * 3600e3;
 // What each chat that stopped a short while ago said last: { chat id: text }.
@@ -168,6 +169,26 @@ export function goal({ dir, id, choice }) {
   return said;
 }
 
+// ⏹: this chat's 做到完 ends. Returns the line the founder reads.
+export function stopChat({ dir, id }) {
+  const p = rooms().find((x) => x.dir === dir);
+  if (!p) throw new Error('呢部機搵唔到呢個項目。');
+  return stopGoal(storeOf(p.dir), String(id));
+}
+
+// "唔使做到完" from the phone or the page: what they gave this project from there; only when there is none of that, also
+// what they typed in its chats. Words still on their way are handed over, but no longer carried on until done.
+function stopAll(room) {
+  const lines = [];
+  const stores = (room.dirs || [room.dir]).map(storeOf);
+  const on = stores.flatMap((store) => Object.values(store.read('chats')).filter((c) => c.goal).map((c) => ({ store, c })));
+  const phone = on.filter(({ c }) => c.goal.phone);
+  for (const { store, c } of phone.length ? phone : on) lines.push(`「${short(c.title || c.name || '一個 chat')}」：${stopGoal(store, c.id)}`);
+  const coming = stores.reduce((n, store) => n + store.update('messages', (all) => { const them = all.filter((m) => m.open && m.goal && !m.deliveredTo?.length); for (const m of them) delete m.goal; return them.length; }), 0);
+  if (coming) lines.push(`仲未送到嗰 ${coming} 句會照送，但做一轉就算。`);
+  return `【${room.name}】${lines.join('\n') || '而家冇 chat 做緊「做到完」，冇嘢要停。'}`;
+}
+
 // A project that was moved has the same open question or goal in its old folder too: it is settled there as well, or it
 // would come back as if nobody had answered.
 function inCopies(dir, file, id) {
@@ -211,7 +232,8 @@ function handOver(room, words, { whole = words, unsure = false, said = '' } = {}
     : unsure
       ? `\n(Their whole message${words.trim() === whole.trim() ? ' is above' : `:\n${whole}\n`}. It holds several things, and which words are for this project could not be told apart. Do only what is about ${room.name}; the rest is for the other projects it names, and something they only wondered about is an idea, not an order.)`
       : whole.trim() === words.trim() ? '' : `\n(Their whole message, for context. If your piece reads differently inside it, the whole message is right. Work in it for another project is not yours, and something they only wondered about is an idea, not an order. But a question or a job in it that only ${room.name} can take, and that is missing from your piece, is yours too:\n${whole})`;
-  const m = founderSays(store, `Founder: ${words}${context}\n(Look in memory with recall before you decide anything they may have settled already, and carry it through to the end. Close this with read_messages close=[its id] and a reply. The founder reads that reply: write it in Traditional Chinese.)`);
+  const m = founderSays(store, `Founder: ${words}${context}\n(Look in memory with recall before you decide anything they may have settled already, and carry it through to the end. Close this with read_messages close=[its id] and a reply. The founder reads that reply: write it in Traditional Chinese.)`,
+    { goal: true, words: unsure ? `${words}\n（只做關於 ${room.name} 嘅部分）` : words });
   const link = { dir: path.dirname(store.root), project: room.name, msgId: m.id };
   const reach = commanderReach(store);
   if (reach === 'listening') return { link, note: '叫緊大佬起身做，做完覆你。' };
@@ -307,6 +329,11 @@ export function sayTo(room, words, { sure = false, named = sure } = {}) {
     addToThread({ from: 'it', kind: 'ack', project: room.name, text });
     return text;
   }
+  if (endsGoal(words)) {
+    const text = stopAll(room);
+    quietly(() => addToThread({ from: 'me', kind: 'say', project: room.name, text: words }, { from: 'it', kind: 'ack', project: room.name, text }));
+    return text;
+  }
   const [mine] = addToThread({ from: 'me', kind: 'say', project: room.name, text: words, dir: room.dir });
   let list = [];
   let here = room;
@@ -395,7 +422,7 @@ function takeNews() {
   const seen = readShared(SEEN, {}).id;
   if (seen === top || (seen && !all.length)) return;
   updateShared(SEEN, {}, (s) => {
-    const fresh = s.id === undefined ? [] : all.filter((x) => x.id > s.id);
+    const fresh = s.id === undefined ? [] : all.filter((x) => x.id > s.id && x.kind !== 'silent');
     if (fresh.length) addToThread(...fresh.map((x) => { const text = newsText(x); return { from: 'it', kind: 'news', project: x.project, at: x.at, text: SECRET.test(text) ? HIDDEN : text }; }));
     s.id = top;
   });
@@ -450,7 +477,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
     }
     if (req.method === 'GET' && url.pathname === '/api/events') return live.add(res);
     if (req.method === 'GET' && url.pathname === '/api/overview') { try { return json(res, 200, { at: new Date().toISOString(), rooms: overview(), talk: thread() }); } catch (e) { return json(res, 500, { error: e.message }); } }
-    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal'].includes(url.pathname)) {
+    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/stop'].includes(url.pathname)) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'JSON only.' });
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'Cross-site request refused.' });
       let body = '';
@@ -467,6 +494,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
           }
           if (url.pathname === '/api/answer') return json(res, 200, { ok: true, line: answer(b) });
           if (url.pathname === '/api/goal') return json(res, 200, { ok: true, line: goal(b) });
+          if (url.pathname === '/api/stop') return json(res, 200, { ok: true, line: stopChat(b) });
           const ap = decide(b); return json(res, 200, { ok: true, status: ap.status });
         } catch (e) { return json(res, 400, { error: e.message }); }
       });

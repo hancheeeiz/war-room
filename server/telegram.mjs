@@ -143,9 +143,10 @@ function pieces(text) {
 
 // deps: overview(), decide({dir,id,yes,items}), say(room, text) -> string, main() -> the folders the founder added,
 // addRule(dirs, text) saves a rule the founder confirmed with a button; answer({dir,kind,id,text}) and
-// goal({dir,id,choice}) settle something in "waiting" and return the line the founder reads
+// goal({dir,id,choice}) settle something in "waiting", stop({dir,id}) ends a chat's 做到完; they return the line the
+// founder reads
 const none = () => { throw new Error('唔支援。'); };
-export function telegramBot({ overview, decide, say, answer = none, goal = none, idle = idleSeconds, main = () => [], addRule = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
+export function telegramBot({ overview, decide, say, answer = none, goal = none, stop = none, idle = idleSeconds, main = () => [], addRule = none, news = () => [], advise = async () => '', clock = () => Date.now() }) {
   const load = () => ({ offset: 0, sent: {}, ...read(stateFile(), {}) });
   const send = (cfg, text, extra = {}) => api(cfg.token, 'sendMessage', { chat_id: cfg.chatId, text: whole(text.slice(0, 4000)), ...extra });
 
@@ -298,10 +299,11 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     try {
       if (w.kind === 'goal') line = goal({ dir: w.dir, id: w.id, choice: act });
       else if (act === 'sug' && w.suggested) line = answer({ dir: w.dir, kind: w.kind, id: w.id, text: w.suggested });
+      else if (act === 'stop') line = stop({ dir: w.dir, id: w.id });
       else throw new Error('呢個掣用唔到。');
     } catch (e) { await toast(); return reply(cfg, why(e)); }
     await toast();
-    return settled(cfg, w, msg.message_id, msg.text || textOf(w), `✓ ${w.kind === 'goal' ? `你揀咗：${CHOICE[act]}` : '你答：照建議'}\n${line}`);
+    return settled(cfg, w, msg.message_id, msg.text || textOf(w), `✓ ${w.kind === 'goal' ? `你揀咗：${CHOICE[act]}` : act === 'stop' ? '你叫佢停' : `你答：${w.suggested === '繼續' ? '繼續' : '照建議'}`}\n${line}`);
   }
 
   // What the founder writes as a reply to a question goes to whoever asked it, and to nobody else. Returns false when it
@@ -390,15 +392,19 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     for (const g of goals) {
       delete stopped[g.chat];
       delete watch[g.chat];
+      if (g.kind === 'silent') continue;
       if (wait && t - g.at < wait && !night) { goalsLater.push(g); continue; }
-      const line = { text: newsText(g), needs: g.kind === 'waiting' || g.needs === true };
+      const asks = ['waiting', 'paused'].includes(g.kind);
+      const line = { text: newsText(g), needs: asks || g.needs === true };
       // A reply to it is for that project, not for the one they spoke of last.
       if (g.kind === 'line' && line.needs && g.project) line.to = { project: g.project, about: line.text.split('\n')[0] };
-      if (g.kind === 'waiting' && g.dir) {
-        // It says what the chat needs, so it can be answered like any other question.
-        let key = [...waiting.values()].find(({ w }) => w.kind === 'chat' && w.id === g.chat)?.w.key;
-        if (!key) { key = hashOf(`${g.dir}|${g.chat}`); direct[key] = { key, kind: 'chat', dir: g.dir, id: g.chat, who: g.title, text: g.words || g.goal || '', shown: line.text, at: g.at }; }
-        Object.assign(line, { to: { key }, extra: { reply_markup: { inline_keyboard: [[{ text: '✍️ 自己答', callback_data: `w:${key}:own` }]] } } });
+      if (asks && g.dir) {
+        // It says what the chat needs, so it can be answered like any other question: the answer goes to that chat.
+        const paused = g.kind === 'paused'; // its buttons are its own, whatever else the app lists for that chat
+        let key = !paused && [...waiting.values()].find(({ w }) => w.kind === 'chat' && w.id === g.chat)?.w.key;
+        if (!key) { key = hashOf(`${g.dir}|${g.chat}`); direct[key] = { key, kind: 'chat', dir: g.dir, id: g.chat, who: g.title, text: g.words || g.goal || '', shown: line.text, at: g.at, ...(paused && { suggested: '繼續' }) }; }
+        const button = (text, act) => ({ text, callback_data: `w:${key}:${act}` });
+        Object.assign(line, { to: { key }, extra: { reply_markup: { inline_keyboard: [paused ? [button('▶️ 繼續', 'sug'), button('⏹ 停', 'stop')] : [button('✍️ 自己答', 'own')]] } } });
       }
       if (night) kept.push(line.text);
       if (!night || line.needs) lines.push(line);
@@ -538,13 +544,21 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     text: `🔔 提醒模式\n${modeText()}`,
     reply_markup: { inline_keyboard: [['auto', '自動'], ['away', '出門：即刻話我知'], ['laptop', '喺電腦前：15 分鐘先提']].map(([m, label]) => [{ text: `${mode() === m ? '✅ ' : ''}${label}`, callback_data: `mode:${m}` }]) },
   });
-  const statusView = () => ({ text: status(), reply_markup: { inline_keyboard: [[{ text: '🔄 更新', callback_data: 'status' }]] } });
+  // A chat on a 做到完 can be stopped from here.
+  const onGoal = () => [...new Map(projects().flatMap(({ rooms }) => rooms.flatMap((r) => r.project.working)).filter((c) => c.stop).map((c) => [hashOf(`${c.stop}|${c.id}`), c]))];
+  const statusView = (note = '') => ({ text: [note, status()].filter(Boolean).join('\n\n'), reply_markup: { inline_keyboard: [...onGoal().slice(0, 10).map(([key, c]) => [{ text: `⏹ 停「${short(c.title, 30)}」`, callback_data: `stop:${key}` }]), [{ text: '🔄 更新', callback_data: 'status' }]] } });
+  function pressStop(key) {
+    const c = onGoal().find(([k]) => k === key)?.[1];
+    if (!c) return '嗰個 chat 已經停咗。';
+    try { return `⏹ 「${short(c.title, 40)}」：${stop({ dir: c.stop, id: c.id })}`; } catch (e) { return why(e); }
+  }
 
   // Returns the new look of the message for a button of the views above, or null for the other buttons.
   function press(id, data) {
     const [act, key, a, b] = data.split(':');
     if (act === 'list') return listView(id);
     if (act === 'status') return statusView();
+    if (act === 'stop') return statusView(pressStop(key));
     if (act === 'today') return todayView();
     if (act === 'p') { const p = projects().find((x) => markOfProject(x.name) === key); return p ? projectText(p) : todayView(); }
     if (act === 'mode') { if (['auto', 'away', 'laptop'].includes(key)) write(stateFile(), { ...load(), mode: key }); return modeView(); }

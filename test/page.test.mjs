@@ -168,6 +168,25 @@ test('sending an answer: what was on screen goes, the line it gets back is shown
   assert.match(p.main(), /what q2\?/);
 });
 
+test('a chat on a 做到完 has ⏹ in its row, and says what came of it', async () => {
+  let out = { error: '唔得' };
+  const p = page({ reply: () => out });
+  const on = { id: 'c1', title: '<Site>', stop: '/a', agoMs: 1 };
+  const working = [on, { id: 'c2', title: 'Other', agoMs: 1 }];
+  const groups = { working: [], late: [], next: [], done: [] };
+  p.take([project('a', { project: { goal: null, groups, working, other: working, activity: { working: 2, today: 2, total: 2 } } })]);
+  assert.equal(p.main().match(/data-stop="\/a" data-c="c1"/g).length, 1);
+  p.run("tab='projects';open='a';draw()");
+  assert.equal(p.main().match(/data-stop=/g).length, 1);
+  const button = { dataset: { stop: '/a', c: 'c1' } };
+  await p.run('stop')(button);
+  assert.deepEqual([p.alert, button.disabled], ['唔得', false]);
+  out = { line: '叫咗佢停。' };
+  await p.run('stop')(button);
+  assert.match(button.outerHTML, /叫咗佢停。/);
+  assert.deepEqual(p.sent.filter(([u]) => u.startsWith('/api/stop')).at(-1)[1], { dir: '/a', id: 'c1' });
+});
+
 test('a project has its own box: its name goes with the words, and half a line is not carried to another', async () => {
   let ok = false;
   const p = page({ reply: () => (ok ? { ok: true } : { error: '唔得' }) });

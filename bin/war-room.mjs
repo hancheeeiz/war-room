@@ -91,9 +91,9 @@ async function serve(opts = {}) {
       if (b.to && b.to !== commander && b.to !== 'commander') {
         if (!store.read('team').some((m) => m.name === b.to)) return { error: `No team member ${b.to}.` };
         // Its own chat is woken for this when it is open; no copy is started beside it.
-        out = founderSays(store, `From the founder: ${text}`, { to: String(b.to) });
+        out = founderSays(store, `From the founder: ${text}`, { to: String(b.to), words: text });
       } else {
-        out = founderSays(store, `Founder: ${text}`);
+        out = founderSays(store, `Founder: ${text}`, { words: text });
         if (!out.error) autoRemember(store, { kind: 'idea', text, source: 'founder' });
       }
       if (out.error) return out;
@@ -533,7 +533,8 @@ If macOS asks to let it use your project folder, choose Allow.`);
     // The phone page: every war room on this computer, on one page. The engine runs it when `phone --on` was done.
     // Telegram runs beside the page and does nothing until the founder has set it up.
     const tg = await import('../server/telegram.mjs');
-    const { overview, decide, answer, goal, sayTo: say, thread: news, advise } = await import('../server/hub.mjs');
+    const { overview, decide, answer, goal, stopChat, sayTo: say, thread: news, advise } = await import('../server/hub.mjs');
+    const { startRounds } = await import('../server/rounds.mjs');
     // The founder typed the rule in their own Telegram chat and pressed the button: proposed and confirmed in one go.
     const addRule = (dirs, text) => {
       for (const dir of dirs) {
@@ -542,8 +543,9 @@ If macOS asks to let it use your project folder, choose Allow.`);
         if (out.pendingFounder) decide({ dir, id: out.pendingFounder, yes: true });
       }
     };
-    tg.telegramBot({ overview, decide, answer, goal, say, news, advise, addRule, main: () => registered().map((p) => p.dir) }).run();
+    tg.telegramBot({ overview, decide, answer, goal, stop: stopChat, say, news, advise, addRule, main: () => registered().map((p) => p.dir) }).run();
     try { await startHub({ port: Number(flag('port', HUB_PORT)) }); } catch (e) { console.error(e.code === 'EADDRINUSE' ? `Port ${HUB_PORT} is busy: the phone page is probably already running.` : e.message); process.exit(1); }
+    startRounds();
     console.log(`${now()} phone page on port ${flag('port', HUB_PORT)}`);
     break;
   }
@@ -932,7 +934,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
       const chat = seeChat(room, { ...input, said: ending ? ending.publicWords(said) : '' }, event);
       if (!chat || !['prompt', 'stop'].includes(event)) break;
       if (event === 'prompt') {
-        const { goalFromPrompt } = await import('../server/carryon.mjs');
+        const { goalFromMessages, goalFromPrompt } = await import('../server/carryon.mjs');
         const goal = goalFromPrompt(room, chat, input.prompt);
         // A goal brings what is known about it along itself.
         let note = null;
@@ -940,7 +942,7 @@ If macOS asks to let it use your project folder, choose Allow.`);
         const msgs = undelivered(room, chat);
         const got = takeMessages(room, chat, msgs.map((m) => m.id));
         if (!got.length && !goal && !note) break;
-        const additionalContext = [goal, got.length ? deliveryText(got) : null, note].filter(Boolean).join('\n\n');
+        const additionalContext = [goal, got.length ? deliveryText(got) : null, goalFromMessages(room, chat, got), note].filter(Boolean).join('\n\n');
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
       } else {
         // Sent on: it is still at work, so nothing beside it takes it for idle.
@@ -948,10 +950,11 @@ If macOS asks to let it use your project folder, choose Allow.`);
         // The founder's own words keep a chat going after it meant to stop, also in the middle of a goal. Each message
         // is handed over once, so this ends by itself.
         const got = takeMessages(room, chat, undelivered(room, chat, { founderOnly: true }).map((m) => m.id));
-        if (got.length) { sendOn(deliveryText(got, { stopping: true })); break; }
+        const { carryOn, goalFromMessages, goalOnStop, workSince } = ending;
+        if (got.length) { sendOn([deliveryText(got, { stopping: true }), goalFromMessages(room, chat, got)].filter(Boolean).join('\n\n')); break; }
         // So does the founder's 做到完, or a task it took and has not reported (each has its own limit).
-        const { carryOn, changedSinceRun, goalOnStop } = ending;
-        const reason = room.read('chats')[chat.id]?.goal ? goalOnStop(room, chat, said, changedSinceRun(input)) : carryOn(room, chat);
+        const { goal } = room.read('chats')[chat.id] || {};
+        const reason = goal ? goalOnStop(room, chat, said, workSince(input, goal)) : carryOn(room, chat);
         if (reason) sendOn(reason);
       }
     } catch {}

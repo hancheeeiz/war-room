@@ -456,7 +456,7 @@ export function takeMessages(store, chat, ids) {
     return mine.map((m) => ({ ...m }));
   });
   // The founder's words give a running 做到完 fresh turns, as when they type in the chat.
-  if (got.some((m) => m.from === 'founder') && store.read('chats')[chat.id]?.goal) store.update('chats', (chats) => { const g = chats[chat.id]?.goal; if (g) Object.assign(g, { n: 0, checked: false }); });
+  if (got.some((m) => m.from === 'founder') && store.read('chats')[chat.id]?.goal) store.update('chats', (chats) => { const g = chats[chat.id]?.goal; if (g) { Object.assign(g, { n: 0, checked: false }); delete g.rest; } });
   return got;
 }
 

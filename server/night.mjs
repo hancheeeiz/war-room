@@ -31,8 +31,9 @@ export function isNight(ms = Date.now()) {
 }
 
 // ── What War Room says by itself ─────────────────────
-// One list, read by Telegram and by the Talk thread. kind: done | waiting | paused (how a 做到完 ended), or line (words
-// that are sent as they are).
+// One list, read by Telegram and by the Talk thread. kind: done | waiting | paused (how a 做到完 ended), line (words that
+// are sent as they are), or silent (it stopped, but there is nothing to tell: the founder has the answer already, or it
+// waits for another chat).
 const SAID_FOR = 14 * 86400e3;
 
 // Returns false when an entry with this key was added within 14 days: then nothing is added.
@@ -59,6 +60,6 @@ export function tell(text, { project = '', needs = false, key, chat, at = Date.n
 
 export function newsText(x) {
   if (x.kind === 'line') return x.text;
-  const [head, what] = { done: ['🎉', '做完咗'], waiting: ['🙋', '要你決定'], paused: ['⏸', '做咗好多轉都未完，停低等你睇。喺個 chat 講「繼續」佢就再做'] }[x.kind] || ['•', ''];
+  const [head, what] = { done: ['🎉', '做完咗'], waiting: ['🙋', '要你決定'], paused: ['⏸', '做咗好多轉都未完，停低咗。想佢再做，覆「繼續」（手機頁：去「今日」）'] }[x.kind] || ['•', ''];
   return `${head} 【${x.project}】${x.title} ${what}${x.goal ? `\n目標：${x.goal}` : ''}${x.words ? `\n${x.words}` : ''}`;
 }

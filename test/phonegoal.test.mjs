@@ -1,0 +1,289 @@
+// Work given from the phone runs until it works: how it starts, ends, waits for others, is stopped, and is chased.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const base = path.join(ROOT, 'test', '.scratch-phonegoal');
+fs.rmSync(base, { recursive: true, force: true });
+process.on('exit', () => { try { fs.rmSync(base, { recursive: true, force: true }); } catch {} });
+process.env.WAR_ROOM_HOME = path.join(base, 'home');
+process.env.WAR_ROOM_NO_PUSH = '1';
+delete process.env.WAR_ROOM_AGENT;
+fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
+
+const { Store, now } = await import('../server/store.mjs');
+const { callTool, founderSays } = await import('../server/tools.mjs');
+const { registerProject } = await import('../server/brain.mjs');
+const { goalNews } = await import('../server/night.mjs');
+const { overview, say, stopChat, thread } = await import('../server/hub.mjs');
+const { answerChat, waitingFor } = await import('../server/answers.mjs');
+const { carryOn, goalFromMessages, goalFromPrompt, goalOnStop } = await import('../server/carryon.mjs');
+const { chatList, chatReach, takeMessages, undelivered } = await import('../server/chats.mjs');
+const { waitForYes } = await import('../server/wake.mjs');
+const { chase, round } = await import('../server/rounds.mjs');
+
+const CMD = '11111111-2222-3333-4444-555555555555';
+const B = '22222222-2222-3333-4444-555555555555';
+const boss = { id: CMD, title: 'Boss' };
+const NOON = new Date(2026, 11, 22, 12, 0).getTime();
+function room(project, extra = {}) {
+  const dir = path.join(base, project);
+  fs.mkdirSync(dir, { recursive: true });
+  const store = new Store(path.join(dir, '.warroom'));
+  store.init({ project });
+  fs.writeFileSync(path.join(store.root, 'config.json'), JSON.stringify({ ...store.config(), autoCommander: false, commanderChat: CMD, ...extra }));
+  store.update('chats', (c) => { c[CMD] = { id: CMD, title: 'Boss', state: 'idle', lastMs: Date.now() }; c[B] = { id: B, title: 'Website', state: 'idle', lastMs: Date.now() }; });
+  registerProject(store);
+  return { dir, store };
+}
+const tool = (store, name, args) => { const r = callTool(store, name, args); assert.ok(!r.error, r.error); return JSON.parse(r.text); };
+const rec = (store, id = CMD) => store.read('chats')[id];
+const set = (store, id, change) => store.update('chats', (c) => { Object.assign(c[id], change); });
+const take = (store, chat = boss) => { const got = takeMessages(store, chat, undelivered(store, chat).map((m) => m.id)); return goalFromMessages(store, chat, got); };
+const at = NOON;
+const stops = (store, said, look) => goalOnStop(store, boss, said, look, at);
+const texts = (project) => thread().filter((e) => e.from === 'it' && e.project === project && e.kind !== 'ack').map((e) => e.text);
+const news = (project) => goalNews().filter((x) => x.project === project && x.kind !== 'silent').map((x) => x.kind);
+const EDITED = { edited: true, tested: true };
+
+test('words from the phone wake the commander with a goal; no tool can set one', async () => {
+  const { store } = room('Start');
+  const waiting = waitForYes(store, boss, { words: true, pollMs: 20, settleMs: 40 });
+  say('Start: 加個搜尋');
+  const text = await waiting;
+  assert.match(text, /Founder: 加個搜尋/);
+  assert.match(text, /carried through to the end[\s\S]*#1[\s\S]*only a question[\s\S]*目標完成/);
+  const { goal } = rec(store);
+  assert.deepEqual([goal.text, goal.phone, goal.msgIds, goal.n], ['加個搜尋', true, [1], 0]);
+
+  const other = room('NoTool').store;
+  tool(other, 'post_message', { agent: 'founder', to: 'commander', kind: 'info', text: 'do x', goal: true, words: 'do x', wake: true });
+  assert.equal(take(other), null);
+  assert.equal(rec(other).goal, undefined);
+
+  const off = room('Off', { phoneGoals: false }).store;
+  say('Off: 加個搜尋');
+  assert.equal(take(off), null, 'the off switch');
+  assert.equal(rec(off).goal, undefined);
+});
+
+test('the real hooks: handed over with a prompt or at a stop', () => {
+  const { dir, store } = room('Hooks');
+  const hook = (event, extra = {}) => JSON.parse(spawnSync(process.execPath, [path.join(ROOT, 'bin/war-room.mjs'), 'hook-chat', event], { cwd: dir, input: JSON.stringify({ session_id: CMD, cwd: dir, ...extra }), encoding: 'utf8', env: { ...process.env, WAR_ROOM_DIR: dir } }).stdout || 'null');
+  say('Hooks: 加個搜尋');
+  assert.match(hook('prompt', { prompt: 'hi' }).hookSpecificOutput.additionalContext, /加個搜尋[\s\S]*carried through to the end/);
+  say('Hooks: 同埋個 footer');
+  assert.match(hook('stop', { last_assistant_message: '寫緊' }).reason, /footer[\s\S]*added to the goal you are already on/);
+  assert.equal(rec(store).goal.text, '加個搜尋\n另外：同埋個 footer');
+  assert.match(hook('stop', { last_assistant_message: '寫緊' }).reason, /not finished yet[\s\S]*#1, #2/);
+});
+
+test('done: it must be checked, then one reply reaches the founder, not two', () => {
+  const { store } = room('Done');
+  say('Done: 加個搜尋');
+  take(store);
+  assert.match(stops(store, '寫好一半', EDITED), /not finished/);
+  assert.match(stops(store, '目標完成：搜尋用得', { edited: true, tested: false }), /nothing has tested/);
+  // They type a goal in the chat itself meanwhile: what came from the phone stays part of it.
+  goalFromPrompt(store, boss, '做到完：改埋個 logo');
+  assert.equal(rec(store).goal.text, '改埋個 logo\n另外：加個搜尋');
+  assert.match(stops(store, '目標完成：搜尋用得', EDITED), /Check that once/);
+  assert.equal(stops(store, '目標完成：搜尋用得，12 個測試過', EDITED), null);
+  assert.equal(rec(store).goal, undefined);
+  assert.deepEqual(texts('Done'), ['做完咗：搜尋用得，12 個測試過']);
+  assert.deepEqual(texts('Done').length, 1, 'also at the next look');
+  assert.deepEqual(news('Done'), []);
+});
+
+test('work whose message was closed early is still carried on, and its end is told as news', () => {
+  const { store } = room('Early');
+  say('Early: 加個搜尋');
+  take(store);
+  tool(store, 'read_messages', { agent: 'commander', close: [1], reply: '開始做' });
+  assert.match(stops(store, '寫緊', EDITED), /not finished/);
+  // The change is no longer in the part of the record that is read.
+  assert.match(stops(store, '寫緊', { edited: false, tested: true }), /not finished/);
+  stops(store, '目標完成：得', EDITED);
+  assert.equal(stops(store, '目標完成：得', EDITED), null);
+  assert.deepEqual(news('Early'), ['done']);
+  assert.deepEqual(texts('Early').sort(), ['開始做', '🎉 【Early】Boss 做完咗\n目標：加個搜尋\n得']);
+});
+
+test('a plain question ends with its answer, and never becomes a long loop', () => {
+  const { store } = room('Ask');
+  say('Ask: 幾時出街？');
+  take(store);
+  tool(store, 'read_messages', { agent: 'commander', close: [1], reply: '星期五' });
+  assert.equal(stops(store, '覆咗：星期五', { edited: false, tested: true }), null);
+  assert.equal(rec(store).goal, undefined);
+  assert.deepEqual(texts('Ask'), ['星期五']);
+  say('Ask: 點解？');
+  take(store);
+  let n = 0;
+  while (stops(store, '唔知') && n < 30) n += 1;
+  assert.equal(n, 4, 'one it does not close: a few times, not 20');
+  assert.deepEqual(news('Ask'), ['paused']);
+  assert.equal(stops(store, '唔知'), null);
+  assert.deepEqual(news('Ask'), ['paused'], 'told once');
+  // A goal typed in the chat is not ended by a question from the phone.
+  const typed = room('Typed').store;
+  set(typed, CMD, { goal: { text: 'the shop', n: 3, since: now() } });
+  say('Typed: 去到邊？');
+  take(typed);
+  tool(typed, 'read_messages', { agent: 'commander', close: [1], reply: '一半' });
+  assert.match(stops(typed, '覆咗'), /the shop/);
+});
+
+test('waiting for another chat: only when there is one, and it goes on when that one stops', async () => {
+  const { store } = room('Wait');
+  say('Wait: 改個 logo');
+  take(store);
+  assert.match(stops(store, '等其他 chat：designer 畫緊'), /No other chat is at work/);
+  store.update('tasks', (t) => { t.push({ id: 't1', agent: 'designer', title: 'Logo', status: 'claimed', created: '2020-01-01 10:00' }); });
+  assert.match(stops(store, '等其他 chat：designer 畫緊'), /No other chat is at work/, 'one from before the goal is not it');
+  store.update('tasks', (t) => { t[0].created = now(); });
+  assert.equal(stops(store, '等其他 chat：designer 畫緊'), null);
+  assert.equal(rec(store).goal.rest, 'others');
+  assert.deepEqual(news('Wait'), []);
+
+  const waiting = waitForYes(store, boss, { words: true, pollMs: 20, settleMs: 40 });
+  assert.equal(await Promise.race([waiting, new Promise((r) => { setTimeout(r, 200, 'still waiting'); })]), 'still waiting');
+  store.update('tasks', (t) => { t[0].status = 'reported'; });
+  assert.match(await waiting, /have stopped or reported[\s\S]*改個 logo/);
+  assert.equal(rec(store).goal.rest, undefined);
+  assert.ok(stops(store, '睇緊'), 'it goes on');
+  tool(store, 'read_messages', { agent: 'commander', close: [1], reply: '換咗' });
+  assert.ok(stops(store, '搞掂'), 'handed-out work is work, not a question');
+
+  set(store, B, { state: 'working', lastMs: Date.now() });
+  assert.equal(stops(store, '等其他 chat：Website 做緊'), null, 'another chat at work');
+  set(store, CMD, { goal: { ...rec(store).goal, n: 20, rest: undefined } });
+  assert.equal(stops(store, '等其他 chat：Website 做緊'), null);
+  assert.equal(rec(store).goal.rest, 'paused', 'waiting again and again uses up its turns too');
+});
+
+test('⏹: the goal ends; a chat at work is told once, one that lies still is not called', () => {
+  const { dir, store } = room('Stop');
+  const working = () => overview().find((r) => r.name === 'Stop').project.working.map((c) => [c.id, c.stop]);
+  say('Stop: 加個搜尋');
+  take(store);
+  set(store, CMD, { state: 'working', lastMs: Date.now(), name: undefined });
+  assert.deepEqual(working(), [[CMD, dir]]);
+  assert.equal(stopChat({ dir, id: CMD }), '叫咗佢停。做完手頭嗰步就停低。');
+  assert.deepEqual(working(), [[CMD, undefined]]);
+  assert.equal(store.read('messages')[0].open, false);
+  assert.deepEqual(texts('Stop'), [], 'they stopped it: nothing to report');
+  const got = undelivered(store, boss, { founderOnly: true });
+  assert.deepEqual(got.map((m) => [/唔使做到完/.test(m.text), m.wake]), [[true, undefined]]);
+  assert.equal(take(store), null);
+  assert.throws(() => stopChat({ dir, id: CMD }), /冇做緊/);
+  assert.throws(() => stopChat({ dir: '/nowhere', id: CMD }), /搵唔到/);
+
+  // One that also holds a task is not pushed on with that either.
+  store.update('tasks', (t) => { t.push({ id: 't1', agent: 'site', title: 'Site', status: 'claimed' }); });
+  set(store, B, { name: 'site', goal: { text: 'x', n: 1, since: now() } });
+  assert.equal(stopChat({ dir, id: B }), '停咗，佢唔會再自己做落去。');
+  assert.equal(undelivered(store, { id: B, name: 'site' }).length, 0);
+  assert.equal(carryOn(store, rec(store, B)), null);
+});
+
+test('"唔使做到完" from the phone does the same for the project spoken of last', () => {
+  const { store } = room('Words');
+  say('Words: 加個搜尋');
+  take(store);
+  set(store, B, { goal: { text: 'typed here', n: 0, since: now() } });
+  say('Words: 仲有個 footer');
+  const line = say('唔使做到完');
+  assert.match(line, /^【Words】「Boss」：[\s\S]*1 句會照送/);
+  assert.equal(rec(store).goal, undefined);
+  assert.ok(rec(store, B).goal, 'what they typed in another chat goes on');
+  assert.equal(take(store), null, 'the words still arrive, without a goal');
+  assert.match(say('唔使做到完'), /「Website」/, 'nothing from the phone is left: then that one');
+  assert.match(say('唔使做到完'), /冇嘢要停/);
+  assert.equal(store.read('messages').length, 2, 'never handed over as work');
+});
+
+test('used up its turns: it waits for an answer, and a "go on" reaches that chat', async () => {
+  const { store } = room('Turns');
+  const site = { id: B, title: 'Website' };
+  set(store, B, { goal: { text: 'the shop', n: 20, since: now() } });
+  assert.equal(goalOnStop(store, site, '做緊', null, at), null);
+  const [w] = waitingFor(store, { chats: chatList(store), project: 'Turns' }).waiting;
+  assert.deepEqual([w.kind, w.id, w.suggested], ['chat', B, '繼續']);
+  assert.match(w.text, /未完：「the shop」/);
+  const waiting = waitForYes(store, site, { words: true, pollMs: 20, settleMs: 40 });
+  for (let i = 0; i < 500 && chatReach(store, B) !== 'listening'; i += 1) await new Promise((r) => { setTimeout(r, 10); });
+  assert.equal(answerChat(store, B, '繼續'), '交咗，佢即刻做。');
+  assert.match(await waiting, /創辦人答咗你：繼續/);
+  assert.equal(rec(store, B).goal.rest, undefined);
+  assert.match(goalOnStop(store, site, '做緊', null, at), /1 of 20/);
+  set(store, B, { goal: { text: 'the shop', n: 20, since: now() }, state: 'idle' });
+  goalOnStop(store, site, '做緊', null, at);
+  assert.match(answerChat(store, B, '停'), /停咗/);
+  assert.equal(rec(store, B).goal, undefined);
+  assert.equal(waitingFor(store, { chats: chatList(store), project: 'Turns' }).waiting.length, 0);
+});
+
+test('closed without a word: the founder hears that much', () => {
+  const { store } = room('Quiet');
+  say('Quiet: 加個搜尋');
+  tool(store, 'read_messages', { agent: 'commander', close: [1] });
+  assert.deepEqual(texts('Quiet'), ['處理咗：「加個搜尋」（冇留低說明）']);
+  assert.equal(texts('Quiet').length, 1);
+});
+
+test('nobody picks it up: said once after 45 minutes, not at night, not when somebody is on it', () => {
+  const { store } = room('Chase');
+  const lines = () => goalNews().filter((x) => x.project === 'Chase' && x.kind === 'line').map((x) => x.text);
+  const when = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const MIN = 60e3;
+  const sent = (minutes) => store.update('messages', (all) => { all.at(-1).date = when(NOON - minutes * MIN); });
+  say('Chase: 加個搜尋');
+  sent(44);
+  round(NOON);
+  assert.deepEqual(lines(), []);
+  sent(46);
+  round(new Date(2026, 11, 22, 3, 0).getTime());
+  assert.deepEqual(lines(), []);
+  set(store, CMD, { state: 'working', lastMs: Date.now() });
+  round(NOON);
+  assert.deepEqual(lines(), [], 'at work: it reads it when it stops');
+  set(store, CMD, { state: 'idle' });
+  round(NOON);
+  assert.deepEqual(lines(), ['⏳ 【Chase】你講嗰樣未有人接：「加個搜尋」。\n喺電腦開返「Boss」講句嘢就得。']);
+  round(NOON);
+  assert.equal(lines().length, 1, 'once');
+
+  // Taken, and then the app was closed.
+  say('Chase: 改個 footer');
+  take(store);
+  sent(60);
+  set(store, CMD, { lastMs: NOON - 10 * MIN });
+  round(NOON);
+  assert.equal(lines().length, 1);
+  set(store, CMD, { lastMs: NOON - 50 * MIN });
+  set(store, CMD, { goal: { ...rec(store).goal, rest: 'founder' } });
+  round(NOON);
+  assert.equal(lines().length, 1, 'they know already what it needs');
+  set(store, CMD, { goal: { ...rec(store).goal, rest: undefined } });
+  round(NOON);
+  assert.match(lines()[1], /「Boss」收咗你講嗰樣，但好似停咗，未覆你：「改個 footer」/);
+
+  // An answer a sleeping chat has not received.
+  founderSays(store, '綠色', { to: B, answer: true, asked: 'Which colour?' });
+  sent(50);
+  round(NOON);
+  assert.match(lines()[2], /「Website」未收到你嘅答覆：「綠色」。\n喺電腦開返「Website」/);
+  founderSays(store, '藍色', { to: B, answer: true });
+  sent(3 * 24 * 60);
+  round(NOON);
+  say('Chase: 答咗嘅');
+  sent(50);
+  tool(store, 'read_messages', { agent: 'commander', close: [store.read('messages').length], reply: 'ok' });
+  chase(NOON);
+  assert.equal(lines().length, 3, 'nor something days old, nor what was answered');
+});

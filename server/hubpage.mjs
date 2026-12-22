@@ -38,7 +38,10 @@ function queue(){const q=[];for(const r of data.rooms){for(const a of r.approval
 return q.sort((x,y)=>(later.indexOf(x.k)-later.indexOf(y.k))||((x.kind==='rule')-(y.kind==='rule'))||(x.at-y.at))}
 const kindName=k=>({approve:'批准',delete:'刪嘢',rule:'新規矩',question:'問你',goal:'新目標'}[k]||'批准');
 const CHOICES={keep:'照做',improve:'做改良版',later:'遲啲先做',drop:'唔做'};
-function doingRows(list){return list.map(c=>'<div class="doing"><i></i><div><b>'+esc(c.title)+'</b>'+(c.doing?' · '+esc(c.doing):'')+'<div class="proj">'+ago(c.agoMs)+(c.model?' · '+esc(c.model):'')+'</div></div></div>').join('')}
+const stopBtn=c=>c.stop?'<button class="all" data-stop="'+esc(c.stop)+'" data-c="'+esc(c.id)+'">⏹ 停</button>':'';
+function doingRows(list){return list.map(c=>'<div class="doing"><i></i><div><b>'+esc(c.title)+'</b>'+(c.doing?' · '+esc(c.doing):'')+'<div class="proj">'+ago(c.agoMs)+(c.model?' · '+esc(c.model):'')+'</div>'+stopBtn(c)+'</div></div>').join('')}
+// Ends a chat's 做到完. What came of it stands in the row until the next update.
+async function stop(b){b.disabled=true;try{const j=await post('/api/stop',{dir:b.dataset.stop,id:b.dataset.c});b.outerHTML='<div class="proj">'+esc(j.line)+'</div>'}catch(x){b.disabled=false;alert(x.message)}}
 // The Talk box: for War Room on the Talk tab, for one project on its own view. Each keeps its own half-typed words.
 function sayBox(){const room=tab==='projects'&&open!==null&&data.rooms.find(r=>r.name===open),to=tab==='talk'?'talk':room?'p:'+room.name:'',i=document.getElementById('words');
 if(to!==box){drafts['say:'+box]=i.value;i.value=drafts['say:'+to]||'';box=to}
@@ -62,7 +65,7 @@ let h=w?'<div class="doing" style="margin:0"><i></i><div>'+w+' 個 chat 做緊�
 if(note)h+='<div class="q">你啱啱答咗</div><div class="card next"><div class="ask">'+esc((/^⚠️/.test(note.line)?'':'✓ ')+note.line)+'</div>'+(note.stays?'<div class="btns"><button class="b" data-ok="1">知道</button></div>':'')+'</div>';
 else if(q.length){h+='<div class="q">你下一件要做嘅 · 1 / '+q.length+'</div>'+(q[0].a?card(q[0].r,q[0].a):waitCard(q[0]));if(q.length>1)h+='<details><summary>之後仲有 '+(q.length-1)+' 件</summary><div class="card" style="margin-top:8px">'+q.slice(1,9).map(x=>'<div class="row"><div class="g"><span class="tag t-'+x.kind+'">'+kindName(x.kind)+'</span><span class="proj">'+esc(x.r.name)+'</span><span class="clip">'+esc(x.a?x.a.title:x.w.text)+'</span></div></div>').join('')+(q.length>9?'<div class="p">仲有 '+(q.length-9)+' 件未列出。</div>':'')+'</div></details>'}
 const wk=data.rooms.flatMap(r=>r.project.working.map(c=>({...c,room:r.name})));
-h+='<div class="q">佢哋而家做緊乜</div><div class="card">'+(wk.length?wk.slice(0,6).map(c=>'<div class="doing" style="margin-top:0"><i></i><div><b>'+esc(c.title)+'</b><div class="proj">'+(c.doing?esc(c.doing)+' · ':'')+ago(c.agoMs)+'</div></div></div>').join('<div style="height:8px"></div>')+(wk.length>6?'<div class="p">仲有 '+(wk.length-6)+' 個</div>':''):'<div class="p">而家冇 chat 做緊嘢。</div>')+'</div>';
+h+='<div class="q">佢哋而家做緊乜</div><div class="card">'+(wk.length?wk.slice(0,6).map(c=>'<div class="doing" style="margin-top:0"><i></i><div><b>'+esc(c.title)+'</b><div class="proj">'+(c.doing?esc(c.doing)+' · ':'')+ago(c.agoMs)+'</div>'+stopBtn(c)+'</div></div>').join('<div style="height:8px"></div>')+(wk.length>6?'<div class="p">仲有 '+(wk.length-6)+' 個</div>':''):'<div class="p">而家冇 chat 做緊嘢。</div>')+'</div>';
 if(missed)h+='<details><summary>今個星期有 '+missed+' 個請求冇人睇就過期</summary><div class="card" style="margin-top:8px">'+data.rooms.flatMap(r=>r.missed.map(m=>'<div class="row"><div class="g">'+esc(m.title)+'<div class="proj">'+esc(m.who)+' · 仲要嘅話叫個 chat 再問</div></div></div>')).join('')+'</div></details>';
 return h}
 function projects(){const rooms=data.rooms,at=open!==null&&rooms.find(r=>r.name===open);if(at)return detail(at);open=null;
@@ -102,6 +105,7 @@ document.addEventListener('focusout',()=>setTimeout(()=>{if(stale)redraw()},400)
 document.addEventListener('click',async e=>{
 const wb=e.target.closest('button[data-do]');if(wb){settle(wb);return}
 if(e.target.closest('button[data-ok]')){note=null;draw();return}
+const sb=e.target.closest('button[data-stop]');if(sb){stop(sb);return}
 const nav=e.target.closest('button[data-tab]');if(nav){tab=nav.dataset.tab;open=null;if(data)draw();window.scrollTo(0,0);return}
 const op=e.target.closest('[data-open]');if(op){open=op.dataset.open;tab='projects';draw();window.scrollTo(0,0);return}
 if(e.target.closest('button[data-back]')){open=null;draw();return}

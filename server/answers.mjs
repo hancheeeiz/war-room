@@ -3,6 +3,7 @@
 // choose on. An answer is never a yes to a command: those stay with the approvals.
 import crypto from 'node:crypto';
 import { runStatus, wakeCommander, wakeMember } from './agents.mjs';
+import { endGoal, endsGoal, leaveTasks } from './carryon.mjs';
 import { chatList, chatReach, groupAsks } from './chats.mjs';
 import { dutyOf } from './relay.mjs';
 import { now } from './store.mjs';
@@ -29,8 +30,8 @@ const nameOf = (chat) => chat?.title || chat?.name || '嗰個 chat';
 const running = (store, name) => { const r = store.read('runs').filter((x) => x.name === name).pop(); return !!r && runStatus(r) === 'running'; };
 
 // To the commander: its chat when there is one, else one started in the background.
-function toCommander(store, text, { start = true } = {}) {
-  founderSays(store, text);
+function toCommander(store, text, { start = true, words } = {}) {
+  founderSays(store, text, { words });
   const cfg = store.config();
   const reach = commanderReach(store);
   if (reach) return line(reach, nameOf(store.read('chats')[cfg.commanderChat]));
@@ -39,8 +40,13 @@ function toCommander(store, text, { start = true } = {}) {
 }
 
 // ── A chat that stopped to ask ───────────────────────
+const STOP = /^\s*(唔使做|唔做|停|停低|stop)\s*[。.!！]?\s*$/i; // as an answer to "再做定停？"
+
 export function answerChat(store, id, text) {
   const words = clean(text);
+  // Handed over as words, a stop would give the chat fresh turns.
+  const { goal } = store.read('chats')[id] || {};
+  if (goal && (endsGoal(words) || (goal.rest === 'paused' && STOP.test(words)))) return stopGoal(store, id);
   const list = chatList(store, { days: 3650 });
   const chat = list.find((c) => c.id === id);
   if (!chat) throw new Error('搵唔到嗰個 chat，可能已經封存咗。');
@@ -53,6 +59,19 @@ export function answerChat(store, id, text) {
   });
   founderSays(store, words, { to: id, answer: true, asked: chat.needs });
   return line(chatReach(store, id), nameOf(chat));
+}
+
+// ── Stopping a 做到完 ─────────────────────────────────
+// It is never cut off in the middle of a step. A chat at work is told when it means to stop, so it can leave things
+// working; one that lies still is not called for it.
+export function stopGoal(store, id) {
+  const chat = store.read('chats')[id];
+  if (!chat?.goal) throw new Error('佢冇做緊「做到完」，唔使停。');
+  const reach = chatReach(store, id);
+  leaveTasks(store, chat);
+  endGoal(store, chat);
+  if (reach === 'working') founderSays(store, '唔使做到完喇。唔好開新嘢；改到一半嘅，整返用得就停', { to: id, answer: true, wake: false });
+  return ['working', 'unsure'].includes(reach) ? '叫咗佢停。做完手頭嗰步就停低。' : '停咗，佢唔會再自己做落去。';
 }
 
 // ── A question an agent left with ask_founder ────────
@@ -76,7 +95,7 @@ export function answerQuestion(store, id, text, { start = true } = {}) {
   if (out.error) throw new Error(out.error);
   const said = `Founder answered ${id}: ${words}`;
   const asked = parts(q).text;
-  if ([commander, 'commander', 'founder'].includes(q.source)) return toCommander(store, `${said}\n(You asked: ${asked})`, { start });
+  if ([commander, 'commander', 'founder'].includes(q.source)) return toCommander(store, `${said}\n(You asked: ${asked})`, { start, words });
   const chat = asker(store.read('chats'), q.source);
   // A member the war room started itself after that chat was last seen is the one that asked.
   const hired = store.read('team').some((m) => m.name === q.source);
@@ -87,11 +106,11 @@ export function answerQuestion(store, id, text, { start = true } = {}) {
   }
   if (hired) {
     const on = running(store, q.source) || dutyOf(store, q.source);
-    if (on || start) founderSays(store, `${said}\n(You asked: ${asked})`, { to: q.source });
+    if (on || start) founderSays(store, `${said}\n(You asked: ${asked})`, { to: q.source, words });
     if (on) return line('working');
     try { if (start && wakeMember(store, q.source)) return line('listening'); } catch {}
   }
-  return toCommander(store, `${said}\n(${q.source} asked: ${asked}. It could not be reached: pass the answer on, or carry it out.)`, { start });
+  return toCommander(store, `${said}\n(${q.source} asked: ${asked}. It could not be reached: pass the answer on, or carry it out.)`, { start, words });
 }
 
 // ── A new goal ───────────────────────────────────────
@@ -107,7 +126,7 @@ export function decideGoal(store, id, choice) {
   // A kept goal needs a plan next: the commander carries on without the founder opening a chat. Nothing is started for
   // one that is put aside.
   const go = ['keep', 'improve'].includes(c);
-  const told = toCommander(store, `Founder chose "${c}" for goal ${goal.id} with a button. ${go ? 'Plan it: set_plan, hire the roles it needs, hand out the first tasks.' : `It is ${c === 'later' ? 'put aside for later' : 'dropped'}: plan nothing for it, and stop work that was only for it.`}`, { start: go });
+  const told = toCommander(store, `Founder chose "${c}" for goal ${goal.id} with a button. ${go ? 'Plan it: set_plan, hire the roles it needs, hand out the first tasks.' : `It is ${c === 'later' ? 'put aside for later' : 'dropped'}: plan nothing for it, and stop work that was only for it.`}`, { start: go, words: go ? `開始目標：${goal.title}` : undefined });
   return go ? told : c === 'later' ? '記低咗：遲啲先做。' : '記低咗：唔做。';
 }
 
@@ -122,7 +141,10 @@ export function waitingFor(store, { chats, project = '' }) {
   const coming = new Set(store.read('messages').filter((m) => m.open && m.answer).map((m) => m.to));
   const answered = (c) => coming.has(c.id) || (recs[c.id]?.answeredMs || 0) >= (c.lastMs || 0);
   const asks = groupAsks(chats.filter((c) => c.now === 'needs' && !answered(c)));
+  // A 做到完 that used up its turns: go on, or stop?
+  const paused = chats.filter((c) => recs[c.id]?.goal?.rest === 'paused' && c.now !== 'working' && !answered(c) && !asks.some((g) => g.ids.includes(c.id)));
   const waiting = [
+    ...paused.map((c) => ({ kind: 'chat', key: keyOf('paused', project, c.id, recs[c.id].goal.sinceMs), id: c.id, who: nameOf(c), text: `做咗好多轉都未完${recs[c.id].goal.text ? `：「${recs[c.id].goal.text.replace(/\s+/g, ' ').slice(0, 120)}」` : ''}。再做定停？`, suggested: '繼續', recommendation: '', atMs: c.lastMs || 0, count: 1 })),
     ...asks.map((g) => ({ kind: 'chat', key: keyOf('chat', project, plain(g.title), plain(g.needs)), id: g.chatId, who: g.title, text: g.needs === 'waiting for the founder' ? '佢停低咗等你，但冇寫低要乜。喺電腦睇返佢最後嗰段。' : g.needs, suggested: '', recommendation: '', atMs: g.lastMs, count: g.count })),
     ...store.read('memory').filter((m) => m.kind === 'question' && m.status === 'active').map((q) => {
       const { text, suggested } = parts(q);

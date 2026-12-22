@@ -2,6 +2,7 @@
 // percent, its milestones grouped as working on / late / next / done, and the chats working under each, with the one
 // line each chat reports about what it is doing now. The numbers come from what chats actually did (the hooks), so a
 // project whose work happens outside the plan still shows that it is alive.
+import path from 'node:path';
 import { address, chatList } from './chats.mjs';
 import { progress } from './tools.mjs';
 
@@ -24,6 +25,8 @@ export function projectView(store, { chats = chatList(store, { days: 14 }) } = {
   const goal = goals.find((g) => g.milestones?.length) || goals[0] || null;
   const tasks = store.read('tasks');
   const nowMs = Date.now();
+  // stop: the folder that ⏹ needs, for a chat on a 做到完.
+  const live = (c) => ({ ...view(c), ...(c.goal && { stop: path.dirname(store.root) }) });
   const working = chats.filter((c) => c.now === 'working');
   const activity = {
     working: working.length,
@@ -31,7 +34,7 @@ export function projectView(store, { chats = chatList(store, { days: 14 }) } = {
     total: chats.length,
   };
   const next = nextStep(goal ? [goal, ...goals.filter((g) => g !== goal)] : [], tasks);
-  const out = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity, working: working.slice(0, 12).map(view), next };
+  const out = { goal: null, groups: { working: [], late: [], next: [], done: [] }, other: [], activity, working: working.slice(0, 12).map(live), next };
   if (!goal) { out.other = out.working; return out; }
 
   const p = progress(goal, tasks);
@@ -48,7 +51,7 @@ export function projectView(store, { chats = chatList(store, { days: 14 }) } = {
     const t = tasks.find((x) => open(x) && x.checkId && names.has(x.agent) && milestoneOfCheck.has(x.checkId));
     if (!t) continue;
     const mid = milestoneOfCheck.get(t.checkId);
-    under.set(mid, [...(under.get(mid) || []), view(c)]);
+    under.set(mid, [...(under.get(mid) || []), live(c)]);
     tied.add(c.id);
   }
   for (const m of p.milestones) {
@@ -58,6 +61,6 @@ export function projectView(store, { chats = chatList(store, { days: 14 }) } = {
     out.groups[g].push(row);
   }
   out.groups.next.sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9')));
-  out.other = working.filter((c) => !tied.has(c.id)).slice(0, 12).map(view);
+  out.other = working.filter((c) => !tied.has(c.id)).slice(0, 12).map(live);
   return out;
 }

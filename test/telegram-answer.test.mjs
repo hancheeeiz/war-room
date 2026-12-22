@@ -18,7 +18,8 @@ const { Store } = await import('../server/store.mjs');
 const { callTool } = await import('../server/tools.mjs');
 const { registerProject } = await import('../server/brain.mjs');
 const { addGoalNews, tell } = await import('../server/night.mjs');
-const { overview, decide, answer, goal } = await import('../server/hub.mjs');
+const { overview, decide, answer, goal, stopChat } = await import('../server/hub.mjs');
+const { goalOnStop } = await import('../server/carryon.mjs');
 const { card, telegramBot, telegramFile, waitMessage } = await import('../server/telegram.mjs');
 
 const CMD = '11111111-2222-3333-4444-555555555555';
@@ -192,6 +193,42 @@ test('a new goal: choose with a button or a word; other words go to its project'
   assert.deepEqual(n.markup.inline_keyboard.flat().map((k) => k.text), ['照做', '遲啲', '唔做'], 'no better version, no button for it');
   await p.write('唔做', n);
   assert.equal(status(two), 'dropped');
+});
+
+test('a goal that used up its turns: a reply or 繼續 goes to that chat, ⏹ ends it, also from the status', async (t) => {
+  const { dir, store } = room('Turns');
+  const goal20 = (id, title, extra = {}) => store.update('chats', (c) => { c[id] = { id, title, state: 'idle', lastMs: Date.now(), goal: { text: `the ${title}`, n: 20, since: '2026-12-22 10:00' }, ...extra }; });
+  const p = await phone(t, { stop: stopChat });
+  const pause = async (id, title) => { goal20(id, title); goalOnStop(store, { id, title }, '做緊', null, new Date(2026, 11, 22, 12, 0).getTime()); await p.round(); return p.find(`${title} 做咗好多轉`); };
+  const a = await pause(A, 'Site');
+  assert.match(a.text, /覆「繼續」/);
+  assert.deepEqual(a.markup.inline_keyboard.flat().map((k) => k.text), ['▶️ 繼續', '⏹ 停']);
+  assert.equal(p.messages.filter((m) => /Site/.test(m.text)).length, 1, 'told once, not also as a question');
+  await p.write('繼續，不過用藍色', a);
+  assert.deepEqual(inbox(store), [[A, '繼續，不過用藍色']]);
+  assert.deepEqual(p.said, [], 'not to the project');
+  const b = await pause(B, 'Shop');
+  await p.tap(b, '繼續');
+  assert.deepEqual(inbox(store).at(-1), [B, '繼續']);
+  assert.match(b.text, /✓ 你答：繼續/);
+
+  store.update('chats', (c) => { delete c[A].goal; delete c[B].goal; });
+  const c = await pause(A, 'Blog');
+  await p.tap(c, '停');
+  assert.match(c.text, /✓ 你叫佢停\n停咗/);
+  assert.equal(store.read('chats')[A].goal, undefined);
+
+  const C = '44444444-2222-3333-4444-555555555555'; // one the app does not list
+  goal20(C, 'Forum', { state: 'working' });
+  await p.write('👀 做緊乜');
+  const s = p.last();
+  const before = { ...s };
+  await p.tap(s, '停「Forum」');
+  assert.match(s.text, /^⏹ 「Forum」：叫咗佢停/);
+  assert.equal(store.read('chats')[C].goal, undefined);
+  assert.ok(!(s.markup.inline_keyboard.flat().some((k) => /停/.test(k.text))));
+  await p.tap(before, '停「Forum」');
+  assert.match(s.text, /已經停咗/);
 });
 
 test('a goal that ended on "等你決定" can be answered at once, and is not asked a second time', async (t) => {

@@ -139,19 +139,46 @@ export function undoable(items) {
 }
 
 // ── Words that only look like an action (seen in real asks) ──
+// Each exception below applies only to a plain command. Anything that could hand the output on to something else, or
+// that makes the shell read quotes differently, keeps the question.
 
-// Rewrites only the pattern a search looks for, never a file name it opens, and nothing a shell would run.
+// What the shell reads outside quotes; null when a quote never ends.
+function outsideQuotes(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (c === '\\') { out += 'x'; i += 1; continue; }
+    if (c !== '"' && c !== "'") { out += c; continue; }
+    let j = i + 1;
+    while (j < s.length && s[j] !== c) j += c === '"' && s[j] === '\\' ? 2 : 1;
+    if (j >= s.length) return null;
+    out += 'q';
+    i = j;
+  }
+  return out;
+}
+// Text a shell would treat in a way these checks do not follow.
+const HARD_TO_READ = /<<|`|\$\(|\$'|(^|[\s;&|()<>])#|\b(function|alias|eval)\b/;
+
+// Rewrites only the pattern a search looks for, never a file name it opens.
 export function inSearchPatterns(command, change) {
   const s = String(command);
-  if (/<<|`|\$\(|\$'|<\(|>\(|\(\s*\)|\b(function|alias|eval)\b|(^|\s)#/.test(s)) return s;
+  if (HARD_TO_READ.test(s) || /[<>=]\(|\(\s*\)/.test(s)) return s;
   let out = '';
   let words = [];
   let word = '';
   const endWord = () => { if (word) words.push(word); word = ''; };
   const isPattern = () => {
-    const at = words.findIndex((w) => /^(grep|egrep|fgrep|rg)$/.test(w));
-    if (at < 0 || !(at === 0 || (words[0] === 'git' && !word))) return false;
-    return !word && words.slice(at + 1).every((w) => /^-/.test(w) && !/^-[a-zA-Z]*f|^--file/.test(w));
+    if (word) return false;
+    // grep or rg itself, or "git grep": other git commands can hand their words to a shell.
+    let at = 0;
+    if (words[0] === 'git') {
+      at = 1;
+      while (words[at] === '-C' || words[at] === '--no-pager') at += words[at] === '-C' ? 2 : 1;
+    }
+    if (!/^(grep|egrep|fgrep|rg)$/.test(words[at] || '')) return false;
+    // Only flags before it, and none that names a file or already gives the pattern.
+    return words.slice(at + 1).every((w) => /^-/.test(w) && !/[<>]|^-[a-zA-Z]*f|^--file|^-[a-zA-Z]*e.|^--regexp=/.test(w));
   };
   for (let i = 0; i < s.length; i += 1) {
     const c = s[i];
@@ -160,8 +187,7 @@ export function inSearchPatterns(command, change) {
       let j = i + 1;
       while (j < s.length && s[j] !== c) j += c === '"' && s[j] === '\\' ? 2 : 1;
       if (j >= s.length) return s; // a quote that never ends
-      const body = s.slice(i + 1, j);
-      out += isPattern() ? `${c}${change(body)}${c}` : s.slice(i, j + 1);
+      out += isPattern() ? `${c}${change(s.slice(i + 1, j))}${c}` : s.slice(i, j + 1);
       word += s.slice(i, j + 1);
       i = j;
       continue;
@@ -177,10 +203,25 @@ export function inSearchPatterns(command, change) {
 // "process.env.X" searched for in code is not the .env file.
 export const dropEnvCodeNames = (command) => inSearchPatterns(command, (p) => p.replace(/(?<![\w./-])(process|import\.meta)\.env\b/g, 'env-in-code'));
 
-// "a\|sh" searched for is not a pipe into a shell, and decoded text that is only searched or counted is not run.
+// No grouping, loops, redirects to files or background parts, and the word in question is never inside quotes.
+function straight(s, word) {
+  if (HARD_TO_READ.test(s)) return false;
+  const bare = outsideQuotes(s);
+  if (bare === null || (s.match(/"(?:[^"\\]|\\.)*"|'[^']*'/g) || []).some((q) => q.includes(word))) return false;
+  const rest = bare.replace(/(^|\s)2>(&1|\/dev\/null)(?=\s|;|$)/g, '$1');
+  return !/[(){}<>]|(?<!&)&(?!&)|\b(done|fi|esac|source|xargs)\b/.test(rest);
+}
+
 const READER = String.raw`(?:grep|egrep|fgrep|head|tail|wc|cut|jq)\b(?:[^;&|<>\x60$\n"'\\]|'[^'\n]*'|"[^"$\x60\n\\]*")*`;
-const DECODE_TO_READERS = new RegExp(String.raw`(\bbase64\s+(?:-d|--decode|-D))\s*(?:\|\s*${READER})+(?=$|[;&\n)])`, 'g');
-export const dropOnlyRead = (command) => inSearchPatterns(command, (p) => p.replace(/\|/g, ' ')).replace(DECODE_TO_READERS, '$1');
+const ENDS = String.raw`(?=\s*(?:$|;|&&|\|\||\n))`;
+const DECODE_TO_READERS = new RegExp(String.raw`(\bbase64\s+(?:-d|--decode|-D))\s*(?:\|\s*${READER})+${ENDS}`, 'g');
+const START_LISTING = new RegExp(String.raw`(^|[;&|\n]\s*)ls(?:\s+-\w+)*\s+[^\s;&|<>$\x60"']*Library\/LaunchAgents\/?[^\s;&|<>$\x60"']*(?=\s*(?:\|\s*${READER})*${ENDS})`, 'g');
+
+// "a\|sh" searched for is not a pipe into a shell, and decoded text that is only searched or counted is not run.
+export function dropOnlyRead(command) {
+  const s = inSearchPatterns(command, (p) => p.replace(/\|/g, ' '));
+  return straight(s, 'base64') ? s.replace(DECODE_TO_READERS, '$1') : s;
+}
 
 // Listing what starts at login changes nothing.
-export const dropStartListing = (command) => String(command).replace(/(^|[;&|\n(]\s*)ls(?:\s+-\w+)*\s+[^\s;&|<>$\x60"']*Library\/LaunchAgents\/?[^\s;&|<>$\x60"']*(?=\s*(?:$|[;&|\n)]))/g, '$1');
+export const dropStartListing = (command) => (straight(String(command), 'LaunchAgents') ? String(command).replace(START_LISTING, '$1') : String(command));

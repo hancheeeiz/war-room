@@ -1,0 +1,104 @@
+[
+  {
+    "id": 1,
+    "at": 1797325501255,
+    "kind": "line",
+    "text": "🛑 【Forge】「登入之後唔會跳返出嚟」試咗三次都唔得，停低咗。\n原因：手機開住十分鐘，又跳返出嚟\n想點做，直接覆我。",
+    "project": "Forge",
+    "needs": true,
+    "key": "stuck:/Users/fernando/Projects/war-room/test/.scratch-day/forge/.warroom:t1:2026-12-14 15:00"
+  },
+  {
+    "id": 2,
+    "at": 1797325740793,
+    "kind": "waiting",
+    "dir": "/Users/fernando/Projects/war-room/test/.scratch-day/forge",
+    "chat": "33333333-2222-3333-4444-555555555555",
+    "title": "Forge 大佬",
+    "project": "Forge",
+    "goal": "Forge 登入成日跳返出嚟幫我整返好",
+    "since": 1797325500366,
+    "words": "登入試咗三次都未整好，想點做？"
+  },
+  {
+    "id": 3,
+    "at": 1797325740802,
+    "kind": "waiting",
+    "dir": "/Users/fernando/Projects/war-room/test/.scratch-day/shop",
+    "chat": "11111111-2222-3333-4444-555555555555",
+    "title": "Shop 大佬",
+    "project": "Shop",
+    "goal": "Shop 結帳要加埋運費",
+    "since": 1797325500367,
+    "words": "運費點計？我建議滿 $300 免運，唔夠就收 $30。"
+  },
+  {
+    "id": 4,
+    "at": 1797326401144,
+    "kind": "silent",
+    "dir": "/Users/fernando/Projects/war-room/test/.scratch-day/forge",
+    "chat": "33333333-2222-3333-4444-555555555555",
+    "title": "Forge 大佬",
+    "project": "Forge",
+    "goal": "Forge 登入成日跳返出嚟幫我整返好",
+    "since": 1797325500366,
+    "words": ""
+  },
+  {
+    "id": 5,
+    "at": 1797326401247,
+    "kind": "silent",
+    "dir": "/Users/fernando/Projects/war-room/test/.scratch-day/shop",
+    "chat": "11111111-2222-3333-4444-555555555555",
+    "title": "Shop 大佬",
+    "project": "Shop",
+    "goal": "Shop 結帳要加埋運費",
+    "since": 1797325500367,
+    "words": ""
+  },
+  {
+    "id": 6,
+    "at": 1797327600546,
+    "kind": "silent",
+    "chat": "22222222-2222-3333-4444-555555555555",
+    "project": "Shop"
+  },
+  {
+    "id": 7,
+    "at": 1797327601245,
+    "kind": "silent",
+    "dir": "/Users/fernando/Projects/war-room/test/.scratch-day/shop",
+    "chat": "11111111-2222-3333-4444-555555555555",
+    "title": "Shop 大佬",
+    "project": "Shop",
+    "goal": "Shop 結帳要加埋運費",
+    "since": 1797325500367,
+    "words": ""
+  },
+  {
+    "id": 8,
+    "at": 1797328800246,
+    "kind": "silent",
+    "chat": "22222222-2222-3333-4444-555555555555",
+    "project": "Shop"
+  },
+  {
+    "id": 9,
+    "at": 1797328800497,
+    "kind": "silent",
+    "dir": "/Users/fernando/Projects/war-room/test/.scratch-day/shop",
+    "chat": "11111111-2222-3333-4444-555555555555",
+    "title": "Shop 大佬",
+    "project": "Shop",
+    "goal": "Shop 結帳要加埋運費",
+    "since": 1797325500367,
+    "words": ""
+  },
+  {
+    "id": 10,
+    "at": 1797330600267,
+    "kind": "silent",
+    "chat": "22222222-2222-3333-4444-555555555555",
+    "project": "Shop"
+  }
+]

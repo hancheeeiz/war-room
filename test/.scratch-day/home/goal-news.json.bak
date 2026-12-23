@@ -1,0 +1,11 @@
+[
+  {
+    "id": 1,
+    "at": 1797325501255,
+    "kind": "line",
+    "text": "🛑 【Forge】「登入之後唔會跳返出嚟」試咗三次都唔得，停低咗。\n原因：手機開住十分鐘，又跳返出嚟\n想點做，直接覆我。",
+    "project": "Forge",
+    "needs": true,
+    "key": "stuck:/Users/fernando/Projects/war-room/test/.scratch-day/forge/.warroom:t1:2026-12-14 15:00"
+  }
+]

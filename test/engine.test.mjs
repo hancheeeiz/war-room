@@ -165,7 +165,7 @@ test('engine: the list of war rooms, stable page ports, and the login item', () 
   const a = project();
   const b = project();
   assert.match(run(a, 'engine', 'add').stdout, /page port 4818/);
-  assert.match(run(b, 'engine', 'add').stdout, /page port 4819/);
+  assert.match(run(b, 'engine', 'add').stdout, /page port 4820/); // 4819 is the phone page
   assert.match(run(a, 'engine', 'add').stdout, /page port 4818/, 'adding twice keeps the port');
   assert.match(run(tmp('war-room-none-'), 'engine', 'add').stderr, /No war room/);
   const st = run(a, 'engine', 'status').stdout;

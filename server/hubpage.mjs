@@ -24,21 +24,25 @@ const MOST=4000,TOO_LONG='太長（最多 4000 字），請分開講。';
 let data=null,later=[],armed=null,busy=false,ticks={},tab='today',open=null,liveOk=false,seen='';
 // drafts: half-typed answers by item. shown: the questions and goals on screen, as they were drawn. note: what came of
 // the last answer. stale: something newer than the screen is waiting to be drawn. box: who the Talk box speaks to.
-let drafts={},shown={},note=null,stale=false,box='',editing=null;
+let drafts={},shown={},note=null,stale=false,box='',editing=null,top='';
 const ago=ms=>{if(!ms)return '之前';const m=Math.round((Date.now()-ms)/60000);return m<1?'啱啱':m<60?m+' 分鐘前':m<1440?Math.round(m/60)+' 個鐘前':Math.round(m/1440)+' 日前'};
 const left=ms=>{const m=Math.round((ms-Date.now())/60000);return m<=0?'就嚟過期':m<60?m+' 分鐘後過期':Math.round(m/60)+' 個鐘後過期'};
 const typing=()=>[...document.querySelectorAll('#main textarea')].some(e=>e===document.activeElement||e.value.trim())||!!document.activeElement?.dataset?.find;
-function redraw(){if(busy||armed||typing()){stale=true;return}draw()}
+// turned: when an update put another card in the place of the one on screen. A tap right then was meant for the old one.
+let turned=0;
+function redraw(){if(busy||armed||typing()){stale=true;return}const was=top;draw();if(was&&top!==was)turned=Date.now()}
 function take(j){data=j;redraw()}
 async function post(path,body){let r;try{r=await fetch(path+'?t='+encodeURIComponent(T),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})}catch{throw new Error('傳唔到。睇下部電話有冇網絡，同埋部 Mac 有冇開住。')}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'唔得');return j}
 async function load(){if(busy||armed)return;try{const r=await fetch('/api/overview?t='+encodeURIComponent(T));if(!r.ok)throw new Error(r.status===403?'呢條連結失效咗。喺 Mac 攞最新嗰條。':'載入唔到。');take(await r.json())}catch(e){document.getElementById('head').textContent=e.message}}
 function connect(){if(!window.EventSource)return;const es=new EventSource('/api/events?t='+encodeURIComponent(T));es.onmessage=e=>{liveOk=true;try{take(JSON.parse(e.data))}catch{}};es.onerror=()=>{liveOk=false;setLive()}}
 function setLive(){const l=document.getElementById('live');l.className='live'+(liveOk?'':' off');l.innerHTML='<i></i>'+(liveOk?'即時':'每 15 秒更新')+(data?' · '+new Date(data.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'')}
-// Everything that waits for the founder, the oldest first: approvals (a), questions and new goals (w). Rules come last.
+// Everything that waits for the founder, the newest first: approvals (a), questions and new goals (w). Rules come last.
+// One they have begun (half an answer, a ticked item) stays in front of what came in since.
+const begun=x=>!!String(drafts[x.k]||'').trim()||!!x.a&&Object.values(ticks[x.a.id+'@'+x.a.dir]||{}).some(Boolean);
 // A way of working somebody proposed is not in it: it stands by itself at the foot of Today and is not counted.
 const asked=r=>r.approvals.filter(a=>!a.way);
 function queue(){const q=[];for(const r of data.rooms){for(const a of asked(r))q.push({r,a,k:a.id+a.dir,kind:a.kind,at:a.askedMs||0});for(const w of r.waiting||[])q.push({r,w,k:w.key+w.dir,kind:w.kind==='chat'?'question':w.kind,at:w.atMs||0})}
-return q.sort((x,y)=>(later.indexOf(x.k)-later.indexOf(y.k))||((x.kind==='rule')-(y.kind==='rule'))||(x.at-y.at))}
+return q.sort((x,y)=>(later.indexOf(x.k)-later.indexOf(y.k))||(begun(y)-begun(x))||((x.kind==='rule')-(y.kind==='rule'))||(y.at-x.at))}
 const kindName=k=>({approve:'批准',delete:'刪嘢',rule:'新規矩',question:'問你',goal:'新目標',task:'卡住'}[k]||'批准');
 const CHOICES={keep:'照做',improve:'做改良版',later:'遲啲先做',drop:'唔做'};
 const stopBtn=c=>c.stop?'<button class="all" data-stop="'+esc(c.stop)+'" data-c="'+esc(c.id)+'">⏹ 停</button>':'';
@@ -60,7 +64,7 @@ const html=rule?'<span>邊度要跟？</span>'+(room?'<button class="b no" data-
 if(ruleHtml!==html)bar.innerHTML=ruleHtml=html}
 async function saveRule(b){const i=document.getElementById('words'),m=RULE.exec(i.value),to=box;if(!m||busy)return;busy=true;const off=x=>document.querySelectorAll('button[data-rule]').forEach(e=>{e.disabled=x});off(true);
 try{await post('/api/rule',{text:m[1],scope:b.dataset.rule,project:b.dataset.room});busy=false;if(box===to)i.value='';drafts['say:'+to]='';tab='talk';open=null;draw();load()}catch(x){busy=false;off(false);alert(x.message)}}
-function draw(){stale=false;shown={};if(editing!==open)editing=null;memPlace();const q=queue();document.getElementById('date').textContent=new Date(data.at).toLocaleDateString('zh-HK',{month:'long',day:'numeric',weekday:'short'})+' · 今日';setLive();
+function draw(){stale=false;shown={};if(editing!==open)editing=null;memPlace();const q=queue();top=q.length?q[0].k:'';document.getElementById('date').textContent=new Date(data.at).toLocaleDateString('zh-HK',{month:'long',day:'numeric',weekday:'short'})+' · 今日';setLive();
 document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
 sayBox();
 document.getElementById('main').innerHTML=tab==='today'?today(q):tab==='talk'?talk(q):projects();
@@ -165,6 +169,7 @@ const f=e.target.closest('input[data-find]');if(f){const m=mem,q=m.q=f.value;set
 // The words are out of the way: draw what came in meanwhile. A moment later, or a tap on a button would lose its button.
 document.addEventListener('focusout',()=>setTimeout(()=>{if(stale)redraw()},400));
 document.addEventListener('click',async e=>{
+if(Date.now()-turned<700&&e.target.closest('.card.next button'))return;
 const rb=e.target.closest('button[data-rule]');if(rb){saveRule(rb);return}
 const mb=e.target.closest('button[data-mem]');if(mb){memButton(mb);return}
 const cb=e.target.closest('button[data-card]');if(cb){cardButton(cb);return}

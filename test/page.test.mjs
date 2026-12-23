@@ -90,18 +90,45 @@ const ask = (id, askedMs, kind = 'approve') => ({ id, dir: '/a', who: 'w', title
 const question = (key, atMs, extra = {}) => ({ kind: 'question', key, dir: '/a', id: key, who: 'Website', text: `what ${key}?`, suggested: '', atMs, ...extra });
 const order = (p) => p.run('queue().map(x=>x.a?x.a.id:x.w.key).join()');
 
-test('the queue: every kind, the oldest first, rules last, and what was put off after those', () => {
+test('the queue: every kind, the newest first, rules last, and what was put off after those', () => {
   const p = page();
   p.take([project('a', { approvals: [ask('p2', 200), ask('r1', undefined, 'rule'), ask('p5', 500)], waiting: [question('q4', 400), { kind: 'goal', key: 'g3', dir: '/a', id: 'g3', text: 'Mugs', atMs: 300, recommendation: 'improve', suggested: 'Better mugs', reason: 'cheap' }] }), project('b', { waiting: [question('q1', 100)] })]);
-  assert.equal(order(p), 'q1,p2,g3,q4,p5,r1');
+  assert.equal(order(p), 'p5,q4,g3,p2,q1,r1');
   assert.equal(p.head(), '有 6 件事等你。');
   assert.match(p.main(), /之後仲有 5 件/);
-  p.run("later.push('q1/a');draw()");
-  assert.equal(order(p), 'p2,g3,q4,p5,r1,q1');
+  p.run("later.push('p5/a');draw()");
+  assert.equal(order(p), 'q4,g3,p2,q1,r1,p5');
   p.take([project('a', { waiting: Array.from({ length: 12 }, (_, i) => question(`q${i}`, i + 1)) })]);
   assert.match(p.main(), /仲有 3 件未列出。/);
   p.take([project('a')]);
   assert.equal(p.head(), '冇嘢等你。');
+});
+
+test('what the founder has begun stays in front of what came in since, unless they put it off', () => {
+  const p = page();
+  const rm = { ...ask('rm', 1, 'delete'), items: [{ path: '/a/x', kind: 'file' }, { path: '/a/y', kind: 'file' }] };
+  p.take([project('a', { approvals: [rm, ask('new', 9)] })]);
+  assert.equal(order(p), 'new,rm');
+  p.run("ticks['rm@/a']={1:true}");
+  assert.equal(order(p), 'rm,new');
+  p.run("ticks['rm@/a']={1:false}");
+  assert.equal(order(p), 'new,rm');
+  p.run("ticks['rm@/a']={1:true};later.push('rm/a')");
+  assert.equal(order(p), 'new,rm');
+});
+
+test('a card that a newer one just replaced does not take the tap meant for it', async () => {
+  const p = page({ reply: () => ({ ok: true }) });
+  const decided = () => p.sent.filter(([url]) => url.startsWith('/api/decide')).map((x) => x[1].id);
+  const no = (id) => { const b = { dataset: { i: id, d: '/a', y: '0' }, textContent: '拒絕', classList: { contains: () => false } }; return p.on.click({ target: { closest: (s) => (s === 'button[data-i]' || s === '.card.next button' ? b : null) } }); };
+  p.take([project('a', { approvals: [ask('old', 1)] })]);
+  p.take([project('a', { approvals: [ask('old', 1), ask('new', 2)] })]);
+  assert.equal(order(p), 'new,old');
+  await no('new');
+  assert.deepEqual(decided(), [], 'the finger was on its way to the old card');
+  p.run('turned-=1000');
+  await no('new');
+  assert.deepEqual(decided(), ['new']);
 });
 
 test('a card per kind, with everything from outside escaped', () => {
@@ -149,12 +176,13 @@ test('half an answer is not lost to an update, and the newest is drawn afterward
 test('sending an answer: what was on screen goes, the line it gets back is shown, a refusal keeps the words', async () => {
   let out = { error: '入面好似有密碼' };
   const p = page({ reply: () => out });
-  p.take([project('a', { waiting: [question('q1', 1, { suggested: 'dark' }), question('q2', 2)] })]);
+  p.take([project('a', { waiting: [question('q1', 2, { suggested: 'dark' }), question('q2', 1)] })]);
   const err = {};
   p.area = { value: '光', dataset: { w: 'q1/a' } };
   const card = { querySelector: (s) => (s === 'textarea' ? p.area : err), querySelectorAll: () => [] };
   const tap = (how) => p.on.click({ target: { closest: (s) => (s === 'button[data-do]' ? { dataset: { w: 'q1/a', do: how }, closest: () => card } : null) } });
-  const until = async (f) => { while (!f()) await new Promise((r) => { setImmediate(r); }); };
+  // Not for ever: a page that never answers must fail this test, not keep the whole run alive.
+  const until = async (f) => { const end = Date.now() + 10e3; while (!f()) { assert.ok(Date.now() < end, 'the page never got there'); await new Promise((r) => { setImmediate(r); }); } };
   await tap('send');
   await until(() => err.textContent);
   assert.equal(err.textContent, '入面好似有密碼');

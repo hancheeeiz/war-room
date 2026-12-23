@@ -71,11 +71,12 @@ test('the list: tick what you want, one button for all of it, and only that is d
   assert.match(list.text, /有 4 樣等你/);
   assert.ok(!/origin main|firebase|stripe/.test(list.text), 'commands never leave');
   assert.ok(!p.button(list, '✅ 准'), 'nothing to allow until something is ticked');
-  await p.tap(list, '▫️ 1');
-  await p.tap(list, '▫️ 2');
-  await p.tap(list, '☑️ 2'); // changed my mind
+  // The newest stands first: 1 money, 2 vercel, 3 firebase, 4 git push.
+  await p.tap(list, '▫️ 4');
   await p.tap(list, '▫️ 3');
-  assert.match(list.text, /☑️ 1\./);
+  await p.tap(list, '☑️ 3'); // changed my mind
+  await p.tap(list, '▫️ 2');
+  assert.match(list.text, /☑️ 4\./);
   await p.tap(list, '✅ 准 2 樣');
   assert.deepEqual([a, b, c, money].map((x) => p.get(x).status), ['approved', 'pending', 'approved', 'pending']);
   assert.match(list.text, /准咗 2 樣/);
@@ -90,6 +91,20 @@ test('the list: tick what you want, one button for all of it, and only that is d
   await p.tap(list, '❌ 唔准 1 樣');
   assert.equal(p.get(money).status, 'denied');
   assert.match(list.text, /冇嘢等你批/);
+});
+
+test('the newest stands first, and a ticked one that newer ones push off the list is not decided unseen', async (t) => {
+  const p = await phone(t, 'Newest');
+  const old = ask(p.store, 'git push', 'git push origin main');
+  const list = await p.type('/list');
+  await p.tap(list, '▫️ 1');
+  const more = Array.from({ length: 8 }, (_, i) => ask(p.store, 'deploy', `firebase deploy --only functions:f${i}`));
+  await p.tap(list, '🔄 更新');
+  assert.match(list.text, /有 9 樣等你（呢度係最新嗰 8 樣）/);
+  assert.ok(!p.button(list, '✅ 准'), 'what is not shown is not ticked');
+  await p.tap(list, '▫️ 1');
+  await p.tap(list, '✅ 准 1 樣');
+  assert.deepEqual([old, ...more].map((x) => p.get(x).status), [...Array(8).fill('pending'), 'approved'], 'number 1 is the newest');
 });
 
 test('ticks belong to one message, a changed list is shown again, and strangers are ignored', async (t) => {

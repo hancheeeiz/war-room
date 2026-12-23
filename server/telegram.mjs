@@ -641,8 +641,8 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
   const PAGE = 8;
   const keyOf = (dir, ap) => crypto.createHash('sha256').update(`${dir}|${ap.id}|${ap.askedMs}`).digest('hex').slice(0, 16);
   const allAsks = () => overview().flatMap((r) => r.approvals.map((ap) => ({ ...ap, dir: ap.dir || r.dir, room: r.name })))
-    .map((ap) => ({ ...ap, reasons: ap.reasons || [], key: keyOf(ap.dir, ap) }))
-    .sort((a, b) => !!a.way - !!b.way || (a.kind === 'rule') - (b.kind === 'rule') || (a.askedMs || 0) - (b.askedMs || 0));
+    .map((ap) => ({ ...ap, reasons: ap.reasons || [], key: keyOf(ap.dir, ap) })).reverse()
+    .sort((a, b) => !!a.way - !!b.way || (a.kind === 'rule') - (b.kind === 'rule') || (b.askedMs || 0) - (a.askedMs || 0));
   const findAsk = (key) => {
     const old = load().sent[key];
     return allAsks().find((a) => a.key === key || (old && a.dir === old.dir && a.id === old.id));
@@ -664,6 +664,8 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const shown = all.slice(0, PAGE);
     if (!shown.length) return { text: [note, '👍 冇嘢等你批。'].filter(Boolean).join('\n\n'), reply_markup: { inline_keyboard: [[{ text: '🔄 再睇', callback_data: 'list' }]] } };
     const on = ticks(messageId).filter((k) => shown.some((a) => a.key === k));
+    // Newer ones can push a ticked one off the list: what is not shown is not ticked.
+    if (on.length !== ticks(messageId).length) setTicks(messageId, on);
     const lines = shown.map((a, i) => {
       const items = a.items || [];
       const line = a.way ? `${what(a)}（撳「睇晒」先准得）` : a.kind === 'rule' ? `新規矩：${String(a.title).slice(0, 200)}` : `${what(a)}${items.length ? `：${items.slice(0, LIST_ITEMS).map(nameOf).join('、')}${items.length > LIST_ITEMS ? ` …共 ${items.length} 樣（撳「逐樣揀」先准得）` : ''}` : ''}`;
@@ -675,7 +677,7 @@ export function telegramBot({ overview, decide, say, answer = none, goal = none,
     const act = on.length ? [[{ text: `✅ 准 ${on.length} 樣`, callback_data: 'ly' }, { text: `❌ 唔准 ${on.length} 樣`, callback_data: 'ln' }]] : [];
     const every = { text: on.length === shown.length ? '▫️ 全部唔揀' : '☑️ 揀晒', callback_data: on.length === shown.length ? 'none' : `all:${crypto.createHash('sha256').update(shown.map((a) => a.key).join()).digest('hex').slice(0, 10)}` };
     return {
-      text: [note, `📋 有 ${all.length} 樣等你${all.length > PAGE ? `（呢度係最耐嗰 ${PAGE} 樣）` : ''}。撳數字揀，再撳准定唔准：`, ...lines].filter(Boolean).join('\n\n'),
+      text: [note, `📋 有 ${all.length} 樣等你${all.length > PAGE ? `（呢度係最新嗰 ${PAGE} 樣）` : ''}。撳數字揀，再撳准定唔准：`, ...lines].filter(Boolean).join('\n\n'),
       reply_markup: { inline_keyboard: [...rowsOf(tick, 4), ...rowsOf(picks, 2), ...act, [every, { text: '🔄 更新', callback_data: 'list' }]] },
     };
   }

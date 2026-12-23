@@ -1,4 +1,0 @@
-{"type":"custom-title","customTitle":"Forge 後台"}
-{"type":"assistant","timestamp":"2026-12-15T08:40:04.799Z","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"準備好。"}]}}
-{"type":"assistant","timestamp":"2026-12-15T09:20:01.261Z","message":{"model":"claude-opus-5-5","content":[{"type":"tool_use","name":"mcp__plugin_war-room_war-room__get_task_packet","input":{"agent":"backend"}}]}}
-{"type":"assistant","timestamp":"2026-12-15T09:20:01.560Z","message":{"model":"claude-opus-5-5","content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/Users/fernando/Projects/war-room/test/.scratch-day/forge/login.js","old_string":"a","new_string":"b"}}]}}

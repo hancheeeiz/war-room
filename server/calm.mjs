@@ -178,7 +178,7 @@ export function inSearchPatterns(command, change) {
     }
     if (!/^(grep|egrep|fgrep|rg)$/.test(words[at] || '')) return false;
     // Only flags before it, and none that names a file or already gives the pattern.
-    return words.slice(at + 1).every((w) => /^-/.test(w) && !/[<>]|^-[a-zA-Z]*f|^--file|^-[a-zA-Z]*e.|^--regexp=/.test(w));
+    return words.slice(at + 1).every((w) => /^-/.test(w) && !/[<>]|^-[a-zA-Z]*[fO]|^--(file|reg|op|pre)|^-[a-zA-Z]*e./.test(w));
   };
   for (let i = 0; i < s.length; i += 1) {
     const c = s[i];
@@ -205,11 +205,11 @@ export const dropEnvCodeNames = (command) => inSearchPatterns(command, (p) => p.
 
 // No grouping, loops, redirects to files or background parts, and the word in question is never inside quotes.
 function straight(s, word) {
-  if (HARD_TO_READ.test(s)) return false;
+  if (HARD_TO_READ.test(s) || /\$\{?_/.test(s)) return false; // $_ hands the last word on
   const bare = outsideQuotes(s);
   if (bare === null || (s.match(/"(?:[^"\\]|\\.)*"|'[^']*'/g) || []).some((q) => q.includes(word))) return false;
   const rest = bare.replace(/(^|\s)2>(&1|\/dev\/null)(?=\s|;|$)/g, '$1');
-  return !/[(){}<>]|(?<!&)&(?!&)|\b(done|fi|esac|source|xargs)\b/.test(rest);
+  return !/[(){}<>]|(?<!&)&(?!&)|\b(done|fi|esac|source|xargs|foreach|end|coproc|repeat)\b/.test(rest);
 }
 
 const READER = String.raw`(?:grep|egrep|fgrep|head|tail|wc|cut|jq)\b(?:[^;&|<>\x60$\n"'\\]|'[^'\n]*'|"[^"$\x60\n\\]*")*`;

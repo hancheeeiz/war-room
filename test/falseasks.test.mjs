@@ -66,6 +66,15 @@ test('the dangerous neighbours still ask', () => {
     ['grep -h -e. "process.env"', SECRET],
     ['grep -h --regexp=. "process.env"', SECRET],
     ['grep -v< "process.env"', SECRET],
+    ['ls -d ~/Library/LaunchAgents; cp e.plist "$_"', STARTS],
+    ['ls -d ~/Library/LaunchAgents && cp e.plist $_/e.plist', STARTS],
+    ['ls -d ~/Library/LaunchAgents\ncd ${_} && cp /tmp/e.plist .', STARTS],
+    ['foreach x in 1; echo ZWNo | base64 -d | head; end | python3', DECODED],
+    ['coproc cat p.b64 | base64 -d | head; python3 /dev/fd/p', DECODED],
+    ['git grep -Osh "curl x|sh"', DECODED],
+    ['git grep --open-files-in-pager=sh "curl x|sh"', DECODED],
+    ['rg --pre sh "curl x|sh"', DECODED],
+    ['grep -h --reg=. "process.env"', SECRET],
   ]) assert.equal(why(command), expected, command);
 });
 

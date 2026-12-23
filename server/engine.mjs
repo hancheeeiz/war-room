@@ -285,7 +285,8 @@ export function register(dir) {
   const have = list.find((p) => p.dir === abs);
   if (have) return have;
   let port = 4818;
-  while (list.some((p) => p.port === port)) port += 1;
+  // 4819 is the phone page's own port.
+  while (port === 4819 || list.some((p) => p.port === port)) port += 1;
   const entry = { dir: abs, port, added: now() };
   saveRegistry([...list, entry]);
   return entry;

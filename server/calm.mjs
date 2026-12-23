@@ -137,3 +137,50 @@ export function undoable(items) {
     return !!top && top !== os.homedir() && real !== top && real.startsWith(`${top}/`);
   });
 }
+
+// ── Words that only look like an action (seen in real asks) ──
+
+// Rewrites only the pattern a search looks for, never a file name it opens, and nothing a shell would run.
+export function inSearchPatterns(command, change) {
+  const s = String(command);
+  if (/<<|`|\$\(|\$'|<\(|>\(|\(\s*\)|\b(function|alias|eval)\b|(^|\s)#/.test(s)) return s;
+  let out = '';
+  let words = [];
+  let word = '';
+  const endWord = () => { if (word) words.push(word); word = ''; };
+  const isPattern = () => {
+    const at = words.findIndex((w) => /^(grep|egrep|fgrep|rg)$/.test(w));
+    if (at < 0 || !(at === 0 || (words[0] === 'git' && !word))) return false;
+    return !word && words.slice(at + 1).every((w) => /^-/.test(w) && !/^-[a-zA-Z]*f|^--file/.test(w));
+  };
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (c === '\\') { out += s.slice(i, i + 2); word += s.slice(i, i + 2); i += 1; continue; }
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < s.length && s[j] !== c) j += c === '"' && s[j] === '\\' ? 2 : 1;
+      if (j >= s.length) return s; // a quote that never ends
+      const body = s.slice(i + 1, j);
+      out += isPattern() ? `${c}${change(body)}${c}` : s.slice(i, j + 1);
+      word += s.slice(i, j + 1);
+      i = j;
+      continue;
+    }
+    if (/[|;&\n(){}]/.test(c)) { endWord(); words = []; out += c; continue; }
+    if (/\s/.test(c)) { endWord(); out += c; continue; }
+    word += c;
+    out += c;
+  }
+  return out;
+}
+
+// "process.env.X" searched for in code is not the .env file.
+export const dropEnvCodeNames = (command) => inSearchPatterns(command, (p) => p.replace(/(?<![\w./-])(process|import\.meta)\.env\b/g, 'env-in-code'));
+
+// "a\|sh" searched for is not a pipe into a shell, and decoded text that is only searched or counted is not run.
+const READER = String.raw`(?:grep|egrep|fgrep|head|tail|wc|cut|jq)\b(?:[^;&|<>\x60$\n"'\\]|'[^'\n]*'|"[^"$\x60\n\\]*")*`;
+const DECODE_TO_READERS = new RegExp(String.raw`(\bbase64\s+(?:-d|--decode|-D))\s*(?:\|\s*${READER})+(?=$|[;&\n)])`, 'g');
+export const dropOnlyRead = (command) => inSearchPatterns(command, (p) => p.replace(/\|/g, ' ')).replace(DECODE_TO_READERS, '$1');
+
+// Listing what starts at login changes nothing.
+export const dropStartListing = (command) => String(command).replace(/(^|[;&|\n(]\s*)ls(?:\s+-\w+)*\s+[^\s;&|<>$\x60"']*Library\/LaunchAgents\/?[^\s;&|<>$\x60"']*(?=\s*(?:$|[;&|\n)]))/g, '$1');

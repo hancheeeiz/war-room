@@ -1,7 +1,7 @@
 // The guard: which tool calls need the founder's yes, including what a script would run. It only ever adds a
 // question; it cannot see everything (a program can build a command at run time), so what a chat is allowed to do
 // (war-room access) is the stronger limit.
-import { branchPushOnly, dropGitReads, dropOrdinaryStarts, dropSearchWords, dropUnusedImport, undoable } from './calm.mjs';
+import { branchPushOnly, dropEnvCodeNames, dropGitReads, dropOnlyRead, dropOrdinaryStarts, dropStartListing, dropSearchWords, dropUnusedImport, undoable } from './calm.mjs';
 import { fillPlainNames, onlyLooks, runText } from './shelltext.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -131,7 +131,9 @@ const applies = (command, why, re, roots = []) => {
   if (why === "switching off or changing the safety guard" && isReadOnly(command) && !/settings/.test(command)) return false;
   if (why === 'switching off or changing the safety guard') return GUARD_FILES.test(command.replace(WAR_ROOM_CLI, 'war-room.mjs'));
   if (why === 'deleting data' && re) { const rest = dropDisposableRm(fillPlainNames(dropSearchWords(command), roots[0]), roots); return re.test(rest); }
-  if (why === 'passwords or keys (secret file)' && re) { const rest = dropHarmlessSecretTouches(command); return rest === command || re.test(rest); }
+  if (why === 'passwords or keys (secret file)' && re) { const rest = dropEnvCodeNames(dropHarmlessSecretTouches(command)); return rest === command || re.test(rest); }
+  if (why === 'running downloaded or decoded code' && re) return re.test(dropOnlyRead(command));
+  if (why === 'making something start by itself on this computer' && re) return re.test(dropStartListing(command));
   return true;
 };
 

@@ -6,6 +6,7 @@
 // The commander's chat also waits for what the founder writes from the phone or the page, so their words start work
 // instead of lying there until somebody opens that chat. A chat that asked the founder something waits for the answer.
 // The team's work wakes chats too: a report wakes the commander, a task wakes the chat that works under its name.
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { APPROVAL_TTL_MIN } from './tools.mjs';
 import { runStatus } from './agents.mjs';
@@ -53,6 +54,13 @@ export const commanderReach = (store) => (commanderChat(store) ? chatReach(store
 
 // Did a chat end its turn with something for the founder to answer?
 export const asksSomething = (said) => /[?？]|等你決定/.test(String(said || '').trim().slice(-400));
+
+// A one-off run (claude -p "…") waits for this hook to end before it gives its answer: only a chat that stays open lets it
+// run beside it. Its command line tells; the mark in its surroundings may come from the chat that started it.
+export const isOneOff = (args) => /\s(?:-c?pc?|--print)(?=\s|$)/.test(args) && !/\s--input-format[\s=]stream-json/.test(args);
+export function oneOffParent() {
+  try { return isOneOff(execFileSync('/bin/ps', ['-ww', '-o', 'args=', '-p', String(process.ppid)], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return process.env.CLAUDE_CODE_ENTRYPOINT === 'sdk-cli'; }
+}
 const openQuestion = (store, chat) => { const names = namesOf(store, chat); return store.read('memory').some((m) => m.kind === 'question' && m.status === 'active' && names.includes(m.source)); };
 
 // ── What wakes an idle chat, besides a yes ───────────

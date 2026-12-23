@@ -927,9 +927,11 @@ If macOS asks to let it use your project folder, choose Allow.`);
       if (!chat) break;
       // Under StopFailure: the turn broke off, so its last words are the error, not a question.
       const broke = input.hook_event_name === 'StopFailure';
-      const { asksSomething, waitForYes } = await import('../server/wake.mjs');
+      const { asksSomething, oneOffParent, waitForYes } = await import('../server/wake.mjs');
       const { lastSaid } = await import('../server/carryon.mjs');
-      const text = await waitForYes(room, { ...chat, id }, { words: true, asked: !broke && asksSomething(lastSaid(input)), noteMs: 60e3, graceMs: 5000, alive: () => process.ppid === parent });
+      const alive = () => process.ppid === parent;
+      // A one-off run holds its answer back as long as this waits: only a yes it asked for is worth that.
+      const text = await waitForYes(room, { ...chat, id }, oneOffParent() ? { alive } : { words: true, asked: !broke && asksSomething(lastSaid(input)), noteMs: 60e3, graceMs: 5000, alive });
       if (text) { process.stderr.write(text); process.exitCode = 2; }
     } catch {}
     break;

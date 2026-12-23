@@ -16,7 +16,7 @@ fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 
 const { Store } = await import('../server/store.mjs');
 const { callTool, founderSays, requestApproval, resolveApproval, consumeApproval } = await import('../server/tools.mjs');
-const { asksSomething, waitForYes } = await import('../server/wake.mjs');
+const { asksSomething, isOneOff, waitForYes } = await import('../server/wake.mjs');
 const { chatReach, takeMessages } = await import('../server/chats.mjs');
 const { runGuard } = await import('../server/guard.mjs');
 
@@ -268,6 +268,34 @@ test('the real hook: a chat that ended on a question is woken by the answer', as
   answer(store, '湯');
   assert.equal(await done, 2);
   assert.match(err, /創辦人答咗你：湯/);
+});
+
+test('a one-off run (claude -p) is not held up: it waits for a yes it asked for, and for nothing else', async () => {
+  for (const [args, one] of [['claude -p "hi"', true], ['/x y/claude --model haiku --print hi', true], ['claude -cp more', true], ['claude -p --input-format stream-json --verbose', false], ['claude -p --input-format=stream-json', false], ['/x/claude --args-from-env', false], ['claude', false], ['claude --plugin-dir /a/-p-x', false]]) assert.equal(isOneOff(args), one, args);
+  const { dir, store } = room('OneOff');
+  // A parent with that command line, which starts the hook as Claude Code does.
+  const parent = path.join(base, 'parent.mjs');
+  fs.writeFileSync(parent, `import { spawn } from 'node:child_process';\nspawn(process.execPath, [${JSON.stringify(path.join(ROOT, 'bin/war-room.mjs'))}, 'hook-wake'], { stdio: 'inherit' }).on('close', (code) => process.exit(code));\n`);
+  const hook = (...args) => {
+    const child = spawn(process.execPath, [parent, ...args], { cwd: dir, env: { ...process.env, WAR_ROOM_DIR: dir } });
+    child.stdin.end(JSON.stringify({ session_id: ID, cwd: dir, hook_event_name: 'Stop', last_assistant_message: '湯定沙律？' }));
+    let err = '';
+    child.stderr.on('data', (d) => { err += d; });
+    return new Promise((r) => { child.on('close', (code) => r([code, err])); });
+  };
+  const listens = async () => { for (let i = 0; i < 600 && chatReach(store, ID) !== 'listening'; i += 1) await later(50); };
+  assert.deepEqual(await hook('-p', 'soup or salad?'), [0, '']);
+  const stays = hook('--args-from-env');
+  await listens();
+  answer(store, '湯');
+  assert.equal((await stays)[0], 2, 'a chat of the app listens');
+  const ap = ask(store, 'git push origin main');
+  const waits = hook('-p', 'push it');
+  await listens();
+  resolveApproval(store, { id: ap.id, yes: true });
+  const [code, err] = await waits;
+  assert.equal(code, 2);
+  assert.match(err, /said yes to a1/);
 });
 
 // Costs a little of the founder's plan, so only on request: WAR_ROOM_LIVE=1. A real Claude chat, idle after its turn

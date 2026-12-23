@@ -112,6 +112,9 @@ const GOAL_OFF = /^\s*(唔使做到完|停止做到完)\s*[。.!！]?\s*$/;
 const line = (words, not = '') => new RegExp(`^[^\\p{L}\\p{N}\\n「『《"'“‘\`(（]*${words}[\\s*_]*[:：]${not}`, 'imu');
 const DONE = line('目標完成');
 const WAITING = line('等你決定', '(?![\\s*_]*(?:冇|無|沒有|唔使|none|n/a|nothing|[-—]+)(?:嘢|事|需要)?[\\s*_]*(?:$|[。.，,；;(（]))');
+// Beside 目標完成 that line is often there only to be complete: 「暫時冇」, 「沒有需要你決定的事」, 「（冇）」. Only such words, up to
+// the first stop: 「冇 domain，要你買」 is something they have to do.
+const NOTHING = /^(?!.*(?:但|不過|除咗|除了|只係|淨係|\bbut\b|except))[\s*_（(]*(?:暫時|目前|而家|現時|現在|都|再|\s)*(?:冇|無|毋|沒有|未有|不需要|不用|唔使|唔需要|none|nil|n\/a|nothing|no)(?:其他|任何|特別|咩|乜|晒|需|須|要|用|由?你|創辦人|決定|揀|選擇|處理|做|嘅|的|之|嘢|事項|事情|事|項目|東西|問題|喇|啦|了|\s|needed|else|for you|to decide)*[\s*_]*(?:$|[\n。.，,；;！!）)(（])/i;
 const OTHERS = line('等其他\\s*chat');
 const GO_ON = /^\s*(繼續|再做|continue|go on)\s*[。.!！]?\s*$/i;
 const GOAL_MAX = 20;
@@ -282,8 +285,9 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   const open = store.read('messages').filter(stillOpen(goal)).map((m) => m.id);
   // How it ended, for the founder's phone: the part of the chat's own words that says so.
   // until: the line where the next such part begins.
+  const after = (mark) => text.slice(text.search(mark)).replace(mark, '').replace(/^[\s*_]+/, '');
   const ending = (mark, most = 300, until) => {
-    const all = text.slice(text.search(mark)).replace(mark, '').replace(/^[\s*_]+/, '');
+    const all = after(mark);
     const words = until?.test(all) ? all.slice(0, all.search(until)) : all;
     return SECRET.test(words) || KEYS.test(words) ? '' : words.trim().slice(0, most);
   };
@@ -293,7 +297,7 @@ export function goalOnStop(store, chat, said, look, at = Date.now()) {
   const end = (how) => { setGoal(store, chat.id, null); store.log({ agent: 'war-room', event: 'chat_goal_done', text: `${chat.title || chat.id} ${how}` }); return null; };
 
   const done = DONE.test(text);
-  const waits = WAITING.test(text);
+  const waits = WAITING.test(text) && !(done && NOTHING.test(after(WAITING)));
   if (!done && waits) { news('waiting', ending(WAITING)); return rest('founder'); }
   // It waits for the founder, and it was the team or War Room that woke it: it still waits.
   if (!done && ['founder', 'paused'].includes(goal.rest)) return null;

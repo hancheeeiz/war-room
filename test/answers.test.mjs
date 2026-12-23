@@ -23,7 +23,7 @@ fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\necho "$WAR_ROOM_AGENT" >>
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
 const { Store } = await import('../server/store.mjs');
-const { callTool } = await import('../server/tools.mjs');
+const { callTool, founderSays } = await import('../server/tools.mjs');
 const { seeChat, takeMessages, undelivered, deliveryText } = await import('../server/chats.mjs');
 const { answerChat, answerQuestion, decideGoal, waitingFor } = await import('../server/answers.mjs');
 const { snapshot } = await import('../server/secretary.mjs');
@@ -243,7 +243,20 @@ test('two chats of the same name keep their own record, goal and place; a new se
   const same = [undefined, 'the shop', NEW];
   assert.deepEqual(comes(withGoal({ waiterPid: process.pid, waiterMs: Date.now() })), apart, 'one that listens is there');
   assert.deepEqual(comes(withGoal({ waiterPid: process.pid, waiterMs: Date.now(), state: 'ended' })), same, 'its session ended');
-  assert.deepEqual(comes(withGoal({ waiterPid: process.pid, waiterMs: Date.now() }), { source: 'clear' }), same);
+  assert.deepEqual(comes(withGoal({ waiterPid: process.pid, waiterMs: Date.now() }), { source: 'clear' }), [undefined, undefined, NEW], 'after /clear the place, not what they typed there');
+  assert.deepEqual(comes(withGoal({ goal: { ...goal, phone: true } }), { source: 'clear' }), same, 'but what they gave from the phone');
+  const both = withGoal({ goal: { ...goal, text: 'the shop\n另外：a footer', msgIds: [1] } });
+  founderSays(both, 'Founder: a footer', { goal: true, words: 'a footer' });
+  assert.deepEqual(comes(both, { source: 'clear' }), [undefined, 'a footer', NEW], 'of both, that part');
+  // The chat hears that it still holds, and only then.
+  for (const phone of [true, false]) {
+    const { dir, store } = room();
+    store.update('chats', (c) => { c[CMD].goal = { ...goal, ...(phone && { phone }) }; });
+    const start = () => spawnSync(process.execPath, [path.join(ROOT, 'bin/war-room.mjs'), 'hook-session-start'], { cwd: dir, input: JSON.stringify({ session_id: NEW, cwd: dir, transcript_path: transcript, source: 'clear' }), encoding: 'utf8', env: { ...process.env, WAR_ROOM_DIR: dir } }).stdout;
+    assert.equal(/still holds here: \\"the shop\\"[\s\S]*唔使做到完/.test(start()), phone);
+    assert.doesNotMatch(start(), /still holds here/, 'once');
+  }
+  assert.deepEqual(comes(withGoal({ state: 'ended', lastMs: Date.now() - 21 * 86400e3 })), [undefined, undefined, NEW], 'closed weeks ago');
   assert.deepEqual(comes(withGoal()), same, 'nothing seen of it');
   try {
     appChat(CMD, { title: 'Boss', needs: 'x' });
@@ -254,6 +267,25 @@ test('two chats of the same name keep their own record, goal and place; a new se
     fs.renameSync(file(CMD), `${file(CMD)}.old`);
     assert.deepEqual(comes(withGoal({ state: 'working' })), same);
   } finally { for (const f of [file(CMD), `${file(CMD)}.old`, file(NEW)]) fs.rmSync(f, { force: true }); }
+});
+
+test('「停」 to a chat that asked something and is on a 做到完: it ends, and the question no longer waits', () => {
+  const { dir, store } = room();
+  const file = path.join(process.env.WAR_ROOM_APP_DIR, 'claude-code-sessions', 'a', 'b', `local_${B}.json`);
+  const asked = () => overview().find((r) => r.dir === dir).waiting.map((w) => w.text);
+  try {
+    appChat(B, { title: 'Website', needs: 'Go live?', cwd: dir, at: Date.now() + 6000 });
+    store.update('chats', (c) => { c[B].goal = { text: 'the shop', n: 2, since: '2026-12-22 10:00', rest: 'founder' }; c[B].lastMs = Date.now() - 5000; });
+    const real = Date.now;
+    Date.now = () => real() + 7000; // the list of the app's chats is kept for some seconds
+    try {
+      assert.deepEqual(asked(), ['Go live?']);
+      answerChat(store, B, '停');
+      assert.deepEqual(asked(), []);
+      assert.equal(store.read('chats')[B].goal, undefined);
+      assert.equal(inbox(store, B).length, 0);
+    } finally { Date.now = real; }
+  } finally { fs.rmSync(file, { force: true }); }
 });
 
 test('a chat that comes back as a new session still gets its answer', () => {

@@ -11,7 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { registered } from './engine.mjs';
 import { explainApproval, reasonsOf, shortWhat, shortWhatAll } from './explain.mjs';
-import { Store, addressOf, likeness, sameKey, userConfig, userDir } from './store.mjs';
+import { Store, addressOf, likeness, now, sameKey, userConfig, userDir } from './store.mjs';
+import { dutyOf } from './relay.mjs';
 import { chatList, commanderChat, groupAsks } from './chats.mjs';
 import { attached, fileMark, isPicture, keptFile, stillKept } from './files.mjs';
 import { goalNews, newsText } from './night.mjs';
@@ -25,7 +26,7 @@ import { PAGE } from './hubpage.mjs';
 import { CARD_MOST, PROFILE_CAP, RULE_MOST, addBrainRule, brainRules, keepLoose, knownProjects, looseThoughts, placeLoose, profile, projectName, rememberEverywhere, saidByFounder, sharedMemory, writeCard, writeProfile } from './brain.mjs';
 import { KIND_NAME, allMemory, bringBack, isRule, memoryAt, memoryList, setMemory } from './memory.mjs';
 import { FROM_FOUNDER, REPLACEABLE, leftOver, memoryLines, projectNamed, readParts, refusedParts } from './sort.mjs';
-import { STOP, answerChat, answerQuestion, answerStuck, decideGoal, stopGoal, waitingFor } from './answers.mjs';
+import { STOP, answerChat, answerQuestion, answerStuck, decideGoal, running as runs, stopGoal, waitingFor } from './answers.mjs';
 import { whenText } from './broke.mjs';
 import { endsGoal, tellsBreak } from './carryon.mjs';
 import { commanderReach } from './wake.mjs';
@@ -203,20 +204,41 @@ export function stopChat({ dir, id, since }) {
 }
 
 // "唔使做到完" from the phone or the page: what they gave this project from there; only when there is none of that, also
-// what they typed in its chats. Words still on their way are handed over, but no longer carried on until done.
+// what they typed in its chats. Words still on their way are handed over, but no longer carried on until done. What the
+// secretary is still reading goes to nobody.
 const onItsWay = (m) => m.open && m.goal && !m.deliveredTo?.length;
-// "停" by itself means the same while a job runs there or is on its way. As a reply to something it may be an answer to
-// that, so then only the plain word counts.
-const meansStop = (room, said, re) => STOP.test(said) && (!re || /停|stop/i.test(said))
-  && (room.dirs || [room.dir]).map(storeOf).some((s) => Object.values(s.read('chats')).some((c) => c.goal) || s.read('messages').some(onItsWay));
-function stopAll(room) {
+// What they said for this project and the secretary is still reading.
+const stillRead = (room) => readThread().filter((e) => e.kind === 'say' && e.thinking && e.project === room.name);
+// "停" by itself means the same while a job runs there or is on its way, and then takes back what no chat has taken yet.
+const meansStop = (room, said) => STOP.test(said)
+  && (stillRead(room).length > 0 || (room.dirs || [room.dir]).map(storeOf).some((s) => Object.values(s.read('chats')).some((c) => c.goal) || s.read('messages').some(onItsWay)));
+function stopAll(room, { takeBack = false } = {}) {
   const lines = [];
   const stores = (room.dirs || [room.dir]).map(storeOf);
+  // Handed to nobody any more: what the secretary says to it is dropped (take in sayTo).
+  const unsaid = stillRead(room).filter((e) => thoughtOver(e.id));
   const on = stores.flatMap((store) => Object.values(store.read('chats')).filter((c) => c.goal).map((c) => ({ store, c })));
   const phone = on.filter(({ c }) => c.goal.phone);
   for (const { store, c } of phone.length ? phone : on) lines.push(`「${short(c.title || c.name || '一個 chat')}」：${stopGoal(store, c.id)}`);
-  const coming = stores.reduce((n, store) => n + store.update('messages', (all) => { const them = all.filter(onItsWay); for (const m of them) delete m.goal; return them.length; }), 0);
-  if (coming) lines.push(`仲未送到嗰 ${coming} 句會照送，但做一轉就算。`);
+  for (const store of stores) {
+    const coming = store.update('messages', (all) => {
+      const them = all.filter(onItsWay);
+      for (const m of them) if (takeBack) Object.assign(m, { open: false, closedBy: 'founder', closed: now() }); else delete m.goal;
+      return them.map((m) => ({ ...m }));
+    });
+    if (!coming.length) continue;
+    const { commander } = store.config();
+    if (!takeBack) { lines.push(`仲未送到嗰 ${coming.length} 句會照送，但做一轉就算。`); continue; }
+    // Some may have lain there for days: they read which ones.
+    const which = `${coming.slice(-5).map((m) => `「${short(m.words || m.text)}」`).join('、')}${coming.length > 5 ? `，同之前 ${coming.length - 5} 句` : ''}`;
+    if (!runs(store, commander) && !dutyOf(store, commander)) lines.push(`未開工，已經收返，唔會做：${which}`);
+    else {
+      // One started in the background, or on duty in another app, may have read them: that is not seen, so it is told too.
+      founderSays(store, `Founder: 停\n(They take back ${coming.map((m) => `#${m.id} "${short(m.words || m.text, 200)}"`).join(', ')}. Do not start on it. What is half-way: leave it working, and stop.)`, { words: '停', wake: false });
+      lines.push(`收返咗：${which}\n大佬開緊工，可能已經做緊，所以留咗話叫佢停：佢下次睇訊息先見到。`);
+    }
+  }
+  if (unsaid.length) lines.push(`${unsaid.map((e) => `「${short(e.text)}」`).join('、')}未交俾任何人，已經收返，${takeBack ? '唔會做' : '想做一轉就再講一次'}。`);
   return `【${room.name}】${lines.join('\n') || '而家冇 chat 做緊「做到完」，冇嘢要停。'}`;
 }
 
@@ -485,8 +507,9 @@ export function sayTo(room, said, { sure = false, named = sure, files = [], re =
     addToThread({ from: 'it', kind: 'ack', project: room.name, text });
     return text;
   }
-  if (endsGoal(said) || meansStop(room, said, re)) {
-    const text = stopAll(room);
+  const takeBack = meansStop(room, said);
+  if (takeBack || endsGoal(said)) {
+    const text = stopAll(room, { takeBack });
     quietly(() => addToThread({ from: 'me', kind: 'say', project: room.name, text: words }, { from: 'it', kind: 'ack', project: room.name, text }));
     return text;
   }

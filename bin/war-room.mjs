@@ -902,11 +902,14 @@ If macOS asks to let it use your project folder, choose Allow.`);
     const room = roomFor(input, store);
     if (!room.exists()) break;
     let chat = null;
-    try { chat = seeChat(room, input, 'start'); } catch {}
+    let known = true;
+    try { known = !!room.read('chats')[String(input.session_id || '')]; chat = seeChat(room, input, 'start'); } catch {}
     const cfg = room.config();
     const me = chat?.id === cfg.commanderChat ? cfg.commander : chat ? address(chat) : process.env.WAR_ROOM_AGENT;
     let additionalContext = brief(room, me || 'unnamed chat (set WAR_ROOM_AGENT, or use the name the commander gave you)');
     if (chat) additionalContext += `\n\nThis chat's war-room id: ${chat.id}${chat.title ? ` ("${chat.title}")` : ''}; other chats reach you with post_message to "${address(chat)}". The founder's page lists you by yourself.${chat.id === cfg.commanderChat ? ' You are the commander: what the founder types on the page reaches you here.' : ' If this chat is the founder\'s commander, the founder runs /war-room in it once (or the chat calls name_chat with this id and commander: true).'}`;
+    // It came along from the session before this one, and nothing the founder sees says so.
+    if (!known && chat?.goal) additionalContext += `\n\nThe founder's 做到完 from before this session still holds here${chat.goal.text ? `: "${chat.goal.text.slice(0, 150)}"` : ''}. You are sent on until it is done. Say so in your first reply, in one line of Traditional Chinese, and that 「唔使做到完」 ends it.`;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
     break;
   }

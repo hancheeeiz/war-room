@@ -32,7 +32,7 @@ const line = (reach, chat) => ({
   limit: `⛽️ 留咗俾佢，但用量到頂，${whenText(chat?.broke?.resetAt)} 先恢復。到時佢冇郁，就開返「${nameOf(chat)}」講句嘢。`,
 }[reach] || `⚠️ 佢瞓咗。開返「${nameOf(chat)}」講句嘢，佢就會收到。`);
 const toChat = (store, id, chat) => line(chatReach(store, id), { ...chat, broke: store.read('chats')[id]?.broke });
-const running = (store, name) => { const r = store.read('runs').filter((x) => x.name === name).pop(); return !!r && runStatus(r) === 'running'; };
+export const running = (store, name) => { const r = store.read('runs').filter((x) => x.name === name).pop(); return !!r && runStatus(r) === 'running'; };
 
 // To the commander: its chat when there is one, else one started in the background.
 function toCommander(store, text, { start = true, words } = {}) {
@@ -45,14 +45,20 @@ function toCommander(store, text, { start = true, words } = {}) {
 }
 
 // ── A chat that stopped to ask ───────────────────────
-export const STOP = /^\s*(唔使做|唔做|停|停低|停手|stop)\s*[喇啦]?\s*[。.!！]?\s*$/i; // as an answer to "再做定停？", or to a project at work (hub.mjs)
+export const STOP = /^\s*(停|停低|停手|stop)\s*[喇啦呀]?\s*[。.!！]*\s*$/i; // to a chat with a 做到完, or to a project at work (hub.mjs)
+const NO_MORE = /^\s*(唔使做|唔做)\s*[喇啦]?\s*[。.!！]?\s*$/; // only as an answer to "再做定停？": to anything else it is an ordinary no
 
 // note: what goes along to the chat and is not the founder's words (a file they attached, see files.mjs).
 export function answerChat(store, id, text, { note = '' } = {}) {
   const words = clean(text);
   // Handed over as words, a stop would give the chat fresh turns.
   const { goal } = store.read('chats')[id] || {};
-  if (goal && (endsGoal(words) || (goal.rest === 'paused' && STOP.test(words)))) return stopGoal(store, id);
+  if (goal && (endsGoal(words) || STOP.test(words) || (goal.rest === 'paused' && NO_MORE.test(words)))) {
+    const told = stopGoal(store, id);
+    // What it asked is answered with that.
+    store.update('chats', (chats) => { if (chats[id]) chats[id].answeredMs = Date.now(); });
+    return told;
+  }
   const list = chatList(store, { days: 3650 });
   const chat = list.find((c) => c.id === id);
   if (!chat) throw new Error('搵唔到嗰個 chat，可能已經封存咗。');

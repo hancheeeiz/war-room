@@ -204,6 +204,20 @@ function stillThere(old, id) {
   return his && mine ? his.appId !== mine.appId && !his.archived : waits(old) || (!!his && !his.archived && busy(old));
 }
 
+// What comes along of its 做到完. After /clear only what they gave from the phone, where they still wait for its answer: what
+// they typed in the chat ends with the talk it was typed in. Nothing of a chat that was not seen for days.
+const GOAL_HOLDS = 3 * 24 * HOUR;
+function goalAlong(store, old, cleared) {
+  const { goal } = old;
+  if (!goal || Date.now() - (old.lastMs || 0) > GOAL_HOLDS) return null;
+  if (!cleared || goal.phone) return goal;
+  const open = store.read('messages').filter((m) => m.open && (goal.msgIds || []).includes(m.id));
+  return open.length ? { ...goal, text: open.map((m) => m.words).join('\n'), phone: true } : null;
+}
+
+// What a chat does when War Room woke it. The text that did so is no text for the founder.
+const CALLED = '收到 War Room 叫，開始做';
+
 // Called from the hooks. event: start | prompt | tool | stop | broke | end. Returns the chat's record (or null).
 export function seeChat(store, input = {}, event) {
   const id = chatId(input.session_id);
@@ -214,7 +228,9 @@ export function seeChat(store, input = {}, event) {
   const state = { start: before?.state === 'working' ? 'working' : 'idle', prompt: 'working', tool: 'working', stop: 'idle', broke: 'idle', end: 'ended' }[event] || before?.state || 'idle';
   // A tool call only keeps a working chat fresh: write at most once a minute, so busy chats do not queue on the lock.
   // The doing line changes with each tool, so a change is written after 5 seconds; the same line only once a minute.
-  const doing = event === 'tool' ? describeTool(input.tool_name, input.tool_input) : event === 'prompt' ? oneLine(publicLine(input.prompt)) : null;
+  const typed = event === 'prompt' && !notTyped(input.prompt);
+  const called = event === 'prompt' && !typed && /\bWar room: /.test(input.prompt);
+  const doing = event === 'tool' ? describeTool(input.tool_name, input.tool_input) : typed ? oneLine(publicLine(input.prompt)) : called ? CALLED : event === 'prompt' ? before?.task : null;
   if (event === 'tool' && before && before.state === 'working' && !before.broke && (!as || as === before.as)) {
     const age = nowMs - (before.lastMs || 0);
     if (age < 5000 || (age < MIN && (!doing || doing === before.doing))) return before;
@@ -224,8 +240,8 @@ export function seeChat(store, input = {}, event) {
   const model = event === 'tool' ? null : chatModel(input.transcript_path);
   let tookOver = null;
   // The same app chat gets a new session id after /clear and the like: a new id with the title of a chat already
-  // listed takes that chat's place, with the name, group and app id the commander gave it, and its 做到完. Not from another
-  // chat of that name that is still there.
+  // listed takes that chat's place, with the name, group and app id the commander gave it, and its 做到完 (goalAlong). Not
+  // from another chat of that name that is still there.
   const namesakes = before || !title ? [] : Object.values(store.read('chats')).filter((x) => x.title === title && x.id !== id);
   const gone = new Set(namesakes.filter((x) => (input.source === 'clear' && namesakes.length === 1) || !stillThere(x, id)).map((x) => x.id));
   const rec = store.update('chats', (chats) => {
@@ -233,7 +249,8 @@ export function seeChat(store, input = {}, event) {
       const olds = Object.values(chats).filter((x) => gone.has(x.id)).sort((a, b) => (b.lastMs || 0) - (a.lastMs || 0));
       const old = olds[0];
       if (old) {
-        chats[id] = { id, since: old.since, name: old.name, group: old.group, appId: old.appId, turns: old.turns, as: old.as, teamWake: old.teamWake, ...(old.goal && { goal: old.goal }) };
+        const goal = goalAlong(store, old, input.source === 'clear');
+        chats[id] = { id, since: old.since, name: old.name, group: old.group, appId: old.appId, turns: old.turns, as: old.as, teamWake: old.teamWake, ...(goal && { goal }) };
         for (const x of olds) delete chats[x.id];
         tookOver = old.id;
       }
@@ -247,14 +264,14 @@ export function seeChat(store, input = {}, event) {
     // Its context was summed up: what memory showed it may be gone from it (see memoryFor).
     if (event === 'start' && input.source === 'compact') delete c.shown;
     if (doing) { c.doing = doing; c.doingMs = nowMs; }
-    if (event === 'prompt') { c.turns = (c.turns || 0) + 1; delete c.row; if (doing) c.task = doing; }
+    if (event === 'prompt') { c.turns = (c.turns || 0) + 1; delete c.row; if (typed && doing) c.task = doing; else if (called) delete c.task; }
     if (event === 'stop') c.doing = c.task ? `Finished: ${c.task}`.slice(0, 100) : c.doing;
     // Its last words (input.said, already without secrets: see publicWords) hold until it works again.
     if (event === 'stop' && input.said) c.said = input.said;
     else if (['stop', 'prompt', 'tool', 'broke'].includes(event)) delete c.said;
     // Its turn broke off (broke.mjs). endedMs: when one last ended as it should.
     if (event === 'broke') c.broke = readBreak(input, nowMs); else if (['stop', 'prompt', 'tool'].includes(event)) delete c.broke;
-    if (event === 'stop' || (event === 'prompt' && !notTyped(input.prompt))) delete c.breaks;
+    if (event === 'stop' || typed) delete c.breaks;
     if (event === 'stop') c.endedMs = nowMs;
     chats[id] = c;
     return c;

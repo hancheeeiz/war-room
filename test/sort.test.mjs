@@ -183,6 +183,29 @@ test('work is handed over once, also when the Mac slept while the secretary was 
   }
 });
 
+test('「停」 or 「唔使做到完」 while the secretary is still reading the order: nobody gets it', async () => {
+  for (const stop of ['停', '唔使做到完']) {
+    let think = null;
+    useRunner(() => new Promise((r) => { think = r; }));
+    const before = founder(shop).length;
+    say('Shop: 刪走個舊網站');
+    await until(() => think);
+    assert.match(say(stop), /^【Shop】[\s\S]*「刪走個舊網站」未交俾任何人，已經收返/);
+    const n = readThread().length;
+    think(JSON.stringify({ reply: '明白。', parts: [{ kind: 'do', project: 'Shop', words: '刪走個舊網站' }] }));
+    await later(40);
+    assert.deepEqual([founder(shop).length, readThread().length], [before, n], stop);
+  }
+  // Another project's order is not taken back.
+  let think = null;
+  useRunner(() => new Promise((r) => { think = r; }));
+  say('Shop: 換張相');
+  await until(() => think);
+  say('Forge: 唔使做到完');
+  think(JSON.stringify({ reply: '明白。', parts: [{ kind: 'do', project: 'Shop', words: '換張相' }] }));
+  await until(() => founder(shop).at(-1)?.words === '換張相');
+});
+
 test('it looks in memory once more when it needs to', async () => {
   forge.update('memory', (m) => {
     m.push({ id: 'm1', kind: 'decision', status: 'active', date: '2020-01-01', text: 'Pro costs 24.99 a month', tags: [] });

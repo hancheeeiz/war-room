@@ -292,9 +292,10 @@ test('「停」 alone stops the job that runs there, and is ordinary words when 
   take(store);
   set(store, CMD, { state: 'working', lastMs: Date.now() });
   say('Halt: 仲有個 footer');
-  assert.match(say('停'), /^【Halt】「Boss」：叫咗佢停。[\s\S]*1 句會照送/);
+  assert.match(say('停'), /^【Halt】「Boss」：叫咗佢停。[\s\S]*未開工，已經收返，唔會做：「仲有個 footer」$/);
   assert.equal(rec(store).goal, undefined);
   assert.ok(!store.read('messages').some((m) => m.words === '停'), 'not handed over as work');
+  assert.deepEqual(undelivered(store, boss).map((m) => /唔使做到完/.test(m.text)), [true], 'the footer never reaches it, only that it is to stop');
   take(store);
   const n = store.read('messages').length;
   say('停');
@@ -307,7 +308,44 @@ test('「停」 alone stops the job that runs there, and is ordinary words when 
   sayTo(here, '唔做', { sure: true, re: '💡 有個新做法' });
   assert.equal(store.read('messages').at(-1).words, '唔做');
   assert.ok(rec(store).goal);
+  // Nor is an ordinary no, to something small the secretary asked.
+  for (const no of ['唔做', '唔使做']) {
+    say(no);
+    assert.equal(store.read('messages').at(-1).words, no);
+    assert.ok(rec(store).goal);
+  }
   assert.match(sayTo(here, 'Stop!', { sure: true, re: '✅ 停咗' }), /「Boss」/);
+});
+
+test('「停」 takes back an order no chat has taken; a commander in the background may have read it, so it is told', () => {
+  const { store } = room('Back');
+  set(store, CMD, { state: 'working', lastMs: Date.now() });
+  say('Back: 刪走成個舊網站，換個新嘅');
+  assert.equal(say('停'), '【Back】未開工，已經收返，唔會做：「刪走成個舊網站，換個新嘅」');
+  assert.equal(undelivered(store, boss).length, 0);
+  assert.deepEqual(texts('Back'), [], 'they took it back: nothing to report');
+
+  const off = room('BackRun', { commanderChat: undefined }).store;
+  off.update('runs', (r) => { r.push({ id: 'r1', name: 'commander', pid: process.pid }); });
+  say('BackRun: 加個搜尋');
+  assert.match(say('停'), /收返咗：「加個搜尋」\n[\s\S]*留咗話叫佢停/);
+  const [left, ...more] = tool(off, 'read_messages', { agent: 'commander' });
+  assert.match(left.text, /^Founder: 停\n[\s\S]*#1 "加個搜尋"/);
+  assert.equal(more.length, 0);
+});
+
+test('「停」 as the answer to what a goal waits for ends it, and a no does not', () => {
+  const { store } = room('Decide');
+  const waits = () => { set(store, CMD, { goal: { text: 'the shop', n: 19, since: now(), rest: 'founder' } }); };
+  waits();
+  answerChat(store, CMD, '唔做');
+  assert.ok(rec(store).goal, 'the answer to its question');
+  assert.equal(take(store), null);
+  waits();
+  assert.equal(answerChat(store, CMD, '停'), '停咗，佢唔會再自己做落去。');
+  assert.equal(rec(store).goal, undefined);
+  assert.equal(undelivered(store, boss).length, 0, 'it is not called for that');
+  assert.equal(stops(store, '好，停咗。', EDITED), null);
 });
 
 test('used up its turns: it waits for an answer, and a "go on" reaches that chat', async () => {
@@ -349,6 +387,17 @@ test('done, and still something only the founder can choose: it waits, and one m
   take(store);
   assert.equal(stops(store, '目標完成：上咗\n等你決定：冇', CHECKED), null);
   assert.equal(rec(store).goal, undefined);
+});
+
+test('done, with a line that nothing is needed: it is done', () => {
+  const { store } = room('None');
+  const closes = (words, before = '') => { set(store, CMD, { goal: { text: 'x', n: 1, since: now() } }); goalOnStop(store, boss, `${before}目標完成：用得\n等你決定：${words}`, CHECKED, at); return !rec(store).goal; };
+  for (const w of ['冇', '冇嘢要你決定。', '暫時冇', '目前沒有', '不需要', '無需決定', '（冇）', '沒有需要你決定的事', '冇其他嘢', '唔使，已經上線', 'nil', 'Nothing needed.']) assert.ok(closes(w), w);
+  for (const w of ['冇 domain，要你買一個', '暫時冇，但要你登入一次', '沒有權限 push，請你撳 Allow', '不用 Stripe 定用 PayPal？', '要唔要上線？', '無論點都要你揀個名']) assert.ok(!closes(w), w);
+  // Without 目標完成 it is no end.
+  set(store, CMD, { goal: { text: 'x', n: 1, since: now() } });
+  stops(store, '等你決定：暫時冇', EDITED);
+  assert.ok(rec(store).goal);
 });
 
 test('each time it waits for others and nobody works is said, not only the first', () => {

@@ -1,5 +1,9 @@
 // War room page rendered from the store. Main tab = what matters today; Details tab = everything else.
 // Works as a plain file (answers become copyable commands) or through `war-room serve` (answers save instantly).
+import { goalMark } from './answers.mjs';
+import { projectName } from './brain.mjs';
+import { secretaryReady } from './secretary.mjs';
+import { readThread } from './talk.mjs';
 import { starterRules } from './starter-rules.mjs';
 import { now } from './store.mjs';
 import { recipes, runStatus, stoppedWorkers } from './agents.mjs';
@@ -9,7 +13,7 @@ import { addonList } from './addons.mjs';
 import { explainApproval } from './explain.mjs';
 import { standingList } from './standing.mjs';
 import { address, appLink, chatList, commanderChat, groupAsks, pastDue } from './chats.mjs';
-import { blockedOnly, chains, dutyOf, isReady, stepState } from './relay.mjs';
+import { blockedOnly, chains, dutyOf, isReady, stepState, toCheck } from './relay.mjs';
 import { KNOWN, SKILL, SOURCE, installedSkills, skillUrl } from './skills.mjs';
 import path from 'node:path';
 import { changedFiles, projectMapSvg, scanProjectCached, teamMapSvg } from './map.mjs';
@@ -48,6 +52,11 @@ function eventText(e) {
   return `${what} ${e.id || ''}${extra}`;
 }
 
+// The founder's bare words. A message from before those were kept apart (m.words) loses the notes the chat gets with
+// them, which come on lines of their own.
+const FOR_COMMANDER = /^Founder( answered [\w-]+)?: /;
+const wordsOf = (m) => m.words ?? (FOR_COMMANDER.test(m.text) ? m.text.replace(FOR_COMMANDER, '').split('\n(')[0] : m.text);
+
 export function renderDashboard(store, { live = false } = {}) {
   try { ensureToday(store); } catch {}
   try { expireApprovals(store); } catch {}
@@ -60,7 +69,7 @@ export function renderDashboard(store, { live = false } = {}) {
   const today = now().slice(0, 10);
   const main = goals.find((g) => g.status === 'active') || goals[0];
   const questions = memory.filter((m) => m.kind === 'question' && m.status === 'active');
-  const reports = tasks.filter((t) => t.status === 'reported');
+  const reports = toCheck(tasks);
   const runs = store.read('runs');
   const running = runs.filter((r) => runStatus(r) === 'running');
   const working = new Set([...tasks.filter((t) => t.status === 'claimed').map((t) => t.agent), ...running.map((r) => r.name)]);
@@ -132,6 +141,8 @@ export function renderDashboard(store, { live = false } = {}) {
     if (holding) return ['wait', `Waits for ${holding.agent}: same files`, open];
     if (team.find((x) => x.name === name)?.use === 'app' && open) return ['ready', 'Has work: open its app and say "stand by"', open];
     if (open) return ['ready', 'Has work, not started', open];
+    const stuck = ts.find((t) => t.status === 'stuck');
+    if (stuck) return ['stopped', 'Stuck: needs a decision', stuck];
     if (ts.length && ts.every((t) => t.status === 'verified')) return ['done', 'All done', null];
     return ['idle', 'Free', null];
   };
@@ -165,10 +176,10 @@ export function renderDashboard(store, { live = false } = {}) {
     const p = progress[t.id];
     return `<div class="step s-${state}"><span class="st-id">${esc(t.id)}${t.review ? ' · review' : ''}</span><span class="st-title">${esc(t.title)}</span>
       <span class="st-who">${esc(t.agent)}${where ? ` · ${esc(where)}` : ''}</span><span class="n-state"><span class="dot"></span>${esc(label)}${t.rounds ? ` · round ${t.rounds}` : ''}</span>
-      ${p && t.status !== 'verified' ? `<span class="st-now">“${esc(p.text)}” · ${esc(p.at.slice(11))}</span>` : t.status === 'rejected' && t.rejectNote ? `<span class="st-now">To change: ${esc(t.rejectNote.slice(0, 140))}</span>` : t.report && t.status !== 'verified' ? `<span class="st-now">${esc(t.report.summary.slice(0, 140))}</span>` : ''}</div>`;
+      ${t.status === 'stuck' ? `<span class="st-now">Failed ${esc(t.fails)} times: ${esc(String(t.lastFail?.why || '').slice(0, 140))}</span>` : p && t.status !== 'verified' ? `<span class="st-now">“${esc(p.text)}” · ${esc(p.at.slice(11))}</span>` : t.status === 'rejected' && t.rejectNote ? `<span class="st-now">To change: ${esc(t.rejectNote.slice(0, 140))}</span>` : t.report && t.status !== 'verified' ? `<span class="st-now">${esc(t.report.summary.slice(0, 140))}</span>` : ''}</div>`;
   };
   const running2 = chains(tasks).slice(0, 6);
-  const loose = tasks.filter((t) => ['claimed', 'rejected', 'reported'].includes(t.status) && !t.after && !tasks.some((x) => x.after === t.id)).slice(0, 6);
+  const loose = tasks.filter((t) => ['claimed', 'rejected', 'reported', 'stuck'].includes(t.status) && !t.after && !tasks.some((x) => x.after === t.id)).slice(0, 6);
   const stepsCard = running2.length || loose.length ? `<section class="card steps-card"><div class="card-h"><h2>Steps now</h2><span class="meta">${running2.length} chain${running2.length === 1 ? '' : 's'} · updates by itself</span></div>
     <p class="why">Who has each step and where it is. A step gets the results of the one before it by itself; a review can send it back.</p>
     ${running2.map((c) => `<div class="chain">${c.map(stepBox).join('<span class="arrow">→</span>')}</div>`).join('')}
@@ -227,17 +238,30 @@ export function renderDashboard(store, { live = false } = {}) {
     const m = q.text.match(/^(.*) \(suggested: (.*)\)$/s);
     return `<div class="ask" data-q="${esc(q.id)}" data-sug="${esc(m ? m[2] : '')}"><span class="ask-k">Commander asks</span><span class="ask-t">${esc(m ? m[1] : q.text)}</span>${m ? `<span class="ask-s">Suggested: ${esc(m[2])}</span>` : ''}<span class="ask-go">Answer →</span></div>`;
   }).join('');
-  // The conversation: what you said and what the commander answered (the reply it left when it closed your message).
-  const said = store.read('messages').filter((m) => m.from === 'founder' && m.to === 'commander' && /^Founder( answered [\w-]+)?: /.test(m.text)).slice(-5);
+  // The conversation: what you said and what the commander answered (the reply it left when it closed your message), and
+  // what the secretary answered or did itself, which no commander has (the shared thread, talk.mjs).
+  const theirs = store.read('messages').filter((m) => m.from === 'founder' && ['commander', cfg.commander].includes(m.to) && FOR_COMMANDER.test(m.text));
   const brain = cfg.commanderAgent || 'claude';
-  const thread = said.length ? `<div class="thread">${said.map((m) => `<div class="bub me"><span class="bub-k">You · ${esc(String(m.date).slice(5, 16).replace('T', ' '))}</span>${esc(m.text.replace(/^Founder( answered [\w-]+)?: /, ''))}</div>${m.reply ? `<div class="bub cmd"><span class="bub-k">Commander</span>${esc(m.reply)}</div>` : `<div class="bub cmd wait"><span class="bub-k">Commander</span>${m.open ? (cmdBusy ? 'Reading it now…' : 'Has it. It will answer here.') : 'Done.'}</div>`}`).join('')}</div>` : '';
-  const talk = `<section class="card talk"><div class="card-h"><h2>Tell the commander</h2><span class="meta">${cmdC ? `goes to ${esc(cmdC.title || 'your commander chat')}` : `thinks with ${esc(brain)}${cfg.commanderModel ? ` · ${esc(cfg.commanderModel)}` : ''}`}</span></div>
+  const bub = (who, text, how = 'cmd') => `<div class="bub ${how}"><span class="bub-k">${who}</span>${esc(text)}</div>`;
+  const me = (date, text) => bub(`You · ${esc(String(date).slice(5, 16).replace('T', ' '))}`, text, 'me');
+  const handed = (e) => (e.links || [e]).some((l) => l.dir === path.dirname(store.root) && theirs.some((m) => m.id === l.msgId));
+  const itsReply = (text) => text.startsWith('處理咗：「') || theirs.some((m) => m.reply && String(m.reply).slice(0, 1500) === text);
+  const said = [
+    ...theirs.map((m) => ({ ms: Date.parse(String(m.date).replace(' ', 'T')) || 0, html: me(m.date, wordsOf(m)) + (m.reply ? bub('Commander', m.reply) : bub('Commander', m.open ? (cmdBusy ? 'Reading it now…' : 'Has it. It will answer here.') : 'Done.', 'cmd wait')) })),
+    ...readThread().filter((e) => e.project === projectName(store) && typeof e.text === 'string').flatMap((e) => {
+      if (e.kind === 'say' && !handed(e)) return [{ ms: e.at, html: me(now(new Date(e.at)), e.text) + (e.thinking ? bub('War Room', 'Thinking…', 'cmd wait') : '') }];
+      return e.kind === 'reply' && !itsReply(e.text) ? [{ ms: e.at, html: bub('War Room', e.text) }] : [];
+    }),
+  ].sort((a, b) => a.ms - b.ms).slice(-8);
+  const thread = said.length ? `<div class="thread">${said.map((x) => x.html).join('')}</div>` : '';
+  const first = secretaryReady() ? 'War Room reads it first: it answers what it knows here, keeps what is to be remembered, and hands work to the commander. ' : '';
+  const talk = `<section class="card talk"><div class="card-h"><h2>Tell the commander</h2><span class="meta">${cmdC ? `work goes to ${esc(cmdC.title || 'your commander chat')}` : `thinks with ${esc(brain)}${cfg.commanderModel ? ` · ${esc(cfg.commanderModel)}` : ''}`}</span></div>
     ${qChips ? `<div class="asks">${qChips}</div>` : ''}
     ${thread}
     <div class="to-row"><span class="to-k">To</span><span id="toLabel" class="to-v">Commander</span><button type="button" class="link small" id="toReset" hidden>back to commander</button></div>
     <textarea id="say" placeholder="Anything in your own words: a goal, an idea, a change of mind, a worry."></textarea>
     <div class="row"><button class="send" type="button" id="sayBtn">Send</button><span class="note out" id="sayOut"></span></div>
-    <p class="why">${cmdC ? `It reaches your chat “${esc(cmdC.title || 'commander')}” by itself: when it finishes what it is doing, or at once if it is idle and open in the Claude app. If it is closed, the next time you open it.${appLink(cmdC) ? ` <a href="${esc(appLink(cmdC))}">Open it</a>` : ''}` : 'It starts working on it in the background right away — you do not need to open a chat.'}</p></section>`;
+    <p class="why">${first}${cmdC ? `${first ? 'Work' : 'It'} reaches your chat “${esc(cmdC.title || 'commander')}” by itself: when it finishes what it is doing, or at once if it is idle and open in the Claude app. If it is closed, the next time you open it.${appLink(cmdC) ? ` <a href="${esc(appLink(cmdC))}">Open it</a>` : ''}` : 'The commander starts working on it in the background right away — you do not need to open a chat.'}</p></section>`;
 
   const recent = log.slice(0, 5).map((e) => `<div class="item"><div class="plain">${esc(eventText(e))}</div><div class="meta">${esc(e.at)} · ${esc(e.agent || 'war room')}</div></div>`).join('');
   // ── Your tools: add-ons the commander built for this founder; each needs the founder's approval first ──
@@ -267,7 +291,7 @@ export function renderDashboard(store, { live = false } = {}) {
     const risks = e.risks.map((r) => `<li>${r.title === e.title ? '' : `<b>${esc(r.title)}.</b> `}${esc(r.meaning)}${r.line ? `<span class="ap-line"><span>Asked because of</span><code>${esc(r.line)}</code></span>` : ''}</li>`).join('');
     const more = `${!rule && e.title.length > 90 ? `<p class="ap-says">${esc(e.title)}</p>` : ''}${!rule && e.says.length > 110 ? `<p class="ap-says">${esc(e.says)}</p>` : ''}${risks ? `<ul class="ap-risks">${risks}</ul>` : ''}${x.command ? `<div class="cmd"><span>Will run exactly:</span><code>${esc(x.command)}</code></div>` : ''}<div class="meta">${esc(x.id)} · asked by ${esc(x.agent)} · ${esc(x.asked)}</div>`;
     return `<div class="ap" data-ap="${esc(x.id)}">
-      <div class="ap-main"><div class="qt">${esc(rule ? e.title : short(e.title, 90))}</div><p class="ap-says note">${esc(line)}</p>
+      <div class="ap-main"><div class="qt"${x.way ? ' style="white-space:pre-wrap"' : ''}>${esc(rule ? e.title : short(e.title, 90))}</div><p class="ap-says note">${esc(line)}</p>
       <details class="ap-more"><summary>Details</summary>${more}</details></div>
       <div class="ap-btns"><button class="send" type="button" data-approve="${esc(x.id)}" data-yes="1">Approve</button><button class="ghost" type="button" data-approve="${esc(x.id)}" data-yes="0">Deny</button></div>
       <span class="note out"></span></div>`;
@@ -277,7 +301,7 @@ export function renderDashboard(store, { live = false } = {}) {
     ...judged.map((g) => `<div class="ap">
       <div class="ap-main"><div class="qt">Goal: ${esc(g.title)}</div>
       <div class="note" style="margin:2px 0 0">Commander recommends <b>${esc(g.verdict?.recommendation)}</b> — ${esc(g.verdict?.reason || '')}${g.verdict?.strongerVersion && g.verdict.strongerVersion !== 'none' ? `. Improved version: ${esc(g.verdict.strongerVersion)}` : ''}</div></div>
-      <div class="ap-btns">${['keep', 'improve', 'later', 'drop'].map((c) => `<button class="${c === g.verdict?.recommendation ? 'send' : 'ghost'}" type="button" data-goal="${esc(g.id)}" data-choice="${c}">${c === 'improve' ? 'Improved' : c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div>
+      <div class="ap-btns">${['keep', 'improve', 'later', 'drop'].map((c) => `<button class="${c === g.verdict?.recommendation ? 'send' : 'ghost'}" type="button" data-goal="${esc(g.id)}" data-mark="${goalMark(g)}" data-choice="${c}">${c === 'improve' ? 'Improved' : c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div>
       <span class="note out"></span></div>`),
   ].join('');
   const approveCard = toApprove ? `<section class="card approve"><div class="card-h"><h2>Approve</h2><span class="pill warn">${toApprove}</span></div>${approvalCards}
@@ -332,7 +356,7 @@ export function renderDashboard(store, { live = false } = {}) {
     ${problemMap ? `<h2 style="margin-top:16px">Problems by chat</h2><div class="party">${problemMap}</div>` : ''}
     <div style="margin-top:14px">${memCards || '<p class="note">Empty.</p>'}</div>
     <details class="mem" id="mem-starter"><summary>Starter rules (built in) <span class="meta">${starterRules().length}</span></summary>${starterRules().map((r) => `<div class="item"><div class="plain">${esc(r.text)}</div><div class="meta">${esc(r.id)} · built in</div></div>`).join('')}<p class="note">Add your own rule: tell the commander "new rule: …" in chat, then tap Approve here. Switch a built-in one off: <code>war-room rules --off s3 --yes</code></p></details></section>`;
-  const msgRows = messages.filter((m) => m.open).reverse().map((m) => `<div class="item"><div class="plain"><span class="tag">${esc(m.kind)}</span>${esc(m.text)}</div><div class="meta">#${m.id} · ${esc(m.from)} → ${esc(m.to)} · ${esc(m.date)}</div></div>`);
+  const msgRows = messages.filter((m) => m.open).reverse().map((m) => `<div class="item"><div class="plain"><span class="tag">${esc(m.kind)}</span>${esc(m.from === 'founder' ? wordsOf(m) : m.text)}</div><div class="meta">#${m.id} · ${esc(m.from)} → ${esc(m.to)} · ${esc(m.date)}</div></div>`);
   const logRows = log.map((e) => `<div class="item"><div class="plain">${esc(eventText(e))}</div><div class="meta">${esc(e.at)} · ${esc(e.agent || 'war room')}</div></div>`);
 
   const details = `
@@ -521,7 +545,7 @@ ul.daily li{display:flex;gap:10px;align-items:flex-start;padding:6px 0}ul.daily 
 <div class="pane" id="details">${details}</div>
 </div>
 <script>
-const LIVE=${live ? 'true' : 'false'};const CMD_CHAT=${JSON.stringify(cmdC ? cmdC.title || 'your commander chat' : '').replace(/</g, '\\u003c')};
+const LIVE=${live ? 'true' : 'false'};
 const TOKEN=new URLSearchParams(location.search).get('t')||'';
 function go(id){document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id===id));document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.go===id));scrollTo(0,0);try{localStorage.setItem('wr-tab',id)}catch{}}
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
@@ -543,7 +567,7 @@ document.querySelectorAll('[data-fill]').forEach(b=>b.onclick=()=>{b.closest('.q
 const shq=s=>"'"+s.replace(/'/g,"'\\\\''")+"'";
 async function post(path,body,out,fallback){
   if(!LIVE){out.className='note out';out.textContent='Copy and run in a terminal (or open this page with war-room serve to send from here):';const c=document.createElement('code');c.textContent=fallback;out.append(document.createElement('br'),c);return false}
-  try{const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-war-room-token':TOKEN},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.error||'failed');out.className='note out ok';out.textContent='Saved. The commander has it now.';return true}
+  try{const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-war-room-token':TOKEN},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.error||'failed');out.className='note out ok';out.textContent='Saved. The commander has it now.';return j.result||true}
   catch(e){out.className='note out bad';out.textContent='Not saved: '+e.message;return false}}
 // The one talk box: who it goes to is shown above it; tapping a team member or a question changes that.
 const say=document.getElementById('say'),sayOut=document.getElementById('sayOut'),toLabel=document.getElementById('toLabel'),toReset=document.getElementById('toReset');
@@ -554,8 +578,9 @@ document.querySelectorAll('.ask').forEach(a=>a.onclick=()=>{aim({answer:a.datase
 document.querySelectorAll('[data-to]').forEach(n=>n.onclick=()=>{const to=n.dataset.to;if(to==='commander')return toReset.onclick();aim({to},n.querySelector('.n-role').textContent+' ('+to+')','Message for '+to+' only. The commander still sees its report.');scrollTo({top:say.getBoundingClientRect().top+scrollY-120,behavior:'smooth'})});
 document.getElementById('sayBtn').onclick=async e=>{const text=say.value.trim();if(!text){sayOut.className='note out bad';sayOut.textContent='Type something first.';return}
   e.target.disabled=true;const body={text,...target};
-  const fallback=target.answer?'war-room answer --question '+target.answer+' --text '+shq(text):'war-room call post_message '+shq(JSON.stringify({agent:'founder',to:target.to||'commander',kind:'info',text}));
-  if(await post('/api/say',body,sayOut,fallback)){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+'. It starts on it in the background.':target.answer?'Answer saved. The commander carries on.':CMD_CHAT?'Sent to '+CMD_CHAT+'. It starts by itself if that chat is open in the Claude app; otherwise when you open it.':'Sent. The commander is on it in the background; the team chart shows who it hands the work to.';setTimeout(()=>location.reload(),2500)}
+  const fallback=target.answer?'war-room answer --question '+target.answer+' --text '+shq(text):'war-room answer'+(target.to?' --to '+shq(target.to):'')+' --text '+shq(text);
+  const sent=await post('/api/say',body,sayOut,fallback);
+  if(sent){say.value='';sayOut.textContent=target.to?'Sent to '+target.to+(String(sent).startsWith('started')?'. It starts on it in the background.':'. It reads it in its own chat, or the next time it runs.'):sent;setTimeout(()=>{if(!say.value)location.reload()},String(sent).length>20?7000:2500)}
   e.target.disabled=false};
 // No browser pop-ups: the app's built-in browser and some phone browsers block confirm() silently, so the tap did
 // nothing. Approve asks on the page instead: the first tap arms the button, a second tap within 5 seconds sends.
@@ -568,7 +593,7 @@ document.querySelectorAll('[data-approve]').forEach(b=>b.onclick=async()=>{const
 document.querySelectorAll('[data-tick]').forEach(b=>b.onclick=async()=>{const out=document.getElementById('tickOut'),done=b.dataset.done!=='1';b.disabled=true;
   if(await post('/api/today',{goalId:b.dataset.goal,index:Number(b.dataset.tick),text:b.dataset.text,done},out,'war-room tick --goal '+b.dataset.goal+' --item '+(Number(b.dataset.tick)+1)+(done?'':' --undo')))setTimeout(()=>location.reload(),600);else b.disabled=false});
 document.querySelectorAll('[data-goal]:not([data-tick])').forEach(b=>b.onclick=async()=>{const box=b.closest('.ap'),out=box.querySelector('.out');box.querySelectorAll('button').forEach(x=>x.disabled=true);
-  if(await post('/api/goal',{goalId:b.dataset.goal,choice:b.dataset.choice},out,'war-room call decide_goal '+shq(JSON.stringify({agent:'commander',goalId:b.dataset.goal,choice:b.dataset.choice,founderWords:'chose on the page'}))))setTimeout(()=>location.reload(),900);else box.querySelectorAll('button').forEach(x=>x.disabled=false)});
+  if(await post('/api/goal',{goalId:b.dataset.goal,choice:b.dataset.choice,mark:b.dataset.mark},out,'war-room call decide_goal '+shq(JSON.stringify({agent:'commander',goalId:b.dataset.goal,choice:b.dataset.choice,founderWords:'chose on the page'}))))setTimeout(()=>location.reload(),900);else box.querySelectorAll('button').forEach(x=>x.disabled=false)});
 if(LIVE)setInterval(async()=>{try{const r=await fetch('/api/version',{headers:{'x-war-room-token':TOKEN}});const v=await r.text();if(window.__v&&v!==window.__v&&!armed&&!document.activeElement.matches('textarea')&&!document.querySelector('.book:not([hidden])'))location.reload();window.__v=v}catch{}},5000);
 </script></body></html>`;
 }

@@ -96,7 +96,7 @@ You can run the team in the apps you already use, on Mac or Windows: the Codex a
 1. **Connect each app once** (in the project folder): Claude: install this plugin. Codex app: `war-room connect codex --yes` (it uses the same settings as the Codex command line, and lets war-room calls wait long enough to stand by).
 2. **Tell the commander the plan**, for example "make a 30 s video: Codex writes the script, Claude makes the pictures, Codex checks them". It hires the roles (`use: "app"` for roles that live in an app) and lays the work out as steps, with a **review** step where one app checks another.
 3. **Open a chat in each app and say "stand by as writer"** (or maker, checker, commander). It calls `wait_for_work` and waits. Its next task arrives by itself, with the results and file names of the steps before it. It works, reports, and waits again.
-4. **Watch the page.** **Steps now** shows each step: who has it, in which app, its latest one-line progress, and when a review sent it back and why. A review that fails sends the work back to the step before (up to 3 rounds, then the commander decides); a pass moves the chain on. You only step in for a question or a risky step.
+4. **Watch the page.** **Steps now** shows each step: who has it, in which app, its latest one-line progress, and when a review sent it back and why. A review that fails sends the work back to the step before (the third fail stops it, and then it needs a decision); a pass moves the chain on. You only step in for a question or a risky step.
 
 While a role is standing by in an app, the war room never starts a background copy of it, so nothing is done twice. Standing by costs a little: the chat checks in about once a minute. Say "stop" in that chat to end it.
 
@@ -127,7 +127,7 @@ war-room up --phone      # also prints a private link for your phone on the same
 war-room dashboard       # or write a static .warroom/dashboard.html
 ```
 
-**Main** tab: a three-line "how this works", the one box to tell the commander anything (its questions sit above the box; tap one to answer, the suggested answer is filled in), your team as a chart with each member's live state, the main goal's progress bar and deadline, today's goals and the 5 most recent events. A daily goal linked to a task ticks itself once the commander verifies that task; one with no task behind it (something you do yourself) has a box you tap to tick it (or `war-room tick --item 2`, `--undo` to untick). **Shelf** tab: the documents you keep to reread (see below). Approvals appear at the top only when something waits on you. Sending from the box reaches your commander chat when you have set one; otherwise it starts a background commander to route your words (turn off with `"autoCommander": false` in `.warroom/config.json`); a message to one member starts that member. The page shows your conversation with the commander (your words and its one-line replies) and which brain it uses. Choose the brain with `war-room commander --agent claude|codex|gemini|cursor [--model name]`. The commander is also woken by itself when a team report, problem or question waits for it: at most 6 times a day and 20 minutes apart (`commanderWakesPerDay`, `commanderGapMin`; off with `"commanderWake": false`). It routes and checks; deploys, money, deleting, keys and publishing still need your yes. **Map** tab: two pictures drawn from your own records, nothing scanned online. *Who works with whom* shows you, the commander and every chat with its state, and dashed lines for hand-offs between steps. *How the project is building* shows the project's folders (JavaScript, TypeScript and Python imports) and marks the files the team reported, had checked or is working on. It is a small take on the idea behind the open-source [floorplan](https://github.com/haydenschmitty/floorplan) plugin (MIT, Hayden Smith); no code is copied. **Details** tab: every chat and what it is doing, every goal with its checks, all tasks, the memory by kind, open messages and the full log, each list folded after 10 rows.
+**Main** tab: a three-line "how this works", the one box to tell the commander anything (its questions sit above the box; tap one to answer, the suggested answer is filled in), your team as a chart with each member's live state, the main goal's progress bar and deadline, today's goals and the 5 most recent events. A daily goal linked to a task ticks itself once the commander verifies that task; one with no task behind it (something you do yourself) has a box you tap to tick it (or `war-room tick --item 2`, `--undo` to untick). **Shelf** tab: the documents you keep to reread (see below). Approvals appear at the top only when something waits on you. What you send from the box is sorted by the secretary (see *Secretary* below). Work reaches your commander chat when you have set one; otherwise it starts a background commander to route your words (turn off with `"autoCommander": false` in `.warroom/config.json`); a message to one member starts that member. The page shows your conversation with the commander (your words and its one-line replies) and which brain it uses. Choose the brain with `war-room commander --agent claude|codex|gemini|cursor [--model name]`. The commander is also woken by itself when a team report, problem or question waits for it: at most 6 times a day and 20 minutes apart (`commanderWakesPerDay`, `commanderGapMin`; off with `"commanderWake": false`). It routes and checks; deploys, money, deleting, keys and publishing still need your yes. **Map** tab: two pictures drawn from your own records, nothing scanned online. *Who works with whom* shows you, the commander and every chat with its state, and dashed lines for hand-offs between steps. *How the project is building* shows the project's folders (JavaScript, TypeScript and Python imports) and marks the files the team reported, had checked or is working on. It is a small take on the idea behind the open-source [floorplan](https://github.com/haydenschmitty/floorplan) plugin (MIT, Hayden Smith); no code is copied. **Details** tab: every chat and what it is doing, every goal with its checks, all tasks, the memory by kind, open messages and the full log, each list folded after 10 rows.
 
 Under `serve`, answers and thoughts save straight into the war room and the page refreshes itself when anything changes. The static file shows a copy-and-run command instead.
 
@@ -181,29 +181,38 @@ Agents can ask (`request_approval`) and check (`check_approval`), but no tool le
 
 **One phone page for every war room.** `war-room phone --on` lets the engine run one page for all your war rooms and sends every request there; `war-room phone` prints the private link (same Wi-Fi, or anywhere with Tailscale), and `war-room phone --push` sends one line to the free ntfy app when something waits for you, and again shortly before a request would expire. The page shows one request at a time: what it is, who asked, how many times, and when it expires. The same ask repeated is one item with a count, and requests that expired unseen this week are listed.
 
-**One brain (v0.24).** A folder of your own (`war-room brain` shows it) holds what is true across projects: `profile.md` (you write it; every chat reads it), facts any chat saves for all projects (`remember` with `everywhere`), the list of projects, and `models.json`. The phone page shows every project the brain knows. Runs the plugin starts pick a model by the work: the commander and risky work (guard, secrets, money, deletes) use the strong model, other work the standard one, a model you name on a role wins, and nothing moves to the top model by itself. Each run is noted in `usage.jsonl`.
+**One brain (v0.24).** A folder of your own (`war-room brain` shows it) holds what is true across projects: `profile.md` (you write it; every chat reads it), facts any chat saves for all projects (`remember` with `everywhere`), the rules and ways of working that hold for all of them, the list of projects with a line on each, your reminders, the Talk thread, and `models.json`. The phone page shows every project the brain knows. Runs the plugin starts pick a model by the work: the commander and risky work (guard, secrets, money, deletes) use the strong model, other work the standard one, a model you name on a role wins, and nothing moves to the top model by itself. Each run is noted in `usage.jsonl`.
 
-**Telegram, from anywhere (v0.25).** Run `war-room telegram --on` yourself in a terminal: make a bot with @BotFather, paste its token there, message the bot once and confirm it is you. Your Mac asks Telegram for messages (nothing on it is opened to the internet) and only your own chat is answered. What waits for you arrives with buttons to approve or decline; money, passwords and keys, and changes to the guard or records cannot be approved there. Send `狀態` to see who is working, `清` to turn down everything still waiting, or just your words to hand them to the project's commander (with several projects, start with a word of the name; otherwise it goes where the last one went). Telegram's servers see these short messages (titles and file names, never commands). The Mac must be on and awake. `war-room telegram --off` removes it.
+What v0.36 added to all of this has its own part: [New in v0.36](#new-in-v036).
+
+**Telegram, from anywhere (v0.25).** Run `war-room telegram --on` yourself in a terminal: make a bot with @BotFather, paste its token there, message the bot once and confirm it is you. Your Mac asks Telegram for messages (nothing on it is opened to the internet) and only your own chat is answered. What waits for you arrives with buttons to approve or decline; money, passwords and keys, and changes to the guard or records cannot be approved there. Send `狀態` to see who is working, `清` to turn down everything still waiting (it asks once more), or just your words: they are sorted to the project they are about. Telegram's servers see these messages: titles, file names, what chats say when they stop, and pictures and files that are sent; never commands. The Mac must be on and awake. `war-room telegram --off` removes it.
 
 **Phone page in Chinese, one project per name (v0.26).** The page speaks Traditional Chinese, shows one decision at a time, and counts two folders of the same project as one. In Telegram the `/` menu has today, status, clear and rule; `規矩：…` adds a rule after you press the button.
 
 **Talk (v0.26).** A third tab holds one thread with War Room, the same one Telegram talks in. What you type is left for that project's commander (started if it can be, on your plan), and the line it writes when it has handled it comes back to you. A reply that looks like it holds a key or password is not shown.
 
-**Secretary (v0.27).** Words in Talk or Telegram are answered at once by a small model that has no tools and no plugins: it sees project names, one-line chat activity and what is waiting, never commands or files, and its provider is the same Claude account you already use. Each message is one small call on your plan (at most 100 a day). To use an API key instead (for example the monthly API credit some plans include), run `war-room secretary --key` yourself in a terminal; if the key fails it falls back to your plan. Turn auto-reload off in the Console if used-up credit must never charge your card. When you want work done, your own words go to the commander. A delete whose targets cannot be listed now says so before you approve it.
+**Secretary (v0.27).** Words in Talk or Telegram are answered at once by a small model that has no tools and no plugins: it sees project names, one-line chat activity, what is waiting and what is remembered, never commands or files, and its provider is the same Claude account you already use. Each message is one small call on your plan (at most 100 a day). To use an API key instead (for example the monthly API credit some plans include), run `war-room secretary --key` yourself in a terminal; if the key fails it falls back to your plan. Turn auto-reload off in the Console if used-up credit must never charge your card. When you want work done, your own words go to the commander. A delete whose targets cannot be listed now says so before you approve it.
 
-**Keeps going (v0.28).** A chat you opened no longer stops when it needs your yes: it waits up to 10 minutes (`approveWaitSeconds` in the war room's config, 0 to turn off) and carries on by itself the moment you tap yes on the phone or in Telegram; a no stops it at once. Only the founder's answer for that exact command lets it run, as before. Telegram also tells you when a chat that worked a while has stopped or is asking you something (quiet and silent at night, at most 6 an hour) and sends a morning brief at 8:00. Two reminder modes: away (a message at once, with what each chat needs and the last thing it did) and at the laptop (only a chat or request left for 15 minutes). The default, auto, goes by keyboard and mouse activity on the Mac; send `出門`, `喺電腦前` or `自動` in Telegram to choose. It sends a morning brief at 8:00 (`war-room telegram --brief 7` or `off`).
+**Keeps going (v0.28).** A chat you opened no longer stops when it needs your yes: it waits up to 10 minutes (`approveWaitSeconds` in the war room's config, 0 to turn off) and carries on by itself the moment you tap yes on the phone or in Telegram; a no stops it at once. Only the founder's answer for that exact command lets it run, as before. Telegram also tells you when a chat that worked a while has stopped or is asking you something. Two reminder modes: away (a message at once, with what each chat needs and the last thing it did) and at the laptop (only a chat or request left for 15 minutes). The default, auto, goes by keyboard and mouse activity on the Mac; send `出門`, `喺電腦前` or `自動` in Telegram to choose. It sends a morning brief at 8:00 (`war-room telegram --brief 7` or `off`).
 
-**Carry on until done (v0.30).** In any chat of the project, type `做到完：` and the goal (or only `做到完` for the work under way). Each time that chat means to stop, it is sent on in the same conversation, until it says the goal is done (done means tested: it runs the project's checks, fixes what fails and runs them again; it is asked once to check that against real evidence, and "done" is refused while files were changed after the last command it ran), is left with something only you can do (it picks between options itself, from what you said, the memory and what you chose before, and lists its choices with their source at the end, guesses marked), or has gone on 20 times (`goalTurns`); your next message gives it 20 more. `唔使做到完` ends it. It gives no new permissions, and it works while the Claude app is open. Also, a chat that holds a task it took (claimed, or sent back) and meant to stop is told, in the same chat, to carry on: same conversation, same memory. It may stop when it reports the task, waits on your yes or a question, or after 8 pushes in a row on the same task (`carryOnMax`; off with `"carryOn": false`). The war room's log shows `carry_on` and `carry_on_gave_up`. Only chats with a war-room name (`name_chat`) and a task are pushed; the commander chat and chats with no task are not.
+**Carry on until done (v0.30).** In any chat of the project, type `做到完：` and the goal (or only `做到完` for the work under way). Each time that chat means to stop, it is sent on in the same conversation, until one of these is true:
+
+- it is done, and that was tested: it runs the project's checks, fixes what fails and runs them again, and somebody else tried the result (see [New in v0.36](#new-in-v036));
+- it is left with one thing only you can do (when the rest is done, the same message says so). Between options it picks itself, from what you said, the memory and what you chose before, and lists its choices with their source at the end, guesses marked;
+- it waits for another chat that really is at work;
+- it used up its turns: 20 by day, 60 at night (`goalTurns`), or 7 in a row with nothing done in between. Your next message, or the yes it waited for, gives it new ones.
+
+`唔使做到完` ends it, and so does `/clear` for one you typed in that chat; what you gave from the phone goes on in the emptied chat, which is asked to say so. It gives no new permissions, and it works while the Claude app is open. Also, a chat that holds a task it took (claimed, or sent back) and meant to stop is told, in the same chat, to carry on. It may stop when it reports the task, waits on your yes or a question, or after 8 pushes on the same task (`carryOnMax`), and then you are told. Only chats with a war-room name (`name_chat`) and a task are pushed so. Off for both: `"carryOn": false`. The war room's log shows `carry_on` and `carry_on_gave_up`.
 
 **Fewer needless asks (v0.32).** The guard no longer asks for: searching for words such as "firebase deploy"; an `import subprocess` that is never used; typed Python that only has git show, log or compare something (v0.34.1); clearing a temp folder named by a plain variable; text a command only writes into a file, such as a note that says "firebase deploy" (v0.34.2); Python that starts an ordinary program such as `date` or a node script (v0.34.2); looking through war-room files with several `grep`, `cat` or `head` in a row (v0.34.2); a plain `git push` to `origin` on a work branch; and a delete of up to 50 MB inside the project, once a copy is safely kept (put it back within 7 days with `war-room undo`; `"undoableDeletes": false` asks as before). It still asks for deploys, money, passwords and secret files, messages to others, the guard and war-room files, forced or unusual pushes, a push to the default branch or any branch whose name sounds like one that ships (main, release, production, staging, beta, a version number), and deletes that cannot be put back. What it cannot read for certain, it asks about.
 
-**Night (v0.33).** From 00:00 to 08:00 (`war-room telegram --night 23-7`, or `off`) chats with a `做到完` goal keep working, up to 60 turns instead of 20. Telegram makes no sound: only what needs your decision or approval is sent, silently, and the rest waits for one "while you slept" message with the morning brief. By day you also hear how each `做到完` ended (the chat's own closing words, up to 300 characters; left out when they look like a key or password). The Mac must be plugged in with its lid open, and the Claude app open.
+**Night (v0.33).** From 00:00 to 08:00 (`war-room telegram --night 23-7`, or `off`) chats with a `做到完` goal keep working, up to 60 turns instead of 20. Telegram makes no sound: only what needs your decision or approval is sent, and the rest waits for one "while you slept" message with the morning brief. By day you also hear how each `做到完` ended (the chat's own closing words, up to 300 characters; left out when they look like a key or password). The Mac must be plugged in with its lid open, and the Claude app open.
 
-**Choosing in Telegram (v0.34).** Four buttons stay under the typing box: *waiting for me*, *who is doing what*, *today* and *reminders*. *Waiting for me* lists everything that needs a yes, numbered: tap the numbers you want, then one button allows or refuses all the ticked ones. A delete of several things has *choose one by one*: tick what may go (eight to a page, any number of pages), and only those are allowed. What had to be decided at the computer (money, sign-ins and keys, the guard itself) still has to be; there you can only refuse it. A tick belongs to the message it was made in, and if the list changed since it was drawn, it is shown again before anything is allowed.
+**Choosing in Telegram (v0.34).** Four buttons stay under the typing box: *waiting for me*, *who is doing what*, *today* and *reminders*. *Waiting for me* lists everything that needs a yes, numbered: tap the numbers you want, then one button allows or refuses all the ticked ones. A delete of several things has *choose one by one*: tick what may go (eight to a page, any number of pages), and only those are allowed. What had to be decided at the computer (money, sign-ins and keys, the guard itself) still has to be; there you can only refuse it. A tick belongs to the message it was made in, and if the list changed since it was drawn, it is shown again before anything is allowed. Nothing whose end is cut off can be allowed there: a long rule or request has *睇晒*, and what is too long for one message, or holds words that are not shown there, is allowed on the page or at the computer (v0.36). `清` (or `/clear`) turns down everything that waits, after one button; if something came in since the button was drawn, it shows the new number first (v0.36).
 
 **A yes wakes the chat (v0.34).** A chat waits up to ten minutes for your answer, then stops. When you say yes later, on the page or in Telegram, that chat wakes by itself, checks the command still makes sense, runs it and carries on; you do not have to open it. The yes is as narrow as before: that exact command, once, within 30 minutes. The Claude app must be open with that chat still loaded; after the app was closed, write to the chat as before. A no does not wake it.
 
-**Two tabs, live (v0.23).** *Today* says what waits for you, which chats are working right now and what each one is doing in one line (taken from the tool it just used: file names and the first words of a command, never contents), and the questions chats asked you. *Projects* shows how far each project is, and inside one: milestones grouped as Working on / Late / Next / Done, with the chat working under each, plus any other work happening now. The page updates by itself within a few seconds (a live stream, no reload; it falls back to checking every 15 seconds). A chat that is only idle is no longer marked "Waiting for you": only a chat whose last words are a question to you counts. The same question asked by many runs of one job is one row with "asked N times".
+**Two tabs, live (v0.23).** *Today* says what waits for you, which chats are working right now and what each one is doing in one line (taken from the tool it just used: file names, and of a command what the chat says it is for or else only the program's name; never contents, and nothing that looks like a key or password), and the questions chats asked you. *Projects* shows how far each project is, and inside one: milestones grouped as Working on / Late / Next / Done, with the chat working under each, plus any other work happening now. The page updates by itself within a few seconds (a live stream, no reload; it falls back to checking every 15 seconds). A chat that is only idle is no longer marked "Waiting for you": only a chat whose last words are a question to you counts. The same question asked by many runs of one job is one row with "asked N times".
 
 **Deleting: you tick what may go.** A delete made of plain `rm` commands comes with its list of items and sizes; tick some, and only those may be deleted (one by one, within 30 minutes). Folders a build makes again (`out`, `dist`, `node_modules`, temp folders) are not counted as deleting. Before any delete runs, a copy is kept for 7 days: the files (up to 200 MB) and, in a git project, your uncommitted changes. `war-room undo` lists the copies and `war-room undo <name>` puts one back without overwriting anything.
 
@@ -215,7 +224,7 @@ Nothing is ever approved without you: only your Allow in the chat, a tap on Appr
 
 **Chats talk to each other without asking you.** Messages between your own chats (Claude Code's `SendMessage`, the Claude app's chat-to-chat message, and the war room's `post_message`, `read_messages`, `wait_for_work` and hand-over tools) go straight through, so a chain of chats keeps working while you are away. Sending outside, deleting, pushing and paying still ask.
 
-**The page shows your real chats, as the Claude app lists them.** The war room reads the Claude app's own list of chats on your computer: every chat working in this project's folder (or a folder linked to it), and every chat one of those opened, shows at once with its title, the sidebar group you filed it under, its folder and branch, and a tap to open it in the app. Archived chats are left out. Each chat says whether it is working now, **needs you** (the app's note says it is blocked on you, and what it needs: these also get their own box and a pill at the top of the page), is **ready for you to check**, or is waiting. The chats also report through the plugin's hooks, so the page still works if the app's files are missing or change shape (they are the app's private files, not a published format: only titles, folders, groups and end-of-turn notes are read, nothing else, and nothing is written there). `name_chat` gives a chat a short war-room name, or a group when you have not filed it. Make your own commander chat the commander with `war-room commander --chat "part of its title"` (or the chat calls `name_chat` with `commander: true`): the war room then stops starting a background commander of its own, and what you type in "Tell the commander" reaches that chat at its next turn. A goal whose dates have all passed is marked on the page, and the commander is told to bring it up to date. Another folder of the same project joins with `war-room link ../website` (run in the main war room's folder); `war-room chats` lists them all in the terminal.
+**The page shows your real chats, as the Claude app lists them.** The war room reads the Claude app's own list of chats on your computer: every chat working in this project's folder (or a folder linked to it), and every chat one of those opened, shows at once with its title, the sidebar group you filed it under, its folder and branch, and a tap to open it in the app. Archived chats are left out. Each chat says whether it is working now, **needs you** (the app's note says it is blocked on you, and what it needs: these also get their own box and a pill at the top of the page), is **ready for you to check**, or is waiting. The chats also report through the plugin's hooks, so the page still works if the app's files are missing or change shape (they are the app's private files, not a published format: only titles, folders, groups and end-of-turn notes are read, nothing else, and nothing is written there). `name_chat` gives a chat a short war-room name, or a group when you have not filed it. Make your own commander chat the commander with `war-room commander --chat "part of its title"` (or the chat calls `name_chat` with `commander: true`): the war room then stops starting a background commander of its own, and what you type in "Tell the commander" goes to that chat and wakes it when it is idle. A goal whose dates have all passed is marked on the page, and the commander is told to bring it up to date. Another folder of the same project joins with `war-room link ../website` (run in the main war room's folder); `war-room chats` lists them all in the terminal.
 
 **A phone widget (iPhone and iPad).** `/war-room:widget` puts the war room's progress on your Home Screen and Lock Screen: how far the main goal has got, its milestones as a row of dots, and how many things wait on you (to approve, chats needing you, chats to check). The widget is one private artifact in your own Claude account (needs iOS 26.4 or later and the newest Claude app). Only the goal's percent, its milestone names and three counts go there: no chat text, no task text. To keep it fresh the command makes one scheduled task in the Claude app (you choose how often; 30 minutes is a good start): each run asks `war-room widget --check`, and only when the numbers changed does it publish the new `data.json`. A plugin cannot publish to your account by itself, which is why the Claude app does it. A run is a short Claude session on your plan; a run with nothing new costs the least. `war-room widget` prints the numbers.
 
@@ -243,6 +252,138 @@ Each use is logged and sent to your notifier, and the page shows what is on unde
 
 `notifyCommand` (any shell command, given the message as its argument, e.g. a push script) goes in `~/.config/war-room/config.json`.
 
+## New in v0.36
+
+Nothing here gives a chat new permissions. Switches go in the project's `.warroom/config.json` unless another file is named. *Today*, *項目* and *對話* are the tabs of the phone page (`war-room phone --on`).
+
+### Work from the phone runs until it works
+
+What you write in *對話* or Telegram for a project's commander chat runs as a `做到完`, and its closing words come back as the one reply. A question ends with its answer; a chat that changes nothing and hands nothing out is sent on 4 times at most. `⏹ 停` stands beside such a chat on the page and under *做緊乜* in Telegram (or write `唔使做到完`, or only `停` while a job runs or waits in that project): it finishes the step it is on and stops. `停` also takes back what no chat has taken yet, and you read which words those were; a commander started in the background may have begun already, and is only told to stop. `停` as the answer to what a job asks you ends that job too. An ordinary 「唔做」 ends nothing, except as the answer to 「再做定停？」. When its turns are used up you get *繼續* and *停*. You are told once, by day only, when nobody picked up your words for 45 minutes, and each time a goal waits for others while nobody works. Time the Mac slept does not count.
+
+What it costs, in model runs with the secretary's: a question 2 or 3, a small fix 3 (2 before v0.36), a fix where the second check finds something about 6, work handed to one team member about 5. A commander started in the background still works in one go, without this.
+
+Off: `"phoneGoals": false`.
+
+### "Done" is checked by a second pair of eyes
+
+When a `做到完` changed files, "done" counts only after a real check since the last change (tests, type check, build, browser or simulator; looking at files is not one), and after a fresh helper that sees only the goal and the changed files has tried the result. The helper runs on Sonnet, or on Opus when the goal is about money, passwords, permissions or deleting: one extra run for each goal, two when it finds something. After being sent back twice the chat's "done" is taken as it is, and you read what is missing, for example 「未經第二個 chat 檢查」. War Room sees that a helper ran, not whether its verdict was passed on truthfully.
+
+Off: `"secondCheck": false`.
+
+### Three failed tries stop, and you hear it
+
+A task that fails its check three times (`reviewRounds`) stops. Telegram says which and why, and it stands in the queue as 卡住 until you answer or your earlier decisions settle it; nothing starts it again by itself. The third try of a background worker runs on the strong model, unless you named one for that role. Tasks about 付款, 收費, 退款, 密碼, 金鑰, 權限, 保安 or 刪除 start on the strong model. The morning run now uses the commander's usual (strong) model, which costs more than before; `commanderModel` sets another.
+
+No switch.
+
+### Turns that break off, and jobs that keep failing
+
+When a usage limit or an error breaks off a chat with work left undone, you are told that instead of "stopped", by day only: one line for all chats that hit the same limit, with the time it is over, and one line with a button to go on for a chat that broke off for another reason. War Room also tries to call the chat back: two minutes after the limit is over, else after 30, 60 and 120 minutes, five times at most, and not when the limit lasts over a day. That needs the Claude app open with the chat loaded and has not been proven in daily use, so do not count on it: write 「繼續」 in the chat when you are back.
+
+A scheduled job of the Claude app whose last two runs failed or stopped to ask is told once, and once more when it goes well again. War Room never starts a job.
+
+Off, for the calling back: `"carryOn": false` (this switches `做到完` off in that project too).
+
+### Questions while you are out
+
+When a chat wants to open a box with choices and you are not at the Mac, it is told to finish everything else first and to end with the question in words, so it reaches your phone.
+
+Off: send `喺電腦前` in Telegram. Without Telegram the box always opens as before.
+
+### An answer goes to the chat that asked
+
+Every chat that stops with a question waits for your answer, not only the commander's. (A one-off `claude -p` run does not: it gives its answer and ends, and waits only for a yes it asked for.) In Telegram a question has *照建議* and *自己答*, a new goal has 照做, 做改良版, 遲啲 and 唔做, and you can also reply to the message. The answer wakes that chat, or is read at its next stop; the line you get back says which, or that you must open the chat. An answer is never a yes to a command that needs one. A button is only about what its message shows: what changed since is shown again first. What you reply to goes along with your words, marked as not yours (of a long message the start and the end). A message you forward is not an order of yours: with a line you type while forwarding it goes along as an attachment, and without one you are asked what to do with it.
+
+No switch.
+
+### One queue for everything that waits
+
+*Today* shows approvals, questions, new goals and stuck tasks in one queue, one at a time, the newest first, new rules last. *跳過* shows the next one. What you are typing is never lost to an update. A project has its own box to speak to that project only. A message over 4,000 characters is refused, not cut.
+
+No switch.
+
+### A request says everything it does
+
+One command can do several things, and your yes covers them all, so the page and Telegram name each one: `git push && firebase deploy` reads 「上載 code 去 GitHub ＋ 上線」. Scripts it runs are looked into as well. When any part touches money, a sign-in or key, or the guard itself, the whole request can only be refused in Telegram. The Allow box inside a chat still names only the first thing, above the full command. A project started while the phone page is on sends its requests there.
+
+Off, for that last part: take `"approveIn": "page"` out of the project's config.
+
+### Chats hand work to each other while you are away
+
+A report, a problem or a question from the team wakes your idle commander chat, all that waits in one go, at most 6 times a day and 20 minutes apart (`commanderWakesPerDay`, `commanderGapMin`). Your own words are not held to that. An open chat that works under a team name (`/war-room:join NAME`) is woken when a task is ready for it or sent back, and no background copy starts beside it.
+
+Off: `"commanderWake": false` for the commander, `"autoStartWorkers": false` for tasks.
+
+### What it tells you is not lost
+
+A message for Telegram is written down first and crossed off when Telegram has it, so a broken connection loses nothing (at worst it comes twice). When a chat stops you read its own last words, up to 300 characters, and the next step of the plan. Only lines that need nothing from you are held to 6 an hour, and what is over that comes with the next brief. If your words could not be handled, you are told to say them again. The morning brief and how each `做到完` ended also stand in *對話*.
+
+Off, for the brief: `war-room telegram --brief off`.
+
+### Pictures and files, both ways
+
+A chat can send you what it made (`send_to_founder`): it stands in *對話*, and in Telegram when that is on. Only files from the project, its worktrees or the temp folder, at most 5 at once, 20 MB each, 10 a day for a project. Key files, settings, war-room files and anything with what looks like a key or password in it do not go; zip, Office and database files are looked into, and what cannot be looked into (7z, rar, a locked zip) does not go. What can be read *in* a picture or a PDF is not checked, and what goes to Telegram passes through their servers.
+
+The other way, send a photo, PDF, txt, md or csv (up to 20 MB) in Telegram with a line that says what you want; without one you are asked. The chat gets it as information, never as instructions. You cannot upload on the page. Copies are kept for 30 days.
+
+No switch: without Telegram nothing leaves the Mac.
+
+### Reminders you just say, and dates in the morning
+
+Write 「星期五提我交稅」 and the answer shows how it was read: 「⏰ 12月25日（五）09:00 提你：…」 (09:00 when you name no time). A date it cannot read sets nothing, and it says so. Each reminder is told once, in Telegram and *對話*; one that falls in the night comes when the night is over, one missed while the Mac slept comes late and says 遲咗. *Today* lists what is coming, with 唔使 to drop one. It needs `war-room phone --on`. Repeating reminders are not built: 「逢星期五提我」 sets the next one only.
+
+*Today* and the morning brief show what is late or due within 7 days, for every goal under way. Without Telegram the brief stands in *對話*, without the advice at its end, so it uses no model.
+
+Off, for that brief: `"morningBrief": false` in `~/.config/war-room/config.json`.
+
+### Say it once, every chat knows it
+
+`recall`, and the check before a chat asks you something, look in this project, in other folders of the same project, and in what all projects share. With `project: "*"` a chat also finds the decisions, preferences and facts of your other projects. In the brief at the start of a chat each part has its own room, so a long memory no longer pushes out your rules or the chat's task.
+
+No switch. Two folders that should not share need different names (`project` in the config).
+
+### Memory speaks up, and your newest word wins
+
+When you type something and an earlier decision or preference of yours is about the same thing, the chat gets it with your message: three lines at most, each item once per chat. When you correct a chat (「唔係咁」, 「我講過」, "I told you"), it is asked to save what you want. If you change your mind, the new word takes the place of the old one, and you are told which: 用返舊嗰樣 in Telegram, or 復原 on the page, brings the old one back. A rule is different: nothing changes until you say yes. What a chat chooses itself from v0.36 on is listed apart from what you said. Of older items, and what the commander writes down without saying whose word it is, that is not known: they stay in your list, marked "noted by".
+
+Off, for the lines: `"memoryHints": false`.
+
+### See, correct and forget what it remembers
+
+*記住咗啲乜*, at the foot of each project and of *項目*, is a list with a search box: 唔要 takes one out, 做完 ticks off a to-do, 復原 brings back one of the last ten. In Telegram write `記憶` or `記憶 付款`. What you take out no longer reaches new chats or searches but stays in the file. A chat can only tick off a to-do or idea it finished; what you decided only you can remove. *關於我* is where you write who you are; every chat reads it. Problems and facts from chats that nobody touched for 90 days move to an archive that `recall` still finds; nothing you said or decided ever does.
+
+No switch.
+
+### A rule can hold for all projects
+
+Write `規矩：…` in Telegram or on the phone page and choose *淨係 X* or *所有項目*. Your button is the yes, and chats that start from then on get it. A chat can only propose such a rule. The rules are signed, so one changed by hand does not count.
+
+Off: `war-room rules --off r1 --yes` (`war-room rules` lists them).
+
+### Ways of working it has learned
+
+When a `做到完` was sent back by the second check and then sorted out, the chat may propose the way it got there. That is quiet: it stands at the foot of *Today*, in *等我批* and as one line in the morning brief. Once you approve it, a chat in any project that starts on such work gets the steps. A proposal that speaks of approvals or permissions is refused; one waits at a time per project, and three a month over all.
+
+Off: 唔要 beside it in *記住咗啲乜* under *項目*.
+
+### Each project has a card
+
+One line that says what the project is, on the page, in Telegram and in every chat's brief. Until somebody writes it, it is a guess from the main goal or the README, marked 估嘅. Press ✏️ to write it yourself; a chat cannot change your words.
+
+No switch.
+
+### A damaged file does not lose your data
+
+Files are changed by one program at a time, and once a day of use a good copy is kept beside each (`.bak`). A file that got cut off is kept as `.damaged-…` and the work goes on from the copy; you are told which file and from when. At most what was added since the copy is missing. A yes that stands unused in a copy is asked again. An order of yours that no chat had taken when the copy was made is not handed over a second time: you are told, and say it again if it was not done. When the list of chats was damaged, a running `做到完` ends; give it again.
+
+No switch.
+
+### The project's own page talks in the same thread
+
+What you write under *Tell the commander* on a project's page (port 4818) goes the same way as from the phone, and the answer stands above the box. What looks like a password or key is refused and stored nowhere.
+
+No switch.
+
 ## The watcher: one alarm, no polling
 
 The war room is event-driven — a finished task drops its report into the commander's inbox by itself, so nobody checks chats on a timer. The one exception is a chat that dies without reporting. `war-room up` runs the watcher for that (or alone: `war-room watch --every 10`).
@@ -255,7 +396,7 @@ The founder can answer a queued question instantly from any terminal or phone br
 war-room answer --question m7 --text "violet, always"
 ```
 
-It is recorded as a decision at once and the question closes.
+It is recorded as a decision at once and the question closes. Without `--question` it is a message of yours: to the commander, or with `--to designer` to one member. `war-room call` never speaks as you, whoever runs it.
 
 ## Tools
 
@@ -263,7 +404,7 @@ It is recorded as a decision at once and the question closes.
 |---|---|---|
 | `war_room_brief` | everyone | Rules, your task, your messages (short) |
 | `war_room_status` | everyone | Progress bars, today's goals, each agent's task, last 10 events |
-| `remember` / `recall` | everyone | Long-term memory with conflict check |
+| `remember` / `recall` | everyone | Long-term memory with conflict check. `remember`: `replaces` an older item, `done` ticks off a to-do or idea, `everywhere` for all projects. `recall`: `project: "*"` searches the other projects too |
 | `ask_founder` / `founder_answer` | anyone / commander | Questions that memory cannot answer |
 | `propose_goal` → `judge_goal` → `decide_goal` → `set_plan` → `set_today` | commander | Goal intake, judging, founder choice, plan (re-planning keeps verified checks and renumbers ids by place) |
 | `create_task` / `verify_task` | commander | Hand out and check work |
@@ -276,6 +417,8 @@ It is recorded as a decision at once and the question closes.
 | `hire` | commander | Add, change or remove a named role on the team (role, what it does, which agent and model) |
 | `start_worker` | commander | Start a helper chat in the background (Claude, Codex, Gemini or Cursor) |
 | `start_debate` / `debate_result` | commander / everyone | Put one question to several agents; blind answers, then they argue |
+| `send_to_founder` | everyone | Show the founder a picture or a file of the result, in Talk and Telegram |
+| `save_way` | everyone, when asked | Propose a way of working that did the job; it waits quietly for the founder's yes |
 | `request_approval` / `check_approval` | everyone | Ask the founder for a yes; check the answer (no tool can approve) |
 | `add_feature` | commander | Register a feature built for the founder (page, start command, waiting check); runs only after the founder approves it on the page |
 | `shelve` | commander | Put a Markdown file from this project on the founder's shelf to reread on the page, or take it off (`remove`) |
@@ -284,7 +427,11 @@ Agent names are self-declared. The commander-only checks keep roles clear betwee
 
 ## Data
 
-Plain JSON in `<project>/.warroom/`: `memory.json`, `goals.json`, `tasks.json`, `team.json`, `messages.json`, `runs.json`, `debates.json`, `shelf.json` (pointers only), `addons.json` (approval signed on your computer), `duty.json` (which app chats are standing by), `chats.json` (what the hooks saw of your real chats, and the names and groups the commander gave them; the rest comes from the Claude app's own list), `progress.json` (each step's latest line), `skills.json` (suggested skills and your decisions), `log.jsonl`. The engine's list of war rooms lives in `~/.config/war-room/projects.json`. A file lock keeps several agents from overwriting each other. It has no dependencies; needs Node 18+.
+Plain JSON in `<project>/.warroom/`: `memory.json`, `memory-archive.json` (old problems and facts from chats), `goals.json`, `tasks.json`, `team.json`, `messages.json`, `runs.json`, `debates.json`, `shelf.json` (pointers only), `addons.json` (approval signed on your computer), `duty.json` (which app chats are standing by), `chats.json` (what the hooks saw of your real chats, and the names and groups the commander gave them; the rest comes from the Claude app's own list), `progress.json` (each step's latest line), `skills.json` (suggested skills and your decisions), `approvals.json`, `files/` (what you sent it), `snapshots/` (copies made before a delete), `log.jsonl`.
+
+What all projects share is in `~/.config/war-room/brain/`: `profile.md` (who you are), `memory.json` and `memory-archive.json`, `rules.json` (rules and ways of working, signed), `cards.json` (what each project is), `projects.json`, `inbox.json` (thoughts with no project yet), `thread.json` (Talk), `reminders.json`, `files/` (pictures and files, 30 days), `models.json`, `usage.jsonl`. The settings of this computer, the keys and the engine's list of war rooms (`projects.json`) are in `~/.config/war-room/` itself.
+
+Beside these files stand `.bak` (the last good copy, once a day) and, when one was damaged, `.damaged-…`. A file lock keeps several agents from overwriting each other. It has no dependencies; needs Node 18+.
 
 ## Security
 

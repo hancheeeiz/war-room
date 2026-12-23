@@ -2,6 +2,7 @@
 // War room MCP server (stdio, newline-delimited JSON-RPC). No dependencies, so any agent that speaks MCP can join.
 import fs from 'node:fs';
 import readline from 'node:readline';
+import { fromChat } from './brain.mjs';
 import { Store } from './store.mjs';
 import { TOOLS, callTool } from './tools.mjs';
 
@@ -30,7 +31,7 @@ async function handle(req) {
     case 'tools/call': {
       const who = params.arguments?.agent;
       if (who && me && who !== me) return send({ id, result: { content: [{ type: 'text', text: `This chat is "${me}" in the war room and cannot act as "${who}". Each role works in its own chat: the commander starts it with start_worker.` }], isError: true } });
-      const out = await callTool(store, params.name, params.arguments);
+      const out = await callTool(store, params.name, fromChat(params.arguments));
       if (who && !me && !out.error && store.exists()) me = who;
       return send({ id, result: out.error ? { content: [{ type: 'text', text: out.error }], isError: true } : { content: [{ type: 'text', text: out.text }] } });
     }

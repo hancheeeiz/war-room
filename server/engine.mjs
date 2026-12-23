@@ -7,8 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { commanderBrain, recipes, runStatus, startWorker, wakeCommander, which } from './agents.mjs';
+import { teamCalls } from './chats.mjs';
 import { now, userDir } from './store.mjs';
-import { blockedOnly, isReady, mayStartCli } from './relay.mjs';
+import { STUCK_WAITS, blockedOnly, isReady, mayStartCli, toCheck } from './relay.mjs';
 import { searchCatalogue, suggest } from './skills.mjs';
 
 const today = () => now().slice(0, 10);
@@ -27,8 +28,9 @@ export function tidyInbox(store) {
     if (!m.open) return null;
     const rep = m.kind === 'handoff' && /^Task (t\d+) \(/.exec(m.text);
     const rt = rep && tasks.get(rep[1]);
-    if (rt && ['verified', 'rejected'].includes(rt.status)) return `closed by the war room: ${rep[1]} was ${rt.status}`;
+    if (rt && ['verified', 'rejected', 'stuck'].includes(rt.status)) return `closed by the war room: ${rep[1]} was ${rt.status}`;
     if (rt?.review && rt.status === 'open') return `closed by the war room: ${rep[1]} sent the work back and waits for the fix`;
+    if (rt?.status === 'reported' && !toCheck([...tasks.values()]).includes(rt)) return `closed by the war room: ${rep[1]} stopped ${rt.after}, which waits for a decision`;
     const stale = m.from === 'war-room-watch' && /^stale (t\d+) /.exec(m.text);
     if (stale && tasks.get(stale[1])?.status !== 'claimed') return `closed by the war room: ${stale[1]} is no longer stuck`;
     if (isDaily(m) && m.id !== lastDaily) return 'closed by the war room: a newer daily check replaced it';
@@ -63,7 +65,13 @@ export function lastTouched(t) {
   return [t.created, t.reassigned, h].filter(Boolean).sort().pop() || '';
 }
 
-function sweepCutoff(store) {
+// The same for one task among the others: also when it was checked, and when the step it waits for was done.
+export function lastChange(t, tasks) {
+  const before = t.after && tasks.find((x) => x.id === t.after);
+  return [lastTouched(t), t.verification?.date, before?.verification?.date, t.review && before?.report?.date].filter(Boolean).sort().pop() || '';
+}
+
+export function sweepCutoff(store) {
   const d = new Date(Date.now() - num(store.config().sweepDays, 3) * 86400e3);
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -98,7 +106,7 @@ export function sweepWork(store) {
   const budget = num(cfg.dailyEventBudget, 300);
   const events = eventsTodayByAgent(store);
   // A role stopped at the guard waits for the founder's yes; restarting it would only hit the guard again.
-  const waitingYes = new Set(store.read('approvals').filter((x) => x.status === 'pending').map((x) => x.agent));
+  const waitingYes = new Set(store.read('approvals').filter((x) => x.status === 'pending' && !x.quiet).map((x) => x.agent));
   let busy = new Set(runs.filter((r) => runStatus(r) === 'running').map((r) => r.name)).size;
   const started = [];
   const skipped = [];
@@ -170,14 +178,21 @@ export async function autoFindSkills(store) {
 }
 
 // ── The morning commander run ────────────────────────
+const MORNING = [
+  'Reports waiting: re-run each done check yourself, then verify_task (accept or reject with what you re-ran).',
+  'Messages: act on each, then close it with read_messages close=[ids] and a one-line plain reply.',
+  'Plans without dates: call set_plan again with the same milestones and a realistic due date for each (inside the goal\'s deadline if it has one).',
+  'Tasks still assigned to you: reassign_task each to the right team member (hire one if no role fits).',
+  'Old open work: for each, reassign_task to restart it if it still matters; if it no longer fits the plan, remember kind "todo" naming the task and why, so the founder sees it.',
+  'Open work with nobody on it: start_worker for each.',
+];
+export const morningSteps = (from = 1) => MORNING.slice(from - 1).map((s, i) => `${i + 1}. ${s}`).join('\n');
+export const morningAt = (cfg) => (/^\d{2}:\d{2}$/.test(cfg.morningAt || '') ? cfg.morningAt : '08:00');
+
 export function morningPrompt(name) {
   return `You are "${name}", the war-room commander, started by the war room's morning run. The founder is not here; do not wait for them. Call war_room_brief with agent "${name}", then read_messages. Work the brief top to bottom, routing, never building:
-1. Reports waiting: re-run each done check yourself, then verify_task (accept or reject with what you re-ran).
-2. Messages: act on each, then close it with read_messages close=[ids] and a one-line plain reply.
-3. Plans without dates: call set_plan again with the same milestones and a realistic due date for each (inside the goal's deadline if it has one).
-4. Tasks still assigned to you: reassign_task each to the right team member (hire one if no role fits).
-5. Old open work: for each, reassign_task to restart it if it still matters; if it no longer fits the plan, remember kind "todo" naming the task and why, so the founder sees it.
-6. Open work with nobody on it: start_worker for each.
+${morningSteps()}
+${STUCK_WAITS}
 Ask the founder at most one question (ask_founder, plain words, with your suggested answer), only if memory does not answer it. Finish with remember kind "fact": "Morning run <date>: <what you did, one line>". Never push, deploy, publish, delete data or spend money.`;
 }
 
@@ -190,8 +205,10 @@ export function commanderNeeds(store) {
   // The war room's own daily summary is always there; it is not a reason to wake the commander.
   const open = store.read('messages').filter((m) => m.open && (m.to === cfg.commander || m.to === 'all') && m.from !== 'war-room').length;
   if (open) need.push(`${open} open message(s)`);
-  const reported = tasks.filter((t) => t.status === 'reported').length;
+  const reported = toCheck(tasks).length;
   if (reported) need.push(`${reported} report(s) to verify`);
+  const stuck = tasks.filter((t) => t.status === 'stuck').length;
+  if (stuck) need.push(`${stuck} stuck task(s) to decide`);
   const mine = tasks.filter((t) => t.agent === cfg.commander && t.status !== 'verified').length;
   if (mine) need.push(`${mine} task(s) still on the commander`);
   if (goals.some((g) => g.milestones?.some((m) => !m.due))) need.push('plans without dates');
@@ -201,13 +218,12 @@ export function commanderNeeds(store) {
 }
 
 // Once a day, at the first watcher pass after morningAt (default 08:00, local time), wake the commander if anything
-// needs it. Off with "morningRun": false in .warroom/config.json. Model: commanderModel, else "sonnet".
+// needs it. Off with "morningRun": false in .warroom/config.json. Model: commanderModel, else the commander's usual one.
 export function morningRun(store, { force = false } = {}) {
   const cfg = store.config();
   if (cfg.morningRun === false && !force) return null;
   if (!store.read('goals').some((g) => g.status === 'active') && !force) return null;
-  const at = /^\d{2}:\d{2}$/.test(cfg.morningAt || '') ? cfg.morningAt : '08:00';
-  if (!force && now().slice(11, 16) < at) return null;
+  if (!force && now().slice(11, 16) < morningAt(cfg)) return null;
   if (!force && store.readLog(100000).some((e) => e.event === 'morning_run' && e.at?.startsWith(today()))) return null;
   const need = commanderNeeds(store);
   if (!need.length && !force) return null;
@@ -217,7 +233,7 @@ export function morningRun(store, { force = false } = {}) {
   const last = store.read('runs').filter((r) => r.name === cfg.commander).pop();
   if (last && runStatus(last) === 'running') return { skipped: 'the commander is already running' };
   if (!mayStartCli(store, cfg.commander)) return { skipped: 'the commander is on duty in an app and sees this itself' };
-  const run = startWorker(store, { name: cfg.commander, agent: brain.agent, model: brain.model || (brain.agent === 'claude' ? 'sonnet' : undefined), prompt: morningPrompt(cfg.commander) });
+  const run = startWorker(store, { name: cfg.commander, agent: brain.agent, model: brain.model, prompt: morningPrompt(cfg.commander) });
   store.log({ agent: 'war-room', event: 'morning_run', id: run.id, text: need.join(', ') });
   return { run, need };
 }
@@ -229,7 +245,7 @@ export function morningRun(store, { force = false } = {}) {
 export function commanderCall(store) {
   const cfg = store.config();
   if (cfg.autoCommander === false || cfg.commanderWake === false) return null;
-  const waiting = store.read('messages').filter((m) => m.open && m.to === cfg.commander && m.from !== 'founder' && ['handoff', 'conflict', 'problem', 'question', 'request'].includes(m.kind));
+  const waiting = teamCalls(store);
   if (!waiting.length) return null;
   const log = store.readLog(100000);
   const wakes = log.filter((e) => e.event === 'commander_wake' && e.at?.startsWith(today()));
@@ -247,7 +263,7 @@ export function commanderCall(store) {
 }
 
 function callPrompt(name) {
-  return `You are "${name}", the war-room commander, woken because your team reported something. Call war_room_brief with agent "${name}", then read_messages. For each report: check the work against its done check, then verify_task, or reject it with a reason so it goes back. For each problem: decide the fix, route it, or ask_founder one plain question with your suggested answer. When a step finishes, make sure the next step has someone on it. Close each message with read_messages close=[ids] and a one-line plain reply. Route and check; do not build. Never push, deploy, publish, delete data or spend money.`;
+  return `You are "${name}", the war-room commander, woken because your team reported something. Call war_room_brief with agent "${name}", then read_messages. For each report: check the work against its done check, then verify_task, or reject it with a reason so it goes back. For each problem: decide the fix, route it, or ask_founder one plain question with your suggested answer. ${STUCK_WAITS} When a step finishes, make sure the next step has someone on it. Close each message with read_messages close=[ids] and a one-line plain reply. Route and check; do not build. Never push, deploy, publish, delete data or spend money.`;
 }
 
 // ── The engine: registry of war rooms and the login item ─

@@ -151,14 +151,22 @@ test('review rounds are capped: after three fails the commander decides', () => 
   const dir = project();
   call(dir, 'create_task', { agent: 'commander', goalId: 'g1', title: 'Make', assignTo: 'maker', doneCheck: 'x' });
   call(dir, 'create_task', { agent: 'commander', goalId: 'g1', title: 'Review', assignTo: 'checker', doneCheck: 'x', after: 't1', review: true });
-  for (let i = 1; i <= 4; i += 1) {
+  for (let i = 1; i <= 3; i += 1) {
     call(dir, 'get_task_packet', { agent: 'maker' });
     call(dir, 'report_done', { agent: 'maker', taskId: 't1', summary: `try ${i}`, evidence: 'e' });
     call(dir, 'get_task_packet', { agent: 'checker' });
     const out = call(dir, 'report_done', { agent: 'checker', taskId: 't2', summary: 'still wrong', evidence: 'e', verdict: 'fail' }).json();
-    if (i < 4) assert.match(out.next, new RegExp(`round ${i} of 3`));
+    if (i < 3) assert.match(out.next, new RegExp(`round ${i} of 3`));
     else assert.match(out.next, /commander decides/);
   }
   assert.ok(read(dir, 'messages').some((m) => m.kind === 'conflict' && /failed t1 \(Make\) 3 times/.test(m.text)));
   assert.match(call(dir, 'verify_task', { agent: 'commander', taskId: 't2', accepted: true, howChecked: 'ok' }).text, /review that failed/);
+  assert.equal(read(dir, 'tasks')[0].status, 'stuck');
+  assert.match(call(dir, 'get_task_packet', { agent: 'maker' }).text, /t1 failed 3 times and is stopped/);
+  // Handed out again, the work starts from zero and the same review looks at it.
+  call(dir, 'reassign_task', { agent: 'commander', taskId: 't1', assignTo: 'writer', reason: 'the founder wants another try' });
+  call(dir, 'get_task_packet', { agent: 'writer' });
+  call(dir, 'report_done', { agent: 'writer', taskId: 't1', summary: 'new', evidence: 'e' });
+  assert.match(call(dir, 'get_task_packet', { agent: 'checker' }).text, /### t2/);
+  assert.match(call(dir, 'report_done', { agent: 'checker', taskId: 't2', summary: 'one more thing', evidence: 'e', verdict: 'fail' }).json().next, /round 1 of 3/);
 });

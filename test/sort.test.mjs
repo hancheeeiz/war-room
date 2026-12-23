@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,8 @@ fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 
 const { Store } = await import('../server/store.mjs');
 const { leftOver, locate, widen, readParts, refusedParts, memoryLines, projectNamed } = await import('../server/sort.mjs');
-const { sayTo, say, thread } = await import('../server/hub.mjs');
+const { pickUpLost, sayTo, say, thread } = await import('../server/hub.mjs');
+const { addToThread, readThread, thoughtOver } = await import('../server/talk.mjs');
 const { runApi, useRunner } = await import('../server/secretary.mjs');
 const { callTool, saysSecret } = await import('../server/tools.mjs');
 const { keepLoose, looseThoughts, registerProject, sharedMemory } = await import('../server/brain.mjs');
@@ -35,7 +37,14 @@ const forge = room('forge', 'The Forge', Date.now());
 const shop = room('shop', 'Shop');
 const founder = (s) => s.read('messages').filter((m) => m.from === 'founder');
 const answer = (o) => useRunner(async () => JSON.stringify({ reply: '明白。', ...o }));
-const tell = async (text) => { say(text); await later(60); return thread().pop().text; };
+const until = async (ok) => { for (let i = 0; i < 500 && !ok(); i += 1) await later(20); };
+const tell = async (text) => {
+  const top = thread().at(-1)?.id || 0;
+  say(text);
+  await later(60);
+  await until(() => { const e = thread().at(-1); return e?.from === 'it' && e.id > top; });
+  return thread().pop().text;
+};
 
 test('only words the founder wrote are handed on, with the "do not" in front of them', () => {
   const msg = 'Forge 唔好再用紫色，改做藍色。另外個遊戲想加多隻貓\n同埋 don\'t deploy theforge.com today, ok';
@@ -123,6 +132,78 @@ test('a named project is final, a secret goes nowhere, and a failing model loses
   assert.ok(!JSON.stringify(thread()).includes('hunter2'));
   assert.match(await tell('Shop: 加張相'), /秘書答唔到/);
   assert.match(founder(shop).pop().text, /加張相/);
+});
+
+test('what the secretary was still thinking about when War Room stopped reaches the commander, once', async () => {
+  let think;
+  useRunner(() => new Promise((r) => { think = r; }));
+  say('Shop: 加個購物車');
+  await until(() => think);
+  const mine = readThread().at(-1);
+  pickUpLost();
+  assert.equal(readThread().at(-1).id, mine.id, 'this one is still being answered');
+  // The same, left behind by a process that is gone.
+  const pid = spawnSync(process.execPath, ['-e', '']).pid;
+  const [lost, old] = addToThread(...[0, 2].map((days) => ({ from: 'me', kind: 'say', project: 'Shop', text: `改返 ${days} 個掣`, re: '首頁做好咗', thinking: pid, at: Date.now() - days * 86400e3 })));
+  const before = founder(shop).length;
+  pickUpLost();
+  pickUpLost();
+  assert.deepEqual(founder(shop).slice(before).map((m) => m.words), ['改返 0 個掣']);
+  assert.match(founder(shop).at(-1).text, /as a reply to: "首頁做好咗"/);
+  assert.deepEqual(readThread().slice(-2).map((e) => [e.kind, e.text.split('\n')[0]]), [['reply', 'War Room 重開過，「改返 0 個掣」嗰句而家先原文交俾大佬。'], ['reply', '⚠️ War Room 重開過，「改返 2 個掣」嗰句未交俾任何人。仲要嘅話，請再講一次。']]);
+  assert.equal(readThread().find((e) => e.id === lost.id).links.length, 1, 'its reply finds the way back');
+  think(JSON.stringify({ reply: '明白。', parts: [] }));
+  await until(() => readThread().at(-1).text.startsWith('明白'));
+  assert.ok(!readThread().some((e) => e.thinking), `nothing left thinking (${old.id})`);
+});
+
+test('work is handed over once, also when the Mac slept while the secretary was thinking', async () => {
+  let think;
+  let fail;
+  const slow = () => { think = null; useRunner(() => new Promise((r, no) => { think = r; fail = no; })); };
+  const heardOf = (words) => founder(shop).filter((m) => m.words === words).length;
+  slow();
+  say('Shop: 換個 logo');
+  await until(() => think);
+  pickUpLost(Date.now() + 5 * 3600e3);
+  assert.equal(heardOf('換個 logo'), 0, 'this process is still asking');
+  think(JSON.stringify({ reply: '明白。', parts: [{ kind: 'do', project: 'Shop', words: '換個 logo' }] }));
+  await until(() => heardOf('換個 logo'));
+  // Another process took it for lost: what the secretary says then, or that it cannot say it, hands nothing over again.
+  for (const [words, end] of [['改個底色', () => think(JSON.stringify({ reply: '明白。', parts: [{ kind: 'do', project: 'Shop', words: '改個底色' }] }))], ['加個箭咀', () => fail(new Error('slow'))]]) {
+    slow();
+    say(`Shop: ${words}`);
+    await until(() => think);
+    const mine = readThread().at(-1);
+    assert.equal(thoughtOver(mine.id), true);
+    const n = readThread().length;
+    end();
+    await later(40);
+    assert.deepEqual([heardOf(words), readThread().length], [0, n], words);
+  }
+});
+
+test('「停」 or 「唔使做到完」 while the secretary is still reading the order: nobody gets it', async () => {
+  for (const stop of ['停', '唔使做到完']) {
+    let think = null;
+    useRunner(() => new Promise((r) => { think = r; }));
+    const before = founder(shop).length;
+    say('Shop: 刪走個舊網站');
+    await until(() => think);
+    assert.match(say(stop), /^【Shop】[\s\S]*「刪走個舊網站」未交俾任何人，已經收返/);
+    const n = readThread().length;
+    think(JSON.stringify({ reply: '明白。', parts: [{ kind: 'do', project: 'Shop', words: '刪走個舊網站' }] }));
+    await later(40);
+    assert.deepEqual([founder(shop).length, readThread().length], [before, n], stop);
+  }
+  // Another project's order is not taken back.
+  let think = null;
+  useRunner(() => new Promise((r) => { think = r; }));
+  say('Shop: 換張相');
+  await until(() => think);
+  say('Forge: 唔使做到完');
+  think(JSON.stringify({ reply: '明白。', parts: [{ kind: 'do', project: 'Shop', words: '換張相' }] }));
+  await until(() => founder(shop).at(-1)?.words === '換張相');
 });
 
 test('it looks in memory once more when it needs to', async () => {
@@ -264,7 +345,7 @@ test('two messages in a row: the second follows the first', async () => {
   const n = founder(forge).length;
   say('幫我喺 Shop 加個大搜尋');
   say('仲要刪咗舊嗰版');
-  await later(200);
+  await until(() => /^Founder: 仲要刪咗舊嗰版\n/.test(last(shop)));
   assert.equal(founder(forge).length, n);
   assert.match(last(shop), /^Founder: 仲要刪咗舊嗰版\n/);
   await tell('The Forge: 早晨');
@@ -297,8 +378,11 @@ test('an old copy of a project does not get the words when its commander chat en
 test('keys, tokens and passwords in the founder\'s words are noticed; talk about them is not', () => {
   const fake = (head, n = 30) => head + 'a1B2'.repeat(Math.ceil(n / 4));
   for (const t of [`Shop 個 key 係 ${fake('sk-ant-api03-')} 幫我換`, fake('sk-proj-'), fake('ghp_'), '密碼：hunter2', 'the password is hunter2', '個密碼係 abc12345', 'token: abcdef123456', fake('123456789:', 36),
-    `STRIPE_SECRET_KEY=${fake('sk_live_')}`, `換條 Stripe key 做 ${fake('sk_live_')}`, `API_KEY=${fake('')}`, `api_key: ${fake('')}`, `apikey: ${fake('')}`, 'WiFi 密碼 abc12345', 'password hunter22', 'password: correcthorse', '密碼：12345678']) assert.ok(saysSecret(t), t);
-  for (const t of ['token 係咩嚟', 'the password is required', '登入頁要有密碼：最少八個字', 'task-management-for-everyone', '個 key 係咪要換', '加個 secret level 俾玩家', '登入頁啲字：電郵：Email，密碼：Password', '密碼：Firebase 處理就得', '登入頁 password: 呢行字太細', 'Forgot password: move it lower', 'token: use design-tokens-v2.json']) assert.ok(!saysSecret(t), t);
+    `STRIPE_SECRET_KEY=${fake('sk_live_')}`, `換條 Stripe key 做 ${fake('sk_live_')}`, `API_KEY=${fake('')}`, `api_key: ${fake('')}`, `apikey: ${fake('')}`, 'WiFi 密碼 abc12345', 'password hunter22', 'password: correcthorse', '密碼：12345678',
+    '我個密碼係：hunter2abc99', '密碼：係 hunter2abc', 'the password is: hunter22', '個 token 係：abcdef123456', '個 key：係 abcdef123456',
+    '密碼係「Hunter2024」', '密碼：「Hunter2024」', '密碼係 “Hunter2024”', '密碼「Hunter2024」', '個密碼叫 Hunter2024', '密碼改咗做 Hunter2024', '密碼改做「Hunter2024」', '密碼係呢個：Hunter2024', 'the password is ‘Hunter2024’', '個 token 係「abcdef123456」']) assert.ok(saysSecret(t), t);
+  for (const t of ['密碼改咗做最少 8 個字', '密碼叫人改', '將「密碼」改做「Password」', '密碼：「最少 8 個字」', '密碼呢個字改做「Passcode」', '密碼係「必填」', '個 token 係「一次性」']) assert.ok(!saysSecret(t), t);
+  for (const t of ['token 係咩嚟', '密碼係：最少8個字', 'the password is: required','the password is required', '登入頁要有密碼：最少八個字', 'task-management-for-everyone', '個 key 係咪要換', '加個 secret level 俾玩家', '登入頁啲字：電郵：Email，密碼：Password', '密碼：Firebase 處理就得', '登入頁 password: 呢行字太細', 'Forgot password: move it lower', 'token: use design-tokens-v2.json']) assert.ok(!saysSecret(t), t);
   assert.ok(callTool(shop, 'remember', { agent: 'x', kind: 'fact', text: 'password: correcthorse and more words' }).error, 'an agent is held to more');
 });
 

@@ -177,9 +177,10 @@ test('the phone page: counts, delete items, missed requests, and ticking from th
   assert.deepEqual(del.items.map((x) => path.basename(x.path)), ['src', 'docs']);
   assert.ok(del.expiresMs > Date.now());
   assert.deepEqual(room.missed.map((x) => x.id), [old.id]);
-  assert.throws(() => decide({ dir: '/not/registered', id: del.id, yes: true }), /not on this computer/);
-  assert.throws(() => decide({ dir, id: del.id, yes: true, items: 'all' }), /Bad list/);
+  assert.throws(() => decide({ dir: '/not/registered', id: del.id, yes: true }), /呢部機搵唔到呢個項目/);
+  assert.throws(() => decide({ dir, id: del.id, yes: true, items: 'all' }), /清單唔啱/);
   const ap = decide({ dir, id: del.id, yes: true, items: [path.join(dir, 'docs')] });
+  for (const id of [del.id, old.id, 'a99']) assert.throws(() => decide({ dir, id, yes: true }), { message: '呢個請求已經處理咗或者過期。' }, 'settled, expired or never there');
   assert.deepEqual(ap.chosen, [path.join(dir, 'docs')]);
   assert.match(store.read('messages').at(-1).text, /these items only/);
 

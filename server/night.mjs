@@ -2,10 +2,11 @@
 // got done waits for one message in the morning. Also the list of how each 做到完 goal ended, which that message uses.
 import fs from 'node:fs';
 import path from 'node:path';
+import { addGoalNews, goalNews } from './news.mjs';
 import { userDir } from './store.mjs';
+import { SECRET } from './tools.mjs';
 
 const file = () => path.join(userDir(), 'night.json');
-const newsFile = () => path.join(userDir(), 'goal-news.json');
 const read = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return dflt; } };
 const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(v), { mode: 0o600 }); fs.renameSync(tmp, f); };
 
@@ -28,10 +29,22 @@ export function isNight(ms = Date.now()) {
   return from <= to ? h >= from && h < to : h >= from || h < to;
 }
 
-// kind: done | waiting | paused
-export function addGoalNews(entry) {
-  const list = read(newsFile(), []);
-  const id = list.reduce((n, x) => Math.max(n, x.id || 0), 0) + 1;
-  write(newsFile(), [...list, { id, at: Date.now(), ...entry }].slice(-100));
+// ── What War Room says by itself ─────────────────────
+export { addGoalNews, goalNews };
+
+// The way to tell the founder something. needs: it waits on them, so it is sent at night too (without a sound) and is
+// not held back by the hourly limit. key: the same thing is not told twice within 14 days. chat: the one that stopped
+// because of it, so Telegram does not say that once more by itself; with dir (its folder) an answer goes to that chat.
+// onTime: Telegram does not hold it back while the founder is at the laptop. undo: [folder, id] of a memory item that can
+// be brought back with a button under it; such a line makes no sound.
+export function tell(text, { project = '', needs = false, key, chat, dir, onTime, undo, at = Date.now() } = {}) {
+  const safe = SECRET.test(text) ? `${project ? `【${project}】` : ''}有樣嘢要話你知，但入面有似密碼嘅嘢，冇寫出嚟。喺電腦睇。` : String(text);
+  return addGoalNews({ kind: 'line', text: safe, project, needs, ...(key && { key }), ...(chat && { chat }), ...(dir && { dir }), ...(onTime && { onTime }), ...(undo && { undo }), at });
 }
-export const goalNews = () => read(newsFile(), []);
+
+export function newsText(x) {
+  if (x.kind === 'line') return x.text;
+  if (x.kind === 'file') return `📎 【${x.project}】${x.text}`;
+  const [head, what] = { done: ['🎉', '做完咗'], waiting: ['🙋', '要你決定'], paused: ['⏸', '做咗好多轉都未完，停低咗。想佢再做，覆「繼續」（手機頁：去「今日」）'] }[x.kind] || ['•', ''];
+  return `${head} 【${x.project}】${x.title} ${what}${x.goal ? `\n目標：${x.goal}` : ''}${x.words ? `\n${x.words}` : ''}${x.did ? `\n佢話做完咗：${x.did}` : ''}`;
+}

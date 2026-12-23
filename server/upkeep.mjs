@@ -18,7 +18,7 @@ export function upkeep(store, { nowMs = Date.now() } = {}) {
   if (!cfg.commanderChat) add('No chat is the commander, so the war room may start a background commander of its own.', 'Ask the founder which chat is their commander; they run /war-room in it once (or: war-room commander --chat "part of its title").', true);
 
   const approvals = store.read('approvals');
-  const old = approvals.filter((a) => a.status === 'pending' && nowMs - ms(a.asked || a.created || a.at) > 3 * DAY);
+  const old = approvals.filter((a) => a.status === 'pending' && !a.quiet && nowMs - ms(a.asked || a.created || a.at) > 3 * DAY);
   if (old.length) add(`${old.length} request${old.length > 1 ? 's have' : ' has'} waited over 3 days for the founder: ${old.slice(0, 5).map((a) => a.id).join(', ')}.`, 'Remind the founder once in a line (the page lists them); withdraw any that is no longer needed.', true);
 
   // What stopped the chats in the last day. A safe kind that keeps asking is a War Room bug to report, or a standing yes to ask for.

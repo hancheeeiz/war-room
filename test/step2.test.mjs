@@ -16,7 +16,7 @@ process.env.WAR_ROOM_NO_PUSH = '1';
 fs.mkdirSync(process.env.WAR_ROOM_HOME, { recursive: true });
 
 const { Store } = await import('../server/store.mjs');
-const { seeChat, describeTool, groupAsks, chatList } = await import('../server/chats.mjs');
+const { seeChat, describeTool, goesOn, groupAsks, chatList } = await import('../server/chats.mjs');
 const { projectView } = await import('../server/projectview.mjs');
 const { startHub } = await import('../server/hub.mjs');
 
@@ -38,6 +38,28 @@ test('a chat says what it is doing, in plain words and without secrets', () => {
   assert.match(describeTool('Bash', { command: 'curl x' }), /^Running: curl/);
   assert.ok(!describeTool('Bash', { command: 'echo abcdefghijklmnopqrstuvwxyz0123456789' }).includes('abcdefghijklmnopqrstuvwxyz'));
   assert.equal(describeTool('Grep', { pattern: 'secret' }), 'Searching the code');
+  // Of a command only the program: a password stands anywhere in the rest.
+  assert.equal(describeTool('Bash', { command: 'mysql -u root -pSunny2026 shop' }), 'Running: mysql');
+  assert.equal(describeTool('Bash', { command: '/usr/bin/curl -u me:Sunny2026 https://x.y' }), 'Running: curl');
+  assert.equal(describeTool('Bash', { command: 'PGPASSWORD="a Sunny2026 b" psql shop' }), 'Running a command');
+  assert.equal(describeTool('Bash', { command: 'mysql shop', description: 'Look at the orders' }), 'Running: Look at the orders');
+  assert.equal(describeTool('Bash', { command: 'mysql shop', description: 'Log in with password: Sunny2026' }), 'Running a command');
+});
+
+test('a password the founder typed in a chat is not shown as what that chat is doing', () => {
+  const { dir, store } = mk('Hidden');
+  const shown = () => JSON.stringify([store.read('chats')[ID1], projectView(store)]);
+  seeChat(store, { session_id: ID1, cwd: dir, prompt: '個後台密碼係 Sunny2026! 幫我登入睇下' }, 'prompt');
+  assert.ok(!shown().includes('Sunny'));
+  assert.match(store.read('chats')[ID1].doing, /冇顯示/);
+  // Cut in the middle of it, it would no longer look like one.
+  seeChat(store, { session_id: ID1, cwd: dir, prompt: `${'幫我睇下個後台，'.repeat(10)}密碼係 Sunny2026!` }, 'prompt');
+  assert.ok(!shown().includes('Sun'));
+  seeChat(store, { session_id: ID1, cwd: dir }, 'stop');
+  assert.ok(!shown().includes('Sun'));
+  // Written down by an older version.
+  store.update('chats', (l) => { Object.assign(l[ID1], { state: 'working', doing: '個後台密碼係 Sunny2026! 幫我登入', title: 'password: Sunny2026' }); });
+  assert.ok(!JSON.stringify(projectView(store)).includes('Sunny'));
 });
 
 test('the hooks keep each chat\'s doing line fresh and finish it when the turn ends', () => {
@@ -57,6 +79,23 @@ test('the hooks keep each chat\'s doing line fresh and finish it when the turn e
   c = store.read('chats')[ID1];
   assert.equal(c.state, 'idle');
   assert.match(c.doing, /^Finished: Fix the login page/);
+});
+
+test('what wakes a chat is not shown as what it is doing', () => {
+  const { dir, store } = mk('Woken');
+  const see = (event, extra = {}) => { seeChat(store, { session_id: ID1, cwd: dir, ...extra }, event); return store.read('chats')[ID1].doing; };
+  see('prompt', { prompt: 'Fix the login page' });
+  see('stop');
+  // A command of its own ended: it is still on the same thing.
+  assert.equal(see('prompt', { prompt: '<task-notification> npm test ended </task-notification>' }), 'Fix the login page');
+  see('stop');
+  const woken = see('prompt', { prompt: '<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\nStop hook blocking error: War room: the founder wrote this to you' });
+  assert.equal(woken, '收到 War Room 叫，開始做');
+  goesOn(store, ID1);
+  assert.equal(store.read('chats')[ID1].doing, woken);
+  store.update('chats', (l) => { l[ID1].lastMs = Date.now() - 6000; });
+  see('tool', { tool_name: 'Edit', tool_input: { file_path: '/x/shop.ts' } });
+  assert.equal(see('stop'), 'Editing shop.ts', 'nor the work before it as what it finished');
 });
 
 test('the same question asked many times is one row with a count', () => {

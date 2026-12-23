@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +26,12 @@ const run = (dir, ...args) => spawnSync(process.execPath, [CLI, ...args], { cwd:
 const call = (dir, tool, args) => { const out = run(dir, 'call', tool, JSON.stringify(args)); return { text: out.stdout || out.stderr, json: () => JSON.parse(out.stdout) }; };
 const page = (dir) => fs.readFileSync(run(dir, 'dashboard').stdout.trim(), 'utf8');
 const brief = (dir) => call(dir, 'war_room_brief', { agent: 'commander' }).text;
-const lessons = { agent: 'commander', name: 'lessons', title: '學習課', purpose: 'Lessons with notes and questions for the commander', url: 'http://localhost:4820/', start: 'touch started.txt', waiting: 'touch ran-waiting.txt; sh waiting.sh' };
+// A port nobody listens on: an add-on whose page already answers is not started, and 4820 may be in use on a founder's Mac.
+const free = net.createServer().listen(0);
+await once(free, 'listening');
+const PORT = free.address().port;
+free.close();
+const lessons = { agent: 'commander', name: 'lessons', title: '學習課', purpose: 'Lessons with notes and questions for the commander', url: `http://localhost:${PORT}/`, start: 'touch started.txt', waiting: 'touch ran-waiting.txt; sh waiting.sh' };
 
 test('add_feature: commander only, a local page only, and something to show', () => {
   const dir = project();
@@ -70,7 +77,7 @@ test('approved: the page links it and shows what waits; the brief and the daily 
   assert.match(brief(dir), /lessons \(學習課\): 2 waiting\n  · Lesson 04: why does the seed repeat\?\n  · Lesson 07/);
   const html = page(dir);
   assert.match(html, /<span class="pill warn">2 waiting<\/span>/);
-  assert.match(html, /href="http:\/\/localhost:4820\/"[^>]*>Open</);
+  assert.match(html, new RegExp(`href="http://localhost:${PORT}/"[^>]*>Open<`));
   assert.match(html, /Lesson 04: why does the seed repeat\?/);
   call(dir, 'propose_goal', { agent: 'commander', title: 'Learn', founderWords: 'learn' });
   call(dir, 'judge_goal', { agent: 'commander', goalId: 'g1', fit: 'core', cost: 'c', risks: 'r', strongerVersion: 'none', learn: [], recommendation: 'keep', reason: 'ok' });

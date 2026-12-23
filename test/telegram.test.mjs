@@ -18,6 +18,8 @@ const { requestApproval } = await import('../server/tools.mjs');
 const { overview, decide } = await import('../server/hub.mjs');
 const { telegramBot, telegramFile } = await import('../server/telegram.mjs');
 const { founderYesReason } = await import('../server/guard.mjs');
+// A chat that waits for the founder's answer, as overview() lists it.
+const asking = (who, text) => ({ kind: 'chat', key: who, id: who, dir: '/p', who, text, suggested: '', atMs: Date.now(), count: 1 });
 const freshState = () => fs.rmSync(path.join(process.env.WAR_ROOM_HOME, 'telegram-state.json'), { force: true });
 
 test('Telegram: asks arrive with buttons, only the founder is heard, money cannot be approved there', async (t) => {
@@ -100,7 +102,18 @@ test('Telegram: no name to type, same-named folders are one project, and old ask
   await bot.once({ wait: 0 });
   assert.deepEqual(said, [['/main', 'fix the button']]);
   assert.deepEqual(decided, [], 'asking to clear does not clear by itself');
-  updates = [{ update_id: 12, callback_query: { id: 'q', from: { id: 7 }, data: 'clear:all', message: { message_id: 1, chat: { id: 7 }, text: 'x' } } }];
+  const press = (id, data) => ({ update_id: id, callback_query: { id: 'q', from: { id: 7 }, data, message: { message_id: 1, chat: { id: 7 }, text: 'x' } } });
+  const button = () => sent.filter((s) => s.reply_markup?.inline_keyboard).at(-1).reply_markup.inline_keyboard[0][0];
+  const old = button();
+  assert.match(old.text, /清走 2 個/);
+  // One more came in after the button was drawn: nothing is turned down that they were not told of.
+  rooms[1].approvals.push({ id: 'a3' });
+  updates = [press(12, old.callback_data), press(12, 'clear:all')];
+  await bot.once({ wait: 0 });
+  assert.deepEqual(decided, []);
+  assert.match(button().text, /清走 3 個/);
+  rooms[1].approvals.pop();
+  updates = [press(12, old.callback_data)];
   await bot.once({ wait: 0 });
   assert.deepEqual(decided.sort(), [['/copy', 'a1', false], ['/main', 'a2', false]]);
 
@@ -109,6 +122,20 @@ test('Telegram: no name to type, same-named folders are one project, and old ask
   updates = [msg(13, 'shop add a page'), msg(14, 'and a photo')];
   await bot.once({ wait: 0 });
   assert.deepEqual(said, [['/shop', 'shop add a page'], ['/shop', 'and a photo']]);
+
+  // An order about something old is an order, not this.
+  const orders = ['清走首頁啲舊相', '幫我清理舊資料庫嘅測試客人', 'delete the old logo from the homepage', 'remove the waiting room page', '清走啲舊嘢', '唔該清走首頁啲舊相啦', 'please clear everything', '清走等候名單', '清走未批嘅訂單'];
+  said.length = 0;
+  updates = orders.map((x, i) => msg(20 + i, x));
+  await bot.once({ wait: 0 });
+  assert.deepEqual(said.map(([, x]) => x), orders);
+  said.length = 0;
+  sent.length = 0;
+  const clears = ['清', '清舊', '清空', '/clear', 'clear', '清走請求', '清走等緊嘅', '清走啲舊請求', '清晒等緊我批嘅嘢', 'clear all pending approvals', '清走啲請求啦', '清走未批嘅請求', '清走等批嘅請求', '清走等我批', '唔該清走晒啲等我批嘅嘢', 'please clear pending requests', 'clear everything waiting', 'Clear what is waiting'];
+  updates = clears.map((x, i) => msg(40 + i, x));
+  await bot.once({ wait: 0 });
+  assert.deepEqual(said, []);
+  assert.equal(sent.filter((s) => s.text === '冇嘢等緊。').length, clears.length);
 });
 
 test('Telegram: a rule is saved only after the button, and the founder can ask for today', async (t) => {
@@ -129,7 +156,7 @@ test('Telegram: a rule is saved only after the button, and the founder can ask f
   fs.writeFileSync(telegramFile(), JSON.stringify({ token: 'T', chatId: 7 }));
   const saved = [];
   const room = { dir: '/main', name: 'Forge', approvals: [], project: { working: [] } };
-  const bot = telegramBot({ overview: () => [room], decide: () => {}, say: () => 'ok', addRule: (dirs, text) => saved.push([dirs, text]) });
+  const bot = telegramBot({ overview: () => [room], decide: () => {}, say: () => 'ok', addRule: (rule) => { saved.push(rule); return '✅'; } });
   updates = [{ update_id: 20, message: { from: { id: 7 }, chat: { id: 7 }, text: '規矩：用中文答我' } }, { update_id: 21, message: { from: { id: 7 }, chat: { id: 7 }, text: '今日' } }];
   await bot.once({ wait: 0 });
   assert.deepEqual(saved, []);
@@ -137,7 +164,7 @@ test('Telegram: a rule is saved only after the button, and the founder can ask f
   assert.ok(sent.some((s) => /冇嘢等你/.test(s.text || '')));
   updates = [{ update_id: 22, callback_query: { id: 'q', from: { id: 7 }, data: button, message: { message_id: 1, chat: { id: 7 }, text: 'x' } } }];
   await bot.once({ wait: 0 });
-  assert.deepEqual(saved, [[['/main'], '用中文答我']]);
+  assert.deepEqual(saved, [{ text: '用中文答我', scope: 'one', project: 'Forge' }]);
 });
 
 test('Talk: words reach the commander, and its reply comes back once, to the thread and to Telegram', async (t) => {
@@ -166,6 +193,14 @@ test('Talk: words reach the commander, and its reply comes back once, to the thr
   await bot.once({ wait: 0 });
   assert.equal(thread().filter((e) => e.kind === 'reply').length, 1);
   assert.equal(sent.filter((s) => s.method === 'sendMessage' && /加咗喇/.test(s.text)).length, 1);
+  // The thread went back to an older copy of itself: old replies stay quiet, new ones still arrive.
+  const { addToThread } = await import('../server/talk.mjs');
+  const stateFile = path.join(process.env.WAR_ROOM_HOME, 'telegram-state.json');
+  fs.writeFileSync(stateFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFile, 'utf8')), told: 999 }));
+  await bot.once({ wait: 0 });
+  addToThread({ from: 'it', kind: 'reply', project: 'Shop', text: '執好咗喇' });
+  await bot.once({ wait: 0 });
+  assert.deepEqual(sent.filter((s) => /加咗喇|執好咗喇/.test(s.text || '')).map((s) => s.text), ['【Shop】加咗喇', '【Shop】執好咗喇']);
 
   const server = await startHub({ port: 0, token: 'k', host: '127.0.0.1' });
   t.after(() => { server.closeAllConnections?.(); server.close(); });
@@ -245,7 +280,7 @@ test('Telegram: tells you when a chat has stopped or asks, quietly at night, and
   let at = new Date(2026, 11, 22, 7, 0).getTime();
   let working = [{ id: 'c1', title: 'Builder', doing: 'Editing page.js', agoMs: 0 }];
   let asks = [];
-  const overviewNow = () => [{ dir: '/p', name: 'Forge', approvals: [], asks, project: { working, groups: { late: [] } } }];
+  const overviewNow = () => [{ dir: '/p', name: 'Forge', approvals: [], waiting: asks, project: { working, groups: { late: [] } } }];
   const bot = telegramBot({ overview: overviewNow, decide: () => {}, say: () => '', advise: async () => '先做登入頁。', clock: () => at });
   const texts = () => sent.filter((s) => s.method === 'sendMessage').map((s) => s.text);
   await bot.once({ wait: 0 });
@@ -254,10 +289,10 @@ test('Telegram: tells you when a chat has stopped or asks, quietly at night, and
   working = []; at += 30e3; await bot.once({ wait: 0 });
   at += 30e3; await bot.once({ wait: 0 });
   assert.ok(!texts().some((x) => /Builder/.test(x)), 'at night a chat that stopped waits for the morning');
-  asks = [{ title: 'Guardian', needs: 'Approve the test', count: 1, lastMs: at }];
+  asks = [asking('Guardian', 'Approve the test')];
   await bot.once({ wait: 0 });
   await bot.once({ wait: 0 });
-  assert.equal(texts().filter((x) => /Guardian 等你/.test(x)).length, 1, 'told once');
+  assert.equal(texts().filter((x) => /Guardian 問/.test(x)).length, 1, 'told once');
   assert.equal(sent.find((s) => /Guardian/.test(s.text || '')).disable_notification, true, 'silent before 8:00');
   assert.ok(!texts().some((x) => /早晨/.test(x)), 'no brief before the brief hour');
   at = new Date(2026, 11, 22, 9, 0).getTime(); await bot.once({ wait: 0 });
@@ -316,32 +351,31 @@ test('Telegram modes: away tells you at once with details; at the laptop only wh
   freshState();
   let at = new Date(2026, 11, 23, 12, 0).getTime();
   let asks = [];
-  const bot = telegramBot({ overview: () => [{ dir: '/p', name: 'Forge', approvals: [], asks, project: { working: [], groups: { late: [] } } }], decide: () => {}, say: () => '', clock: () => at });
+  const bot = telegramBot({ overview: () => [{ dir: '/p', name: 'Forge', approvals: [], waiting: asks, project: { working: [], groups: { late: [] } } }], decide: () => {}, say: () => '', clock: () => at });
   const texts = () => sent.filter((s) => s.method === 'sendMessage').map((s) => s.text);
   const tell = async (text, id) => { updates = [{ update_id: id, message: { from: { id: 7 }, chat: { id: 7 }, text } }]; await bot.once({ wait: 0 }); };
   await tell('喺電腦前', 40);
   assert.ok(texts().some((x) => /15 分鐘/.test(x)));
   await bot.once({ wait: 0 });
-  asks = [{ title: 'Reviewer', needs: 'Check the layout', doing: 'Finished: ran the checks', count: 1, lastMs: at }];
+  asks = [asking('Reviewer', 'Check the layout')];
   await bot.once({ wait: 0 });
   at += 5 * 60e3; await bot.once({ wait: 0 });
   assert.ok(!texts().some((x) => /Reviewer/.test(x)), 'nothing after 5 minutes at the laptop');
   at += 11 * 60e3; await bot.once({ wait: 0 });
   const late = texts().find((x) => /Reviewer/.test(x));
   assert.match(late, /已等 16 分鐘/);
-  assert.match(late, /要你：Check the layout/);
-  assert.match(late, /最後做咗：ran the checks/);
+  assert.match(late, /問（已等 16 分鐘）：\nCheck the layout$/);
 
-  asks = [{ title: 'Builder', needs: 'Pick a colour', doing: 'Editing css', count: 1, lastMs: at }];
+  asks = [asking('Builder', 'Pick a colour')];
   await bot.once({ wait: 0 });
   asks = [];
   at += 20 * 60e3; await bot.once({ wait: 0 });
   assert.ok(!texts().some((x) => /Builder/.test(x)), 'answered before 15 minutes: never sent');
 
   await tell('出門', 41);
-  asks = [{ title: 'Shipper', needs: 'Which branch?', doing: 'Finished: built', count: 1, lastMs: at }];
+  asks = [asking('Shipper', 'Which branch?')];
   await bot.once({ wait: 0 });
-  assert.match(texts().find((x) => /Shipper/.test(x)), /要你：Which branch\?/, 'away: at once');
+  assert.match(texts().find((x) => /Shipper/.test(x)), /Shipper 問：\nWhich branch\?/, 'away: at once');
 });
 
 test('night: chats keep going, only what needs the founder is sent and silently, and the morning gets the rest at once', async (t) => {

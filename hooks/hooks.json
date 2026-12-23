@@ -10,11 +10,16 @@
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs\" hook-chat stop" }] },
       { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs", "hook-wake"], "asyncRewake": true, "timeout": 90000 }] }
     ],
+    "StopFailure": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs\" hook-chat broke" }] },
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs", "hook-wake"], "asyncRewake": true, "timeout": 90000 }] }
+    ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs\" hook-chat end" }] }
     ],
     "PreToolUse": [
-      { "matcher": "Bash|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|SendMessage|mcp__.*", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/guard.mjs\"", "timeout": 700 }] }
+      { "matcher": "Bash|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|SendMessage|mcp__.*", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/guard.mjs\"", "timeout": 700 }] },
+      { "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/war-room.mjs\" hook-question", "timeout": 15 }] }
     ]
   }
 }

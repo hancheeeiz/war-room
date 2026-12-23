@@ -3,8 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { keepCopy, load, tellDamaged } from './shared.mjs';
 
-const FILES = { memory: [], goals: [], tasks: [], messages: [], approvals: [], runs: [], debates: [], team: [], shelf: [], addons: [], duty: {}, progress: {}, skills: [], chats: {} };
+const FILES = { memory: [], 'memory-archive': [], goals: [], tasks: [], messages: [], approvals: [], runs: [], debates: [], team: [], shelf: [], addons: [], duty: {}, progress: {}, skills: [], chats: {} };
 
 export const MEMORY_KINDS = ['rule', 'never', 'decision', 'pref', 'fact', 'problem', 'idea', 'todo', 'question'];
 
@@ -53,8 +54,17 @@ export function sign(payload) {
   return crypto.createHmac('sha256', secretKey()).update(payload).digest('hex');
 }
 
+// Is this the key of the page's link? Anybody on the same Wi-Fi may ask, with anything in it. The hashes are always as long
+// as each other, whatever was sent.
+export function sameKey(got, key) {
+  const hash = (t) => crypto.createHash('sha256').update(t).digest();
+  return typeof got === 'string' && crypto.timingSafeEqual(hash(got), hash(key));
+}
+// The address asked for, or null when it is none.
+export const addressOf = (req) => { try { return new URL(req.url, 'http://x'); } catch { return null; } };
+
 export function verify(payload, sig) {
-  if (typeof sig !== 'string' || sig.length !== 64) return false;
+  if (typeof sig !== 'string' || !/^[0-9a-f]{64}$/.test(sig)) return false;
   return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(sign(payload)));
 }
 
@@ -83,7 +93,9 @@ export class Store {
       if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify(empty, null, 2));
     }
     const cfg = path.join(this.root, 'config.json');
-    if (!fs.existsSync(cfg)) fs.writeFileSync(cfg, JSON.stringify({ project, commander, staleHours: 2, dailyEventBudget: 300, remoteApprovals: true, created: now() }, null, 2));
+    // With the phone page or Telegram on, what a new project asks goes there too, as in the projects that were there then.
+    const onPhone = userConfig().phoneHub === true ? { approveIn: 'page' } : {};
+    if (!fs.existsSync(cfg)) fs.writeFileSync(cfg, JSON.stringify({ project, commander, staleHours: 2, dailyEventBudget: 300, remoteApprovals: true, ...onPhone, created: now() }, null, 2));
     const gi = path.join(this.root, '.gitignore');
     if (!fs.existsSync(gi)) fs.writeFileSync(gi, '# Project memory can hold private notes; commit it only on purpose.\n*\n');
     return this.config();
@@ -93,18 +105,37 @@ export class Store {
     return readJson(path.join(this.root, 'config.json'), {});
   }
 
+  // A file that was cut off (a crash, a full disk) is read from its daily copy, and put aside at the next change.
+  look(name) {
+    const was = load(path.join(this.root, `${name}.json`), FILES[name] ?? []);
+    if (!was.damaged) return was;
+    // What happened after the copy is not known any more: no yes comes back to life out of it, no order is handed over a
+    // second time (the founder reads that instead, as its reply), and no 做到完 that has ended goes on again.
+    if (name === 'approvals') for (const a of was.data) if (a?.status === 'approved' && a.type !== 'rule') Object.assign(a, { status: 'expired', expired: now(), note: 'the file was damaged' });
+    if (name === 'messages') for (const m of was.data) if (m?.from === 'founder' && m.open && !m.deliveredTo?.length) Object.assign(m, { open: false, closedBy: 'war-room', closed: now(), reply: `訊息檔案壞過，唔知呢句做咗未：「${String(m.words || m.text).replace(/\s+/g, ' ').slice(0, 60)}」。未做就再講一次。` });
+    if (name === 'chats') for (const c of Object.values(was.data)) for (const k of ['goal', 'carry', 'broke']) delete c?.[k];
+    return was;
+  }
+
   read(name) {
-    return readJson(path.join(this.root, `${name}.json`), FILES[name]);
+    try { return this.look(name).data; } catch { return structuredClone(FILES[name]); }
   }
 
   // Read-modify-write under a lock so two agents never overwrite each other.
   update(name, fn) {
-    return this.locked(() => {
-      const data = this.read(name);
-      const result = fn(data);
-      writeJson(path.join(this.root, `${name}.json`), data);
+    let damaged;
+    let copyMs;
+    const out = this.locked(() => {
+      const file = path.join(this.root, `${name}.json`);
+      const was = this.look(name);
+      const result = fn(was.data);
+      copyMs = keepCopy(file, was);
+      writeJson(file, was.data);
+      damaged = was.damaged;
       return result;
     });
+    if (damaged) tellDamaged(name, copyMs, { name: this.config().project || path.basename(path.dirname(this.root)), root: this.root });
+    return out;
   }
 
   log(event) {
@@ -122,26 +153,29 @@ export class Store {
 
   locked(fn) {
     fs.mkdirSync(this.root, { recursive: true });
-    const lock = path.join(this.root, 'lock');
-    const deadline = Date.now() + 5000;
-    for (;;) {
-      try {
-        fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
-        break;
-      } catch (e) {
-        if (e.code !== 'EEXIST') throw e;
-        // A lock older than 10 s belongs to a crashed process.
-        try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmSync(lock, { force: true }); } catch {}
-        if (Date.now() > deadline) throw new Error('war room is busy (lock held); try again');
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-      }
-    }
-    try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
+    return withLock(path.join(this.root, 'lock'), fn);
   }
 }
 
-export function now() {
-  const d = new Date();
+// Runs fn while holding this lock file, one process at a time. fn must not ask for the same lock again.
+export function withLock(lock, fn) {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      break;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      // A lock older than 10 s belongs to a crashed process.
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmSync(lock, { force: true }); } catch {}
+      if (Date.now() > deadline) throw new Error('war room is busy (lock held); try again');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
+}
+
+export function now(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
@@ -165,7 +199,7 @@ export function overlap(a, b) {
 // How much a text has to do with a search, for looking things up only. Chinese has no spaces, so there the pairs of
 // neighbouring characters are compared.
 const SAYS_LITTLE = new Set(['唔好', '可以', '因為', '所以', '我哋', '佢哋', '呢個', '嗰個', '一個', '如果', '而家', '唔係', '就係', '即係', '同埋', '已經']);
-const pairs = (t) => new Set((String(t).match(/\p{Script=Han}{2,}/gu) || []).flatMap((run) => Array.from({ length: run.length - 1 }, (_, i) => run.slice(i, i + 2))).filter((x) => !SAYS_LITTLE.has(x)));
+export const pairs = (t) => new Set((String(t).match(/\p{Script=Han}{2,}/gu) || []).flatMap((run) => Array.from({ length: run.length - 1 }, (_, i) => run.slice(i, i + 2))).filter((x) => !SAYS_LITTLE.has(x)));
 export function likeness(a, b) {
   const pb = pairs(b);
   return overlap(a, b) + [...pairs(a)].filter((x) => pb.has(x)).length;
@@ -173,7 +207,11 @@ export function likeness(a, b) {
 
 // Two memory items are about the same thing only when they share several real words AND those words are most of
 // the shorter one. Numbers (dates, times, ids) never count: two unrelated facts saved the same minute share them.
+// In Chinese a whole sentence is one word, so there the pairs of neighbouring characters are compared too.
 export function sameTopic(a, b) {
+  const [pa, pb] = [pairs(a), pairs(b)];
+  const both = [...pa].filter((x) => pb.has(x)).length;
+  if (both >= 4 && both / Math.min(pa.size, pb.size) >= 0.5) return true;
   const real = (t) => words(t).filter((w) => !/^\d+$/.test(w));
   const wa = real(a);
   const wb = new Set(real(b));

@@ -1,11 +1,12 @@
 // One message, several things in it, several projects: this sorts them. A small model only points at pieces of what the
 // founder wrote and says where each belongs; what is handed on is always cut from the founder's own message here, never
 // the model's wording. So a wrong guess can put words in the wrong place, but never put words in the founder's mouth.
+import { FROM_FOUNDER } from './brain.mjs';
 import { SECRET } from './tools.mjs';
 import { likeness } from './store.mjs';
 
-export const KINDS = ['do', 'idea', 'remember'];
-export const FROM_FOUNDER = 'founder (page or Telegram)';
+export { FROM_FOUNDER };
+export const KINDS = ['do', 'idea', 'remember', 'remind'];
 const MAX_PARTS = 30;
 
 // ── Memory the secretary may read ────────────────────
@@ -16,7 +17,8 @@ const THEIRS = 20; // what the founder said themselves stays in sight longer: it
 const LINE = 260;
 
 // The newest things a project knows, plus what matches the words searched for. A project can live in more than one
-// folder whose memories have grown apart, so the same sentence is listed once.
+// folder whose memories have grown apart, so the same sentence is listed once. What a newer word may replace shows its id.
+export const REPLACEABLE = ['pref', 'decision', 'fact'];
 export function memoryLines(lists, search = '') {
   const seen = new Set();
   const all = lists.flat()
@@ -27,7 +29,7 @@ export function memoryLines(lists, search = '') {
     ? all.map((m) => ({ m, n: likeness(`${m.text} ${(m.tags || []).join(' ')}`, search) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, FOUND).map((x) => x.m)
     : [];
   const picked = new Set([...hits, ...all.slice(0, NEWEST), ...all.filter((m) => m.source === FROM_FOUNDER).slice(0, THEIRS)]);
-  return all.filter((m) => picked.has(m)).map((m) => `- [${m.kind}] ${String(m.date).slice(0, 10)} ${m.text.replace(/\s+/g, ' ').slice(0, LINE)}`);
+  return all.filter((m) => picked.has(m)).map((m) => `- ${/^m\d+$/.test(m.id) && REPLACEABLE.includes(m.kind) ? `[${m.id}] ` : ''}[${m.kind}] ${String(m.date).slice(0, 10)} ${m.text.replace(/\s+/g, ' ').slice(0, LINE)}`);
 }
 
 // ── The founder's own words ──────────────────────────
@@ -162,7 +164,8 @@ const ALL_PROJECTS = '*';
 
 // What to do with each piece: { kind, project (a known one, or null), about (the name given when it is none), words,
 // everywhere (it holds for every project), exact (false: the founder's own words for it were not found, so words is the
-// whole message), at (where it stands) }.
+// whole message), at (where it stands), replaces (the id of what they changed their mind about; the hub checks it), when
+// (the time of a reminder as the model read it; reminders.mjs checks it) }.
 // only: the founder put this project's name in front. Work for another project they also name still goes there.
 // usual: the project they spoke of last; work that names no project goes to it, because work must reach somebody.
 export function readParts(raw, message, projects, { only = null, usual = null } = {}) {
@@ -170,7 +173,7 @@ export function readParts(raw, message, projects, { only = null, usual = null } 
     const named = projectNamed(projects, p.project);
     const kind = kindOf(p);
     const project = only && !(named && named.name !== only.name && names(message, named, projects)) ? only : named || (kind === 'do' && !plain(p.project) ? usual : null);
-    return { kind, project, everywhere: !project && String(p.project).trim() === ALL_PROJECTS, about: project || !plain(p.project) ? '' : String(p.project).replace(/\s+/g, ' ').trim().slice(0, 40), all: places(message, p.words), said: p.words, span: null };
+    return { kind, project, everywhere: !project && String(p.project).trim() === ALL_PROJECTS, about: project || !plain(p.project) ? '' : String(p.project).replace(/\s+/g, ' ').trim().slice(0, 40), all: places(message, p.words), said: p.words, span: null, replaces: kind === 'remember' && /^[mb]\d+$/.test(p.replaces) ? p.replaces : undefined, when: kind === 'remind' ? String(p.at ?? '') : undefined };
   });
   // Words that stand in the message more than once: the place that names the piece's project, then one no piece has yet.
   for (const x of [...pieces].sort((a, b) => a.all.length - b.all.length)) {
@@ -178,9 +181,9 @@ export function readParts(raw, message, projects, { only = null, usual = null } 
     const worth = (s) => (x.project && names(message.slice(...clauseOf(message, s)), x.project, projects) ? 2 : 0) + (taken.some((t) => s[0] < t[1] && t[0] < s[1]) ? 0 : 1);
     x.span = x.all.reduce((best, s) => (!best || worth(s) > worth(best) ? s : best), null) || nearly(message, x.said);
   }
-  // Work that also takes in an idea next to it gives that part up: an idea is not an order.
+  // Work that also takes in an idea or a reminder next to it gives that part up: neither is an order.
   for (const x of pieces) if (x.span && x.kind === 'do') for (const y of pieces) {
-    if (!y.span || y.kind !== 'idea' || y.span[0] < x.span[0] || y.span[1] > x.span[1]) continue;
+    if (!y.span || !['idea', 'remind'].includes(y.kind) || y.span[0] < x.span[0] || y.span[1] > x.span[1]) continue;
     const front = message.slice(x.span[0], y.span[0]);
     const back = message.slice(y.span[1], x.span[1]);
     if (!LETTER.test(front) && LETTER.test(back) && hasBreak(back.slice(0, back.search(LETTER)))) x.span = [y.span[1] + back.search(LETTER), x.span[1]];
@@ -189,10 +192,10 @@ export function readParts(raw, message, projects, { only = null, usual = null } 
   // One sentence with one thing in it: then the whole message is what they meant.
   const single = !hasBreak(message.trim().slice(0, -1)) && listOf(raw).length === 1;
   const out = [];
-  for (const { kind, project, everywhere, about, span } of pieces) {
+  for (const { kind, project, everywhere, about, span, replaces, when } of pieces) {
     const at = span ? wide(message, span, pieces.map((y) => y.span).filter((s) => s && s !== span), kind === 'do' ? NEAR : Infinity) : [0, message.length];
     const words = message.slice(...at).trim();
-    if (!out.some((o) => o.words === words && o.kind === kind && o.project?.name === project?.name)) out.push({ kind, project, about, everywhere, words, exact: !!span || single, at });
+    if (!out.some((o) => o.words === words && o.kind === kind && o.project?.name === project?.name && o.when === when)) out.push({ kind, project, about, everywhere, words, exact: !!span || single, at, ...(replaces && { replaces }), ...(when !== undefined && { when }) });
   }
   return out;
 }

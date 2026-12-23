@@ -3,7 +3,7 @@
 // next task or message the moment one is ready, with the results of the steps before it. A review step can send work
 // back to the step before; a pass moves the chain on. Nothing here starts a process: it only decides who is ready.
 import { now } from './store.mjs';
-import { commanderChat } from './chats.mjs';
+import { commanderChat, liveChat } from './chats.mjs';
 
 // A step is ready when the step it waits for is checked, or, for a review step, as soon as that step reports.
 export function isReady(t, tasks) {
@@ -12,6 +12,12 @@ export function isReady(t, tasks) {
   if (!before) return true;
   return before.status === 'verified' || (!!t.review && before.status === 'reported');
 }
+
+// Reports the commander has to check. A review whose fail stopped the work is not one: that task itself says so (stuck).
+export const toCheck = (tasks) => tasks.filter((t) => t.status === 'reported' && !(t.review && t.report?.verdict === 'fail' && tasks.find((x) => x.id === t.after)?.status === 'stuck'));
+
+// For the commander, wherever a stuck task may come up. The founder was asked (see failTask in tools.mjs).
+export const STUCK_WAITS = 'A stuck task stays as it is until the founder has answered about it (your brief shows the answer beside it), or memory clearly settles what to do (recall; name the memory id in the reason): until then no reassign_task and no new task in its place.';
 
 // ── Who is on duty ───────────────────────────────────
 // Each wait_for_work call is a heartbeat. A chat counts as on duty for 10 minutes after its last call, or for up to
@@ -37,14 +43,15 @@ export function dutyOf(store, name) {
   return working && age < 180 * MIN ? { ...d, age, working: true } : null;
 }
 
-// Whether the war room may start a background (command-line) copy of this role: not while its app chat is on duty,
-// and never for a role the commander marked as app-only (use: "app").
+// Whether the war room may start a background (command-line) copy of this role: not while its app chat is on duty or
+// its own chat is open (that one is woken instead, see wake.mjs), and never for a role the commander marked as app-only
+// (use: "app").
 export function mayStartCli(store, name) {
   // The founder's own commander chat is around: never start a second, background commander next to it.
   if (name === store.config().commander && commanderChat(store)) return false;
   const m = store.read('team').find((x) => x.name === name);
   if (m?.use === 'app') return false;
-  return !dutyOf(store, name);
+  return !dutyOf(store, name) && !liveChat(store, name);
 }
 
 export function dutyList(store) {
@@ -116,6 +123,15 @@ export function blocker(t, tasks) {
   return tasks.find((x) => x.status === 'claimed' && !x.review && x.agent !== t.agent && sameFiles(t, x)) || null;
 }
 
+// What this member could take now, in the order it would get it: sent-back work first, nothing that waits for another
+// step or shares files with work in progress.
+export function takeable(name, tasks) {
+  const mine = tasks.filter((t) => t.agent === name);
+  return [...mine.filter((t) => t.status === 'rejected'), ...mine.filter((t) => t.status === 'open' && isReady(t, tasks))].filter((t) => !blocker(t, tasks));
+}
+// task.wokeFor: the state its chat was last woken for, or this: call the chat (again), whatever the state.
+export const CALL = 'call';
+
 // For a member with nothing in hand: when every task it could take now is held back, the one holding back the first.
 export function blockedOnly(name, tasks) {
   const mine = tasks.filter((t) => t.agent === name);
@@ -129,6 +145,7 @@ export function stepState(t, tasks) {
   if (t.status === 'verified') return ['done', 'Checked'];
   if (t.status === 'reported') return ['check', t.review ? 'Review done, commander checks' : 'Done, waiting for its check'];
   if (t.status === 'claimed') return ['working', 'Working'];
+  if (t.status === 'stuck') return ['back', 'Stuck: needs a decision'];
   const held = ['open', 'rejected'].includes(t.status) && blocker(t, tasks);
   if (held) return ['wait', `Waits: ${held.id} (${held.agent}) has the same files`];
   if (t.status === 'rejected') return ['back', t.sentBackBy ? `Sent back by ${t.sentBackBy}` : 'Sent back'];

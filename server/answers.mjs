@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { runStatus, wakeCommander, wakeMember } from './agents.mjs';
 import { whenText } from './broke.mjs';
 import { endGoal, endsGoal, goalSince, leaveTasks } from './carryon.mjs';
-import { chatList, chatReach, groupAsks } from './chats.mjs';
+import { chatList, chatReach, groupAsks, stillAsked } from './chats.mjs';
 import { covers } from './memory.mjs';
 import { dutyOf } from './relay.mjs';
 import { now } from './store.mjs';
@@ -175,7 +175,7 @@ export function waitingFor(store, { chats, project = '' }) {
   const chatOf = (source) => ([commander, 'commander'].includes(source) ? commanderChat : asker(recs, source)?.id);
   const coming = new Set(store.read('messages').filter((m) => m.open && m.answer).map((m) => m.to));
   const answered = (c) => coming.has(c.id) || (recs[c.id]?.answeredMs || 0) >= (c.lastMs || 0);
-  const asks = groupAsks(chats.filter((c) => c.now === 'needs' && !answered(c)));
+  const asks = groupAsks(chats.filter((c) => c.now === 'needs' && stillAsked(c) && !answered(c)));
   // A 做到完 that used up its turns: go on, or stop?
   const paused = chats.filter((c) => recs[c.id]?.goal?.rest === 'paused' && c.now !== 'working' && !answered(c) && !asks.some((g) => g.ids.includes(c.id)));
   const over = new Set(store.read('goals').filter((g) => ['done', 'dropped', 'later'].includes(g.status)).map((g) => g.id));

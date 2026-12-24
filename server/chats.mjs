@@ -263,6 +263,7 @@ export function seeChat(store, input = {}, event) {
     if (process.env.WAR_ROOM_AGENT) c.background = true; else delete c.background;
     // Its context was summed up: what memory showed it may be gone from it (see memoryFor).
     if (event === 'start' && input.source === 'compact') delete c.shown;
+    if (event === 'tool') c.toolMs = nowMs;
     if (doing) { c.doing = doing; c.doingMs = nowMs; }
     if (event === 'prompt') { c.turns = (c.turns || 0) + 1; delete c.row; if (typed && doing) c.task = doing; else if (called) delete c.task; }
     if (event === 'stop') c.doing = c.task ? `Finished: ${c.task}`.slice(0, 100) : c.doing;
@@ -388,10 +389,17 @@ export function chatList(store, { days = 14 } = {}) {
 
 // "Run 14 of the 9:00 check" and "Run 15 of the 9:00 check" asking the same thing are one item with a count.
 const sameAsk = (c) => `${String(c.title || '').replace(/[\d:/.-]+/g, '#').replace(/\s+/g, ' ').trim()}|${String(c.needs || '').replace(/\d+/g, '#').slice(0, 160)}`;
+// A question nobody has touched for two days is not waiting any more; the chat still says so on its own card.
+const ASK_STALE_MS = 48 * 3600e3;
+export const stillAsked = (c) => !c.lastMs || Date.now() - c.lastMs < ASK_STALE_MS;
 export function groupAsks(chats) {
   const groups = new Map();
+  const titled = (c) => sameAsk(c).split('|')[0];
+  const runs = new Map();
+  for (const c of chats) runs.set(titled(c), (runs.get(titled(c)) || 0) + 1);
   for (const c of chats) {
-    const k = sameAsk(c);
+    // Three or more chats of one title are one job run again and again: its newest question stands for all.
+    const k = c.title && runs.get(titled(c)) > 2 ? titled(c) : sameAsk(c);
     const g = groups.get(k) || { title: c.title || 'A chat', needs: c.needs || '', count: 0, lastMs: 0, ids: [] };
     g.count += 1;
     g.ids.push(c.id);

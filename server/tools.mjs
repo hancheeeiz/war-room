@@ -165,6 +165,16 @@ export { ruleInForce };
 export const APPROVAL_WAIT_HOURS = 24;
 // A while before a request dies, one line to the founder's phone, so it is not missed while they are away.
 export const APPROVAL_WARN_HOURS = 2;
+// A chat that asked and then went on working for an hour is not waiting for that answer: its card goes. What leaves this
+// computer or costs money stays the full day, because the founder has to see that it was left undone. Never a yes.
+export const MOVED_ON_MIN = 60;
+const STAYS = /^(git push|deploy|publishing|sending messages|App Store|money|an outside action|pressing a button)/;
+function movedOn(chats, ap) {
+  if (ap.status !== 'pending' || ap.why !== 'Asked by the guard before running it.' || !ap.session || STAYS.test(ap.action)) return false;
+  const chat = chats[String(ap.session).replace(/^local_/, '')];
+  const asked = Date.parse(ap.lastAsked?.replace(' ', 'T')) || ap.askedMs;
+  return !!chat?.toolMs && chat.toolMs - Math.max(asked, ap.askedMs) > MOVED_ON_MIN * 60e3;
+}
 export function expireApprovals(store) {
   const limit = (Number(store.config().approvalExpireHours) || APPROVAL_WAIT_HOURS) * 3600e3;
   const warnAt = limit - Math.min(APPROVAL_WARN_HOURS * 3600e3, limit / 4);
@@ -173,7 +183,8 @@ export function expireApprovals(store) {
     const n = store.update('approvals', (approvals) => { const due = approvals.filter(soon); for (const ap of due) ap.warned = now(); return due.length; });
     if (n) { pushFounder(`${store.config().project || 'A war room'}: ${n} request${n > 1 ? 's' : ''} will expire soon`); store.log({ agent: 'war room', event: 'approvals_expiring', text: `${n} pending` }); }
   }
-  const stale = (x) => x.status === 'pending' && x.type !== 'rule' && x.askedMs && Date.now() - x.askedMs > limit;
+  const chats = store.read('chats');
+  const stale = (x) => x.status === 'pending' && x.type !== 'rule' && x.askedMs && (Date.now() - x.askedMs > limit || movedOn(chats, x));
   if (!store.read('approvals').some(stale)) return 0;
   return store.update('approvals', (approvals) => {
     const old = approvals.filter(stale);

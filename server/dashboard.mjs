@@ -12,7 +12,7 @@ import { ensureToday, expireApprovals, studyProgress } from './tools.mjs';
 import { addonList } from './addons.mjs';
 import { explainApproval } from './explain.mjs';
 import { standingList } from './standing.mjs';
-import { address, appLink, chatList, commanderChat, groupAsks, pastDue } from './chats.mjs';
+import { address, appLink, chatList, commanderChat, groupAsks, pastDue, stillAsked } from './chats.mjs';
 import { blockedOnly, chains, dutyOf, isReady, stepState, toCheck } from './relay.mjs';
 import { KNOWN, SKILL, SOURCE, installedSkills, skillUrl } from './skills.mjs';
 import path from 'node:path';
@@ -207,7 +207,7 @@ export function renderDashboard(store, { live = false } = {}) {
       <span class="n-role">${esc(c.title || c.name || `Chat ${c.id.slice(0, 8)}`)}</span><span class="n-name">${esc(c.folder)}${c.branch ? ` · ${esc(c.branch)}` : ''}${c.name ? `<i>${esc(c.name)}</i>` : ''}</span>
       <span class="n-state"><span class="dot"></span>${esc(chatLabel[c.now] || c.now)} · ${esc(ago2(c))}</span>${c.needs ? `<span class="n-need">${esc(c.needs.slice(0, 110))}</span>` : ''}${c.now === 'working' && c.doing ? `<span class="n-need">${esc(c.doing)}</span>` : ''}${closer(c)}`;
   // Chats the app says are blocked on the founder, with what each one needs.
-  const needing = chats.filter((c) => c.now === 'needs');
+  const needing = chats.filter((c) => c.now === 'needs' && stillAsked(c));
   // The same question asked by many runs of one job is one row with a count.
   const asks = groupAsks(needing);
   const needsList = asks.length ? `<div class="needs"><div class="panel-k">${asks.length} thing${asks.length > 1 ? 's' : ''} chats are waiting on you for</div>${asks.map((g) => `<div class="need-row"><b>${esc(g.title)}</b>${g.count > 1 ? ` <span class="grp">asked ${g.count} times</span>` : ''}<div class="meta">${esc(g.needs || '')}</div></div>`).join('')}</div>` : '';
@@ -305,7 +305,7 @@ export function renderDashboard(store, { live = false } = {}) {
       <span class="note out"></span></div>`),
   ].join('');
   const approveCard = toApprove ? `<section class="card approve"><div class="card-h"><h2>Approve</h2><span class="pill warn">${toApprove}</span></div>${approvalCards}
-    <p class="note">These come from team members working in the background; a chat you are in asks you right there. One approval covers that one action, once, for 30 minutes. A request left for a day clears itself and nothing runs.</p></section>` : '';
+    <p class="note">These come from team members working in the background; a chat you are in asks you right there. One approval covers that one action, once, for 30 minutes. A request clears itself, and nothing runs, after a day, or once its chat has worked on for an hour without it (a push, a deploy and the like wait the full day).</p></section>` : '';
 
   // Debates: every agent's final answer side by side, with the company behind it.
   const debateCard = (d, full) => {

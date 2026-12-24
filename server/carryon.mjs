@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { runStatus } from './agents.mjs';
 import { FLOOR, projectName } from './brain.mjs';
+import { cardText, featuresIn } from './cards.mjs';
 import { busy, chatReach, liveChat, namesOf, notTyped, workName } from './chats.mjs';
 import { allMemory, chatsOwn, newestFirst, notedBy, rulesInForce, search, wayFor, wayNote } from './memory.mjs';
 import { addGoalNews, isNight, tell } from './night.mjs';
@@ -223,11 +224,12 @@ function known(store, words, room = NOTE_ROOM - HOW.length) {
   const close = search([...all.filter((m) => m.kind === 'decision'), ...rulesInForce(store)], words, { limit: 8 }).hits;
   const list = [...new Map([...prefs.filter((m) => !everywhere(m)).slice(0, 12), ...close, ...prefs.filter(everywhere).slice(0, 8)].map((m) => [m.id, m])).values()];
   let left = room - 150;
+  const cards = featuresIn(store, words).slice(0, 2).map((f) => cardText(f, all)).filter((c) => c && (left -= c.length + 2) >= 0);
   const fits = wayFor(words);
   const way = fits && wayNote(fits).length < left ? `\n\n${wayNote(fits)}` : '';
   left -= way.length;
-  const lines = list.map((m) => `- [${m.id}] ${m.kind}, ${m.date}${chatsOwn(m) ? ' (chosen or noted by a chat)' : notedBy(m)}: ${m.text.slice(0, 200)}`).filter((l) => (left -= l.length + 1) >= 0);
-  return way + (lines.length ? `\n\nFrom memory (what the founder said or chose before, unless it says a chat did or noted it; a part of it, recall has the rest):\n${lines.join('\n')}` : '');
+  const lines = list.filter((m) => !cards.some((c) => c.includes(`[${m.id}]`))).map((m) => `- [${m.id}] ${m.kind}, ${m.date}${chatsOwn(m) ? ' (chosen or noted by a chat)' : notedBy(m)}: ${m.text.slice(0, 200)}`).filter((l) => (left -= l.length + 1) >= 0);
+  return way + cards.map((c) => `\n\n${c}`).join('') + (lines.length ? `\n\nFrom memory (what the founder said or chose before, unless it says a chat did or noted it; a part of it, recall has the rest):\n${lines.join('\n')}` : '');
 }
 
 // The founder's message, as the chat receives it. Returns a note for the chat, or null.

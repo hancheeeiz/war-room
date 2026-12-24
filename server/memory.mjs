@@ -6,6 +6,7 @@ import path from 'node:path';
 import { brainRules, brainWays, knownProjects, logBrain, looseItems, projectName, saidByFounder, sharedMemory, switchBrainRule, switchLoose } from './brain.mjs';
 import { readShared, updateShared } from './shared.mjs';
 import { Store, now, pairs, sign, verify, words } from './store.mjs';
+import { cardsFor } from './cards.mjs';
 
 export const isRule = (m) => ['rule', 'never'].includes(m.kind);
 // Confirmed by the founder. The signature is made with this computer's key and names no folder, so a rule confirmed in
@@ -65,7 +66,7 @@ export function allMemory(store, { project, all = false } = {}) {
   return [...once(itemsOf(store), [
     ...twins(store).flatMap((p) => from(p, 'other folder')),
     ...sharedMemory({ all }).map((m) => ({ ...m, status: m.status || 'active', from: 'all projects' })),
-    ...wider.flatMap((p) => from(p, p.name).filter((m) => ['decision', 'pref', 'fact'].includes(m.kind))),
+    ...wider.flatMap((p) => from(p, p.name).filter((m) => ['decision', 'pref', 'fact', 'reference'].includes(m.kind))),
     ...archived(store),
     ...archived('brain').map((m) => ({ ...m, from: 'all projects' })),
   ], all), ...rulesForAll(all)];
@@ -128,7 +129,7 @@ export function search(items, query, { limit = 12, min = 0 } = {}) {
   const found = rows.filter((r) => r.hits.size && tie(r) >= min).map(({ m, hits, tagged }) => {
     let score = 0;
     for (const t of hits) score += weight(t) * Math.log(1 + items.length / used.get(t)) * (tagged.has(t) ? 2 : 1);
-    if (['decision', 'pref'].includes(m.kind)) score *= 1.3;
+    if (['decision', 'pref', 'reference'].includes(m.kind)) score *= 1.3;
     if (saidByFounder(m)) score *= 1.3;
     if (m.kind === 'problem') score *= 0.8;
     if (m.archived) score *= 0.5;
@@ -158,7 +159,7 @@ const subject = (text) => String(text).slice(0, 2000).replace(HAN_SAYS_NOTHING, 
 // Last comes a way of working that fits, if there is one.
 const SHOWN = 60;
 export function memoryFor(store, chat, text, limit = 3) {
-  const theirs = allMemory(store).filter((m) => ['decision', 'pref'].includes(m.kind) || (m.kind === 'fact' && saidByFounder(m)));
+  const theirs = allMemory(store).filter((m) => ['decision', 'pref', 'reference'].includes(m.kind) || (m.kind === 'fact' && saidByFounder(m)));
   const shown = new Set(store.read('chats')[chat.id]?.shown || []);
   const found = search(theirs, subject(text), { limit: 2 * limit, min: 2 }).hits.filter((m) => !shown.has(m.id)).slice(0, limit);
   const way = wayFor(text);
@@ -184,16 +185,21 @@ export function memoryNote(store, chat, prompt, { hints = true } = {}) {
   const text = String(prompt || '');
   // A chat the war room started, and messages the app writes itself ("<task-notification>"), are not the founder.
   if (store.config().memoryHints === false || process.env.WAR_ROOM_AGENT || /^\s*</.test(text)) return null;
-  const all = hints ? memoryFor(store, chat, text) : [];
+  // The cards of the features they speak of, before single items: what stands on a card is not said twice.
+  const cards = cardsFor(store, text, new Set(store.read('chats')[chat.id]?.shown || []));
+  if (cards.marks.length) store.update('chats', (chats) => { const c = chats[chat.id]; if (c) c.shown = [...new Set([...(c.shown || []), ...cards.marks])].slice(-SHOWN); });
+  const all = (hints ? memoryFor(store, chat, text) : []).filter((m) => !cards.text.includes(`[${m.id}]`));
   const way = all.find((m) => m.kind === 'way');
   const found = all.filter((m) => m !== way);
   const list = (head, items) => (items.length ? `${head}\n${items.map((m) => { const l = `- [${m.id}] ${String(m.date || '').slice(0, 10)} ${m.text.replace(/\s+/g, ' ')}`; const by = notedBy(m); return (l.length + by.length > 200 ? `${l.slice(0, 199 - by.length)}…` : l) + by; }).join('\n')}` : '');
   const said = found.filter((m) => !chatsOwn(m));
   return [
+    cards.text,
     list(`From memory, may matter here (the founder said it before${said.some(notedBy) ? '; with "noted by" it is not known who said it' : ''}):`, said),
     list('From memory, may matter here (a chat chose or noted this, not the founder):', found.filter(chatsOwn)),
     way ? wayNote(way) : '',
     corrects(text) ? 'The founder may be correcting you. Fix it, then save what they want with remember: kind pref, their own words, source "founder in chat", tags in both languages, replaces = the item it changes.' : '',
+    cards.look,
   ].filter(Boolean).join('\n\n') || null;
 }
 
@@ -354,7 +360,7 @@ export function tidy(store, today = now().slice(0, 10)) {
 }
 
 // ── What the founder looks at ────────────────────────
-export const KIND_NAME = { rule: '規矩', never: '規矩', way: '做法', decision: '決定', pref: '喜好', fact: '資料', problem: '問題', idea: '諗法', todo: '待辦', loose: '未分項目' };
+export const KIND_NAME = { rule: '規矩', never: '規矩', way: '做法', decision: '決定', pref: '喜好', fact: '資料', reference: '參考', problem: '問題', idea: '諗法', todo: '待辦', loose: '未分項目' };
 
 // places: [{ dir, name, where }], where dir is 'brain' for what all projects share. What the founder said, decided or
 // prefers comes first, the newest first, and each text once per project. q: search instead, also in the archive.
@@ -370,7 +376,7 @@ export function memoryList(places, { q = '', most = 20 } = {}) {
   const typed = q.trim().toLowerCase();
   const found = typed
     ? [...new Set([...split(active.filter((m) => m.text.toLowerCase().includes(typed)), (m) => !m.archived), ...search(active, typed, { limit: Infinity }).hits])]
-    : split(active, (m) => isRule(m) || ['decision', 'pref'].includes(m.kind) || saidByFounder(m));
+    : split(active, (m) => isRule(m) || ['decision', 'pref', 'reference'].includes(m.kind) || saidByFounder(m));
   const gone = single(rows.filter((m) => isGone(m) || m.status === 'off').sort((a, b) => (b.changedMs || 0) - (a.changedMs || 0)))
     .filter((m) => !active.some((x) => x.project === m.project && sameItem(x, m)));
   return { items: found.slice(0, most), more: Math.max(0, found.length - most), removed: gone.slice(0, 10) };

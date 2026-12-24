@@ -338,6 +338,8 @@ Off, for that brief: `"morningBrief": false` in `~/.config/war-room/config.json`
 
 ### Say it once, every chat knows it
 
+**Feature cards (v0.37).** Each feature of your product has one card: the app or thing it follows, and what you decided about it. Key points only, at most 300 characters each; progress and small talk stay out. When you speak of a feature, by any name you use for it, its card goes to the chat beside your message, and a worker gets it with its task. When memory has no answer, `recall` looks through the project's old notes and what you typed in earlier chats (Claude Code keeps those on this Mac already; War Room makes no copy).
+
 `recall`, and the check before a chat asks you something, look in this project, in other folders of the same project, and in what all projects share. With `project: "*"` a chat also finds the decisions, preferences and facts of your other projects. In the brief at the start of a chat each part has its own room, so a long memory no longer pushes out your rules or the chat's task.
 
 No switch. Two folders that should not share need different names (`project` in the config).

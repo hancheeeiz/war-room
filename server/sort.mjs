@@ -10,7 +10,7 @@ export const KINDS = ['do', 'idea', 'remember', 'remind'];
 const MAX_PARTS = 30;
 
 // ── Memory the secretary may read ────────────────────
-const SHOWN = new Set(['rule', 'never', 'decision', 'pref', 'fact', 'idea', 'todo', 'problem']);
+const SHOWN = new Set(['rule', 'never', 'decision', 'pref', 'fact', 'reference', 'idea', 'todo', 'problem']);
 const NEWEST = 30;
 const FOUND = 25;
 const THEIRS = 20; // what the founder said themselves stays in sight longer: it is in their language, a search in English misses it

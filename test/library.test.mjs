@@ -156,6 +156,19 @@ test('on screen: a project shows its shelf and tools; a document being read is n
   assert.match(lib(), /npm run learn/, 'what it runs can be read before the yes');
   assert.match(lib(), />批准</);
   assert.doesNotMatch(lib(), /href=/);
+  // What War Room suggests: a feature with one tap, a skill (written by others) with two.
+  replies['/api/idea'] = { ok: true, line: '交咗' };
+  p.run(`lib.view=${JSON.stringify({ here: true, tools: [], shelf: [], ideas: [{ kind: 'feature', dir: '/World', id: 'i1', title: 'Quiz <b>', why: 'helps' }, { kind: 'skill', dir: '/World', id: 'k1', title: 'quiz-maker', why: 'quiz', status: 'suggested', source: 'anthropics/skills', url: 'https://skills.sh/x', stars: 900, known: true }] })};libDraw()`);
+  assert.match(lib(), /Quiz &lt;b&gt;/);
+  assert.match(lib(), /第三方寫嘅/);
+  const button = (kind, id) => `{dataset:{idea:'yes',kind:'${kind}',id:'${id}',dir:'/World'},textContent:'x',classList:{add(){},remove(){}},closest:()=>({querySelector:()=>({})})}`;
+  const asked = () => p.sent.filter(([u]) => u.startsWith('/api/idea')).map(([, b]) => b.id);
+  await p.run(`ideaButton(${button('feature', 'i1')})`);
+  assert.deepEqual(asked(), ['i1']);
+  await p.run(`globalThis.k=${button('skill', 'k1')};ideaButton(k)`);
+  assert.deepEqual(asked(), ['i1']);
+  await p.run('ideaButton(k)');
+  assert.deepEqual(asked(), ['i1', 'k1']);
 });
 
 test('a new war-room page keeps off the ports the projects use for their own pages', () => {

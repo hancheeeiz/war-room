@@ -101,7 +101,7 @@ if(missed)h+='<details><summary>今個星期有 '+missed+' 個請求冇人睇就
 return h}
 function projects(){const rooms=data.rooms,at=open!==null&&rooms.find(r=>r.name===open);if(at)return lib.book?bookPage():detail(at);open=null;
 document.getElementById('head').textContent=rooms.length?rooms.length+' 個項目':'未有項目';
-return '<div class="q">關於我</div><div id="about">'+aboutMe()+'</div><div class="q">每個做到邊</div>'+(rooms.length?rooms.map(r=>{const g=r.project.goal,a=r.project.activity,n=asked(r).length+(r.waiting||[]).length;return '<div class="card link" data-open="'+esc(r.name)+'" style="margin-bottom:10px"><div class="row" style="border:0;padding:0"><div class="g"><b>'+esc(r.name)+'</b>'+aboutLine(r)+(g?'<div class="bar"><b style="width:'+Math.max(0,Math.min(100,g.pct))+'%"></b></div><div class="proj">'+g.total+' 項檢查完成 '+g.done+' 項</div>':'<div class="proj">未有目標</div>')+'<div class="proj">'+a.working+' 個做緊 · 今日 '+a.today+' 個郁過'+(n?' · '+n+' 件等你':'')+'</div></div>'+(g?'<span class="pct">'+g.pct+'%</span>':'')+'</div></div>'}).join(''):'<div class="card">呢部機未有 War Room。</div>')+memBox()}
+return '<div class="q">關於我</div><div id="about">'+aboutMe()+'</div><div class="q">每個做到邊</div>'+(rooms.length?rooms.map(r=>{const g=r.project.goal,a=r.project.activity,n=asked(r).length+(r.waiting||[]).length;return '<div class="card link" data-open="'+esc(r.name)+'" style="margin-bottom:10px"><div class="row" style="border:0;padding:0"><div class="g"><b>'+esc(r.name)+'</b>'+aboutLine(r)+(g?'<div class="bar"><b style="width:'+Math.max(0,Math.min(100,g.pct))+'%"></b></div><div class="proj">'+g.total+' 項檢查完成 '+g.done+' 項</div>':'<div class="proj">未有目標</div>')+'<div class="proj">'+a.working+' 個做緊 · 今日 '+a.today+' 個郁過'+(n?' · '+n+' 件等你':'')+(r.ideas?' · 💡 '+r.ideas+' 個建議':'')+'</div></div>'+(g?'<span class="pct">'+g.pct+'%</span>':'')+'</div></div>'}).join(''):'<div class="card">呢部機未有 War Room。</div>')+memBox()}
 // What is remembered: in the project on screen, or (name '') what all projects share, with what the founder wrote about
 // themselves. The live stream does not carry it: it is read when it is opened, searched or changed, and drawn by itself,
 // so the search box keeps the keyboard. name null: this screen shows no memory.
@@ -139,8 +139,15 @@ async function loadLib(){const l=lib;try{const v=await getJson('/api/library?pro
 function libDraw(){const e=document.getElementById('lib');if(e&&!armed)e.innerHTML=libBox()}
 function libBox(){const v=lib.view,err=lib.err?'<div class="err">'+esc(lib.err)+'</div>':'';if(!v||!v.shelf)return err;
 const cats=[...new Set(v.shelf.map(b=>b.category))],study=(v.study||[]).map(s=>'<div class="p">學習：讀咗 '+s.read+' / '+s.total+'</div><div class="bar"><b style="width:'+Math.round(s.read/Math.max(1,s.total)*100)+'%"></b></div>').join('');
-return err+(v.tools.length?'<div class="q">工具</div>'+v.tools.map(toolCard).join(''):'')
+return err+((v.ideas||[]).length?'<div class="q">💡 建議</div>'+v.ideas.map(ideaCard).join(''):'')+(v.tools.length?'<div class="q">工具</div>'+v.tools.map(toolCard).join(''):'')
 +(v.shelf.length?'<div class="q">儲物室 · '+v.shelf.length+'</div><div class="card">'+study+cats.map((c,i)=>{const list=v.shelf.filter(b=>b.category===c),on=!!lib.cats[c];return '<button class="cat" data-cat="'+i+'"><span class="g">'+(on?'▾ ':'▸ ')+esc(c)+'</span><span class="n">'+list.length+' 份</span></button>'+(on?list.map(b=>'<div class="row link" data-book="'+esc(b.id)+'" data-dir="'+esc(b.dir)+'"><div class="g">'+esc(b.title)+'</div>'+(b.read?'<span class="n">✓ 讀咗</span>':'<span class="n">›</span>')+'</div>').join(''):'')}).join('')+'</div>':'')}
+function ideaCard(x){const s=x.kind==='skill',b=(how,text,cls)=>'<button class="b'+(cls||'')+'" data-idea="'+how+'" data-kind="'+x.kind+'" data-id="'+esc(x.id)+'" data-dir="'+esc(x.dir)+'">'+text+'</button>';
+return '<div class="card" style="margin-bottom:10px"><b>'+(s?'裝 skill：':'')+esc(x.title)+'</b>'+(x.why?'<div class="p">'+(s?'用嚟做：':'')+esc(x.why)+'</div>':'')+(s?'<div class="p">第三方寫嘅，裝咗所有 agent 都會跟。<a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer" style="color:var(--acc)">'+esc(x.source)+'</a>'+(x.known?' · 知名發佈者':'')+(x.stars?' · ⭐ '+x.stars:'')+'</div>':'')
++(x.status==='installing'?'<div class="p">裝緊…</div>':(x.status==='failed'?'<div class="p late">裝唔到。</div>':'')+'<div class="btns">'+b('yes',s?(x.status==='failed'?'再試':'裝'):'整俾我')+(x.status==='failed'?'':b('no','唔要',' no'))+'</div>')+'<div class="err"></div></div>'}
+async function ideaButton(b){const l=lib,yes=b.dataset.idea==='yes',skill=b.dataset.kind==='skill';if(busy)return;if(yes&&skill&&!sure(b,'再撳一次先裝'))return;
+busy=true;b.disabled=true;try{const j=await post('/api/idea',{dir:b.dataset.dir,kind:b.dataset.kind,id:b.dataset.id,yes});busy=false;if(yes)b.closest('.card').innerHTML='<div class="p">✓ '+esc(j.line)+'</div>';if(lib===l)setTimeout(()=>{if(lib===l)loadLib()},yes?4000:0)}catch(x){busy=false;b.disabled=false;b.closest('.card').querySelector('.err').textContent=x.message}}
+// The second tap of a yes: true when this is it.
+function sure(b,ask){if(armed===b){armed=null;return true}if(armed){armed.textContent=armed.dataset.l;armed.classList.remove('armed')}const label=b.textContent;armed=b;b.dataset.l=label;b.textContent=ask;b.classList.add('armed');setTimeout(()=>{if(armed===b){armed=null;b.textContent=label;b.classList.remove('armed')}},6000);return false}
 function toolCard(t){const b=(how,text,cls)=>'<button class="b'+(cls||'')+'" data-tool="'+how+'" data-name="'+esc(t.name)+'" data-dir="'+esc(t.dir)+'">'+text+'</button>';
 const open_=!t.url?'':!lib.view.here?'<div class="p">呢個工具要喺 Mac 度開。</div>':t.up?'<div class="btns"><a class="b" href="'+esc(t.url)+'" target="_blank" rel="noopener noreferrer">打開</a></div>':t.canStart?'<div class="btns">'+b('start','開動')+'</div>':'<div class="p">而家未開住。</div>';
 return '<div class="card" style="margin-bottom:10px"><b>'+esc(t.title)+'</b>'+(t.purpose?'<div class="p">'+esc(t.purpose)+'</div>':'')
@@ -149,8 +156,8 @@ return '<div class="card" style="margin-bottom:10px"><b>'+esc(t.title)+'</b>'+(t
 +(t.active?'<button class="all" data-tool="off" data-name="'+esc(t.name)+'" data-dir="'+esc(t.dir)+'">熄咗佢</button>':'')+'<div class="err"></div></div>'}
 // Approving takes a second tap, like every other yes. What was drawn is what is approved (mark).
 async function toolButton(b){const l=lib,how=b.dataset.tool,t=l.view.tools.find(x=>x.name===b.dataset.name&&x.dir===b.dataset.dir);if(!t||busy)return;
-if(how==='on'&&armed!==b){if(armed){armed.textContent=armed.dataset.l;armed.classList.remove('armed')}const label=b.textContent;armed=b;b.dataset.l=label;b.textContent='再撳一次先批准';b.classList.add('armed');setTimeout(()=>{if(armed===b){armed=null;b.textContent=label;b.classList.remove('armed')}},6000);return}
-armed=null;busy=true;b.disabled=true;if(how==='start')b.textContent='開緊…';
+if(how==='on'&&!sure(b,'再撳一次先批准'))return;
+busy=true;b.disabled=true;if(how==='start')b.textContent='開緊…';
 try{await post('/api/tool',{dir:t.dir,name:t.name,how,mark:t.mark});busy=false;if(lib===l)loadLib()}catch(x){busy=false;b.disabled=false;if(how==='start')b.textContent='開動';b.closest('.card').querySelector('.err').textContent=x.message}}
 async function openBook(b){const l=lib;try{const v=await getJson('/api/book?dir='+encodeURIComponent(b.dataset.dir)+'&id='+encodeURIComponent(b.dataset.book));if(lib!==l)return;l.at=window.scrollY||0;l.book={...v,dir:b.dataset.dir};draw();window.scrollTo(0,0)}catch(x){if(lib===l){l.err=x.message;libDraw()}}}
 function closeBook(){const at=lib.at;lib.book=null;draw();window.scrollTo(0,at)}
@@ -210,6 +217,7 @@ const rb=e.target.closest('button[data-rule]');if(rb){saveRule(rb);return}
 const mb=e.target.closest('button[data-mem]');if(mb){memButton(mb);return}
 if(e.target.closest('button[data-shut]')){closeBook();return}
 const rd=e.target.closest('button[data-read]');if(rd){readButton(rd);return}
+const ib=e.target.closest('button[data-idea]');if(ib){ideaButton(ib);return}
 const tl=e.target.closest('button[data-tool]');if(tl){toolButton(tl);return}
 const ct=e.target.closest('button[data-cat]');if(ct){const c=[...new Set(lib.view.shelf.map(b=>b.category))][ct.dataset.cat];lib.cats[c]=!lib.cats[c];libDraw();return}
 const bk=e.target.closest('[data-book]');if(bk){openBook(bk);return}

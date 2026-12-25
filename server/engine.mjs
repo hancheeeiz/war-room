@@ -11,7 +11,7 @@ import { teamCalls } from './chats.mjs';
 import { knownProjects } from './brain.mjs';
 import { now, userDir } from './store.mjs';
 import { STUCK_WAITS, blockedOnly, isReady, mayStartCli, toCheck } from './relay.mjs';
-import { searchCatalogue, suggest } from './skills.mjs';
+import { searchCatalogue, suggest, tradeWords } from './skills.mjs';
 
 const today = () => now().slice(0, 10);
 const num = (v, dflt) => (Number.isFinite(v) ? v : dflt);
@@ -172,7 +172,8 @@ export async function autoFindSkills(store) {
   try {
     for (const t of todo) {
       store.update('tasks', (all) => { const x = all.find((y) => y.id === t.id); if (x) x.skillSearched = now(); });
-      try { added.push(...suggest(store, { need: `${t.id} ${t.title}`, query: t.title, results: await searchCatalogue(t.title) })); } catch {}
+      const query = tradeWords(t.title);
+      if (query) try { added.push(...suggest(store, { need: `${t.id} ${t.title}`, query, results: await searchCatalogue(query) })); } catch {}
     }
   } finally { searching = false; }
   return added;

@@ -16,6 +16,7 @@ import { comingReminders, endReminder, tellAt, whenOf } from './reminders.mjs';
 import { readShared, updateShared } from './shared.mjs';
 import { userConfig } from './store.mjs';
 import { addToThread } from './talk.mjs';
+import { afterUpdate } from './updates.mjs';
 import { telegramConfig } from './telegram.mjs';
 import { commanderReach } from './wake.mjs';
 
@@ -184,11 +185,14 @@ function tidy(nowMs) {
   tidyFiles(rooms().map(({ dir }) => storeOf(dir).root), nowMs);
 }
 
+// A new version: do the tools of every project still work? Told by day.
+const adapt = (nowMs) => { if (!isNight(nowMs)) afterUpdate(rooms().map(({ dir }) => storeOf(dir)), { at: nowMs }); };
+
 // One that fails never holds up the others.
 export function round(nowMs = Date.now()) {
   if (lastRound && nowMs - lastRound > SLEPT) woke = nowMs;
   lastRound = Math.max(lastRound, nowMs);
-  for (const job of [pickUpLost, remind, broken, jobs, chase, stalled, morning, tidy]) try { job(nowMs); } catch (e) { console.error(e.message); }
+  for (const job of [pickUpLost, remind, broken, jobs, chase, stalled, morning, tidy, adapt]) try { job(nowMs); } catch (e) { console.error(e.message); }
 }
 
 export function startRounds({ every = MIN, clock = () => Date.now() } = {}) {

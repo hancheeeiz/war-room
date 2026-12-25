@@ -31,7 +31,8 @@ import { whenText } from './broke.mjs';
 import { endsGoal, tellsBreak } from './carryon.mjs';
 import { commanderReach } from './wake.mjs';
 import { projectView } from './projectview.mjs';
-import { book, library, readBook, tool } from './library.mjs';
+import { newIdeas, newSkills } from './ideas.mjs';
+import { book, choose, library, readBook, tool } from './library.mjs';
 import { appChats } from './appchats.mjs';
 import { failingJobs } from './jobs.mjs';
 import { addReminder, comingReminders, endReminder, readAt, tellAt, whenOf } from './reminders.mjs';
@@ -94,7 +95,7 @@ export function overview() {
     }
     const tied = new Set(Object.values(base.project.groups).flat().flatMap((m) => m.chats || []).map((c) => c.id));
     return {
-      ...base, dir: same_[0].dir, dirs: same_.map((r) => r.dir), approvals: all((r) => r.approvals), missed: all((r) => r.missed),
+      ...base, ideas: same_.reduce((n, r) => n + r.ideas, 0), dir: same_[0].dir, dirs: same_.map((r) => r.dir), approvals: all((r) => r.approvals), missed: all((r) => r.missed),
       asks: all((r) => r.asks).sort((a, b) => b.lastMs - a.lastMs).slice(0, 8), waiting,
       project: { ...base.project, card: base.project.card || all((r) => r.project.card || [])[0] || null, next: base.project.next || all((r) => r.project.next || [])[0] || null, said: Object.assign({}, ...all((r) => r.project.said || [])), broke: Object.assign({}, ...all((r) => r.project.broke || [])), failing: [...new Set(all((r) => r.project.failing))], working, other: working.filter((c) => !tied.has(c.id)), activity: { working: working.length, today: Math.max(...same_.map((r) => r.project.activity.today)), total: Math.max(...same_.map((r) => r.project.activity.total)) } },
     };
@@ -147,7 +148,7 @@ function perFolder() {
       project = { ...projectView(store, { chats }), said: lastWords(chats), broke: brokenOff(store, chats) };
     } catch {}
     project.failing = bad.filter((j) => inside(p.dir, j.cwd)).map((j) => j.title);
-    return { dir: p.dir, name, pct: s.pct, done: s.done, total: s.total, steps: s.steps, review: s.review, approvals, asks, waiting, missed, project };
+    return { ideas: newIdeas(store).length + newSkills(store).length, dir: p.dir, name, pct: s.pct, done: s.done, total: s.total, steps: s.steps, review: s.review, approvals, asks, waiting, missed, project };
   });
 }
 
@@ -736,7 +737,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
     if (req.method === 'GET' && url.pathname === '/api/book') {
       try { return json(res, 200, book(placeAt(url.searchParams.get('dir')), url.searchParams.get('id'))); } catch (e) { return json(res, 400, { error: e.message }); }
     }
-    if (req.method === 'POST' && ['/api/book', '/api/tool', '/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/stop', '/api/rule', '/api/card', '/api/memory', '/api/profile', '/api/reminder'].includes(url.pathname)) {
+    if (req.method === 'POST' && ['/api/book', '/api/tool', '/api/idea', '/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/stop', '/api/rule', '/api/card', '/api/memory', '/api/profile', '/api/reminder'].includes(url.pathname)) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'JSON only.' });
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'Cross-site request refused.' });
       let body = '';
@@ -760,6 +761,7 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
           if (url.pathname === '/api/profile') return json(res, 200, { ok: true, line: aboutMe(b) });
           if (url.pathname === '/api/reminder') return json(res, 200, { ok: true, line: dropReminder(b) });
           if (url.pathname === '/api/book') return json(res, 200, { ok: true, ...readBook(placeAt(b.dir), b) });
+          if (url.pathname === '/api/idea') return json(res, 200, { ok: true, ...choose(placeAt(b.dir), b) });
           if (url.pathname === '/api/tool') { tool(placeAt(b.dir), b).then((r) => json(res, 200, { ok: true, ...r }), (e) => json(res, 400, { error: e.message })); return; }
           const ap = decide(b); return json(res, 200, { ok: true, status: ap.status });
         } catch (e) { return json(res, 400, { error: e.message }); }

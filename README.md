@@ -261,6 +261,14 @@ The app (`war-room phone --on`, on your phone and on your Mac) now holds what on
 
 A project that keeps nothing there shows neither. The team chart, the map, debates and found skills are still only on the project's own page (`war-room up`).
 
+## It suggests, and an update does not break what it grew (v0.39)
+
+- **建議.** For each goal under way the commander looks at what would help you get there, and again every two weeks. It proposes features to build and skills to install; you choose in the app under *項目*, in that project. Nothing is built or installed before your yes, at most 3 features wait at a time, and what you turned down does not come back.
+- **What each project grew stays its own.** Tools, shelf, memory and rules live in the project's folder, not in the plugin, so an update replaces War Room and leaves them.
+- **After every update War Room looks at each project's tools once.** One that stopped working goes to that project's commander to repair, and you hear it in one line.
+- **For whoever changes War Room:** `test/update.test.mjs` holds a project as earlier versions wrote it, signatures included. A change that cannot read it fails the tests. Never edit those records to make a change pass; read the old form as well.
+- When War Room searches the skills catalogue by itself it sends only plain words of the trade, never a task's own title. `"skillSearch": false` in `.warroom/config.json` turns every search off for a project.
+
 ## New in v0.36
 
 Nothing here gives a chat new permissions. Switches go in the project's `.warroom/config.json` unless another file is named. *Today*, *項目* and *對話* are the tabs of the phone page (`war-room phone --on`).

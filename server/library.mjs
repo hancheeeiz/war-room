@@ -3,6 +3,9 @@
 // own. Two folders of one project are one project here too: the same document or tool is listed once.
 import crypto from 'node:crypto';
 import { addonInForce, addonList, approveAddon, startAddons } from './addons.mjs';
+import { toCommander } from './answers.mjs';
+import { chooseIdea, newIdeas } from './ideas.mjs';
+import { KNOWN, SKILL, SOURCE, decideSkill, skillUrl } from './skills.mjs';
 import { markdownToHtml, readShelfItem } from './shelf.mjs';
 import { markRead, studyProgress } from './tools.mjs';
 
@@ -22,7 +25,20 @@ export async function library(places) {
     dir, name: a.name, title: a.title || a.name, purpose: a.purpose || '', active: a.active, off: !!a.off, mark: markOf(a), runs: [a.start, a.waiting].filter(Boolean), url: a.url || '',
     canStart: !!a.start, up: a.active && !!a.url && await answers(a.url), waiting: a.waitingNow?.items || [], ...(a.waitingNow?.error && { failed: true }),
   })));
-  return { shelf, study: once(study, (s) => s.title), tools };
+  const ideas = once(places.flatMap(({ dir, store }) => newIdeas(store).map((i) => ({ kind: 'feature', dir, id: i.id, title: i.title, why: i.why }))), (i) => i.title);
+  const skills = once(places.flatMap(({ dir, store }) => store.read('skills').filter((s) => ['suggested', 'installing', 'failed'].includes(s.status) && SOURCE.test(s.source || '') && SKILL.test(s.skill || '')).map((s) => ({
+    kind: 'skill', dir, id: s.id, title: s.skill, why: s.need || '', status: s.status, source: s.source, url: skillUrl(s), stars: Number(s.stars) || 0, known: KNOWN.includes(s.source.split('/')[0].toLowerCase()),
+  }))), (s) => `${s.source}@${s.title}`);
+  return { shelf, study: once(study, (s) => s.title), tools, ideas: [...ideas, ...skills.slice(-6)] };
+}
+
+// The founder's choice on what War Room proposed: a feature to build, or a skill to install for every agent.
+export function choose(store, { kind, id, yes }) {
+  if (typeof yes !== 'boolean') throw new Error('唔明你想點。');
+  if (kind === 'skill') { decideSkill(store, { id, approve: yes }); return { line: yes ? '裝緊…' : '記低咗：唔裝。' }; }
+  const i = chooseIdea(store, id, yes);
+  if (!yes) return { line: '記低咗：唔整。' };
+  return { line: toCommander(store, `The founder said yes to your idea ${i.id} "${i.title}" (${i.why})${i.goalId ? `, for goal ${i.goalId}` : ''}. Build it inside this project, test that it works, then register it with add_feature.`, { words: `整：${i.title}` }) };
 }
 
 export function book(store, id) {

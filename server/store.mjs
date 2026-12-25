@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { keepCopy, load, tellDamaged } from './shared.mjs';
 
-const FILES = { memory: [], features: [], 'memory-archive': [], goals: [], tasks: [], messages: [], approvals: [], runs: [], debates: [], team: [], shelf: [], addons: [], duty: {}, progress: {}, skills: [], chats: {} };
+const FILES = { memory: [], features: [], 'memory-archive': [], goals: [], tasks: [], messages: [], approvals: [], runs: [], debates: [], team: [], shelf: [], addons: [], ideas: [], duty: {}, progress: {}, skills: [], chats: {} };
 
 export const MEMORY_KINDS = ['rule', 'never', 'decision', 'pref', 'fact', 'reference', 'problem', 'idea', 'todo', 'question'];
 

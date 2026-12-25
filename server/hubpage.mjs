@@ -18,6 +18,8 @@ button.b.mini{flex:none;padding:8px 12px;font-size:13px}.find{width:100%;font:in
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:5px}.bar b{display:block;height:100%;background:var(--acc)}.pct{font-size:20px;font-weight:600}.late{color:var(--bad);font-size:12px}
 .doing{display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-size:13px;color:var(--dim)}.doing i{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;margin-top:6px}.doing b{color:var(--ink);font-weight:500}
 .bub{max-width:86%;border-radius:14px;padding:9px 12px;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;width:fit-content}.bub.me{margin-left:auto;background:#3a2a17;color:var(--acc)}.bub.it{background:var(--card)}.bub.news{background:none;border:1px solid var(--line);font-size:13px;color:var(--dim)}.bub .proj{margin-top:2px}.pic{display:block;margin-top:6px;color:inherit}.pic img{display:block;height:240px;max-width:100%;object-fit:contain}.talking{padding-bottom:150px}.say{position:fixed;left:0;right:0;bottom:calc(38px + max(10px,env(safe-area-inset-bottom)));display:flex;gap:8px;max-width:560px;margin:0 auto;padding:8px 16px;background:var(--bg)}.say[hidden]{display:none}.say{flex-wrap:wrap}.say .rule{flex:1 0 100%;margin:0;align-items:center}.rule[hidden],#send[hidden]{display:none}.rule span{font-size:13px;color:var(--dim)}.rule button.b{padding:11px 8px}.say input{flex:1;min-width:0;font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:11px 12px}.say button{border:0;border-radius:12px;padding:0 18px;font-size:15px;font-weight:600;background:var(--acc);color:#14110f}.back{background:none;border:0;color:var(--acc);font-size:15px;padding:8px 0}.nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:0;background:#1a1613;border-top:1px solid var(--line);padding:8px 16px max(10px,env(safe-area-inset-bottom))}.nav button{flex:1;max-width:240px;background:none;border:0;color:var(--dim);font-size:13px;padding:6px}.nav button.on{color:var(--acc);font-weight:600}
+.md{overflow-wrap:anywhere;line-height:1.65}.md h1{font-size:21px}.md h2{font-size:18px;margin:22px 0 6px}.md h3,.md h4,.md h5,.md h6{font-size:16px;margin:18px 0 4px}.md p{margin:10px 0}.md ul,.md ol{padding-left:22px;margin:10px 0}.md li{margin:5px 0}.md a{color:var(--acc)}.md blockquote{margin:12px 0;padding:2px 14px;border-left:3px solid var(--acc);color:var(--dim)}.md code{display:inline;padding:1px 5px;max-height:none}.md pre{background:#0e0c0b;border-radius:10px;padding:10px;overflow:auto}.md pre code{padding:0;margin:0;white-space:pre;overflow-wrap:normal}.md hr{border:0;border-top:1px solid var(--line);margin:18px 0}.md-table{overflow-x:auto}.md table{border-collapse:collapse;font-size:14px}.md th,.md td{border:1px solid var(--line);padding:6px 9px;text-align:left}
+.row.link{cursor:pointer}.cat{display:flex;width:100%;gap:8px;background:none;border:0;border-top:1px solid var(--line);color:var(--ink);font:inherit;text-align:left;padding:12px 0}.cat:first-child{border-top:0}.cat .g{flex:1}a.b{flex:1;text-align:center;text-decoration:none;border-radius:12px;padding:13px 8px;font-size:15px;font-weight:600;color:#14110f;background:var(--ok)}
 </style></head><body><div class="date" id="date"></div><h1 id="head">載入緊…</h1><div class="live" id="live"></div><div class="err" id="lost" hidden></div><div id="main"></div><div class="nav"><button data-tab="today" class="on">今日</button><button data-tab="projects">項目</button><button data-tab="talk">對話</button></div><div class="say" id="say" hidden><div class="btns rule" id="rule" hidden></div><input id="words" placeholder="想我做乜？" autocomplete="off" enterkeyhint="send"><button id="send">傳</button></div><script>
 const T=new URLSearchParams(location.search).get('t')||'';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MOST=4000,TOO_LONG='太長（最多 4000 字），請分開講。';
@@ -30,7 +32,7 @@ const left=ms=>{const m=Math.round((ms-Date.now())/60000);return m<=0?'就嚟過
 const typing=()=>[...document.querySelectorAll('#main textarea')].some(e=>e===document.activeElement||e.value.trim())||!!document.activeElement?.dataset?.find;
 // turned: when an update put another card in the place of the one on screen. A tap right then was meant for the old one.
 let turned=0;
-function redraw(){if(busy||armed||typing()){stale=true;return}const was=topKey;draw();if(was&&topKey!==was)turned=Date.now()}
+function redraw(){if(busy||armed||typing()||lib.book){stale=true;return}const was=topKey;draw();if(was&&topKey!==was)turned=Date.now()}
 // The Mac cannot be reached (asleep, another network, War Room restarting): what is on screen is old, and nothing in it can
 // be pressed until it is back.
 function reach(ok){const l=document.getElementById('lost');document.body.classList.toggle('lost',!ok);l.hidden=ok;
@@ -68,7 +70,7 @@ const html=rule?'<span>邊度要跟？</span>'+(room?'<button class="b no" data-
 if(ruleHtml!==html)bar.innerHTML=ruleHtml=html}
 async function saveRule(b){const i=document.getElementById('words'),m=RULE.exec(i.value),to=box;if(!m||busy)return;busy=true;const off=x=>document.querySelectorAll('button[data-rule]').forEach(e=>{e.disabled=x});off(true);
 try{await post('/api/rule',{text:m[1],scope:b.dataset.rule,project:b.dataset.room});busy=false;if(box===to)i.value='';drafts['say:'+to]='';tab='talk';open=null;draw();load()}catch(x){busy=false;off(false);alert(x.message)}}
-function draw(){stale=false;shown={};if(editing!==open)editing=null;memPlace();const q=queue();topKey=((tab==='talk'?toAllow(q):q[0])||{}).k||'';document.getElementById('date').textContent=new Date(data.at).toLocaleDateString('zh-HK',{month:'long',day:'numeric',weekday:'short'})+' · 今日';setLive();
+function draw(){stale=false;shown={};if(editing!==open)editing=null;memPlace();libPlace();const q=queue();topKey=((tab==='talk'?toAllow(q):q[0])||{}).k||'';document.getElementById('date').textContent=new Date(data.at).toLocaleDateString('zh-HK',{month:'long',day:'numeric',weekday:'short'})+' · 今日';setLive();
 document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
 sayBox();
 document.getElementById('main').innerHTML=tab==='today'?today(q):tab==='talk'?talk(q):projects();
@@ -97,7 +99,7 @@ const ways=data.rooms.flatMap(r=>r.approvals.filter(a=>a.way).map(a=>'<div class
 if(ways.length)h+='<div class="q">💡 有做法想記低，得閒先睇</div>'+ways.join('');
 if(missed)h+='<details><summary>今個星期有 '+missed+' 個請求冇人睇就過期</summary><div class="card" style="margin-top:8px">'+data.rooms.flatMap(r=>r.missed.map(m=>'<div class="row"><div class="g">'+esc(m.title)+'<div class="proj">'+esc(m.who)+' · 仲要嘅話叫個 chat 再問</div></div></div>')).join('')+'</div></details>';
 return h}
-function projects(){const rooms=data.rooms,at=open!==null&&rooms.find(r=>r.name===open);if(at)return detail(at);open=null;
+function projects(){const rooms=data.rooms,at=open!==null&&rooms.find(r=>r.name===open);if(at)return lib.book?bookPage():detail(at);open=null;
 document.getElementById('head').textContent=rooms.length?rooms.length+' 個項目':'未有項目';
 return '<div class="q">關於我</div><div id="about">'+aboutMe()+'</div><div class="q">每個做到邊</div>'+(rooms.length?rooms.map(r=>{const g=r.project.goal,a=r.project.activity,n=asked(r).length+(r.waiting||[]).length;return '<div class="card link" data-open="'+esc(r.name)+'" style="margin-bottom:10px"><div class="row" style="border:0;padding:0"><div class="g"><b>'+esc(r.name)+'</b>'+aboutLine(r)+(g?'<div class="bar"><b style="width:'+Math.max(0,Math.min(100,g.pct))+'%"></b></div><div class="proj">'+g.total+' 項檢查完成 '+g.done+' 項</div>':'<div class="proj">未有目標</div>')+'<div class="proj">'+a.working+' 個做緊 · 今日 '+a.today+' 個郁過'+(n?' · '+n+' 件等你':'')+'</div></div>'+(g?'<span class="pct">'+g.pct+'%</span>':'')+'</div></div>'}).join(''):'<div class="card">呢部機未有 War Room。</div>')+memBox()}
 // What is remembered: in the project on screen, or (name '') what all projects share, with what the founder wrote about
@@ -128,6 +130,34 @@ if(how==='save'){const card=b.closest('.card'),text=card.querySelector('textarea
 try{await post('/api/profile',{text});busy=false;delete drafts.about;m.writing=false;if(m.view)m.view.about=text;draw();load()}catch(x){busy=false;b.disabled=false;card.querySelector('.err').textContent=x.message}return}
 try{await post('/api/memory',{dir:b.dataset.dir,id:b.dataset.id,status:how});m.err=''}catch(x){b.disabled=false;if(mem===m){m.err=x.message;memDraw()}return}
 if(mem===m)loadMem()}
+// The project's shelf and tools, the same for every project (library.mjs). Read when the project is opened, like the
+// memory. A document open for reading stays as it is: updates wait until it is closed (redraw).
+let lib={name:null};
+function libPlace(){const here=tab==='projects'&&data.rooms.some(r=>r.name===open)?open:null;if(lib.name===here)return;lib={name:here,view:null,err:'',cats:{},book:null,at:0};if(here)loadLib()}
+async function getJson(path){let r;try{r=await fetch(path+'&t='+encodeURIComponent(T))}catch{throw new Error('載入唔到。睇下部電話有冇網絡，同埋部 Mac 有冇開住。')}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'載入唔到。');return j}
+async function loadLib(){const l=lib;try{const v=await getJson('/api/library?project='+encodeURIComponent(l.name));l.view=v;l.err=''}catch(x){l.err=x.message}if(lib===l)libDraw()}
+function libDraw(){const e=document.getElementById('lib');if(e&&!armed)e.innerHTML=libBox()}
+function libBox(){const v=lib.view,err=lib.err?'<div class="err">'+esc(lib.err)+'</div>':'';if(!v||!v.shelf)return err;
+const cats=[...new Set(v.shelf.map(b=>b.category))],study=(v.study||[]).map(s=>'<div class="p">學習：讀咗 '+s.read+' / '+s.total+'</div><div class="bar"><b style="width:'+Math.round(s.read/Math.max(1,s.total)*100)+'%"></b></div>').join('');
+return err+(v.tools.length?'<div class="q">工具</div>'+v.tools.map(toolCard).join(''):'')
++(v.shelf.length?'<div class="q">儲物室 · '+v.shelf.length+'</div><div class="card">'+study+cats.map((c,i)=>{const list=v.shelf.filter(b=>b.category===c),on=!!lib.cats[c];return '<button class="cat" data-cat="'+i+'"><span class="g">'+(on?'▾ ':'▸ ')+esc(c)+'</span><span class="n">'+list.length+' 份</span></button>'+(on?list.map(b=>'<div class="row link" data-book="'+esc(b.id)+'" data-dir="'+esc(b.dir)+'"><div class="g">'+esc(b.title)+'</div>'+(b.read?'<span class="n">✓ 讀咗</span>':'<span class="n">›</span>')+'</div>').join(''):'')}).join('')+'</div>':'')}
+function toolCard(t){const b=(how,text,cls)=>'<button class="b'+(cls||'')+'" data-tool="'+how+'" data-name="'+esc(t.name)+'" data-dir="'+esc(t.dir)+'">'+text+'</button>';
+const open_=!t.url?'':!lib.view.here?'<div class="p">呢個工具要喺 Mac 度開。</div>':t.up?'<div class="btns"><a class="b" href="'+esc(t.url)+'" target="_blank" rel="noopener noreferrer">打開</a></div>':t.canStart?'<div class="btns">'+b('start','開動')+'</div>':'<div class="p">而家未開住。</div>';
+return '<div class="card" style="margin-bottom:10px"><b>'+esc(t.title)+'</b>'+(t.purpose?'<div class="p">'+esc(t.purpose)+'</div>':'')
++(t.active?(t.waiting.length?'<details><summary>有 '+t.waiting.length+' 樣等緊</summary>'+t.waiting.map(w=>'<div class="p">'+esc(w)+'</div>').join('')+'</details>':'')+(t.failed?'<div class="p late">查唔到有冇嘢等緊。</div>':'')+open_
+:'<div class="p">'+(t.off?'熄咗。':'未批准。批准咗先會用得。')+'</div><details><summary>佢會行乜</summary><code>'+esc([...t.runs,t.url].filter(Boolean).join('\n'))+'</code></details><div class="btns">'+b('on',t.off?'開返':'批准')+'</div>')
++(t.active?'<button class="all" data-tool="off" data-name="'+esc(t.name)+'" data-dir="'+esc(t.dir)+'">熄咗佢</button>':'')+'<div class="err"></div></div>'}
+// Approving takes a second tap, like every other yes. What was drawn is what is approved (mark).
+async function toolButton(b){const l=lib,how=b.dataset.tool,t=l.view.tools.find(x=>x.name===b.dataset.name&&x.dir===b.dataset.dir);if(!t||busy)return;
+if(how==='on'&&armed!==b){if(armed){armed.textContent=armed.dataset.l;armed.classList.remove('armed')}const label=b.textContent;armed=b;b.dataset.l=label;b.textContent='再撳一次先批准';b.classList.add('armed');setTimeout(()=>{if(armed===b){armed=null;b.textContent=label;b.classList.remove('armed')}},6000);return}
+armed=null;busy=true;b.disabled=true;if(how==='start')b.textContent='開緊…';
+try{await post('/api/tool',{dir:t.dir,name:t.name,how,mark:t.mark});busy=false;if(lib===l)loadLib()}catch(x){busy=false;b.disabled=false;if(how==='start')b.textContent='開動';b.closest('.card').querySelector('.err').textContent=x.message}}
+async function openBook(b){const l=lib;try{const v=await getJson('/api/book?dir='+encodeURIComponent(b.dataset.dir)+'&id='+encodeURIComponent(b.dataset.book));if(lib!==l)return;l.at=window.scrollY||0;l.book={...v,dir:b.dataset.dir};draw();window.scrollTo(0,0)}catch(x){if(lib===l){l.err=x.message;libDraw()}}}
+function closeBook(){const at=lib.at;lib.book=null;draw();window.scrollTo(0,at)}
+// v.html is made by the Mac from the file, with everything in it escaped (shelf.mjs).
+function bookPage(){const v=lib.book;document.getElementById('head').textContent=v.title;
+return '<button class="back" data-shut="1">‹ 儲物室</button><div class="proj">'+esc(v.category)+'</div><div class="md">'+v.html+'</div><div class="btns"><button class="b'+(v.read?' no':'')+'" data-read="1">'+(v.read?'✓ 讀咗，撳一下取消':'我讀完喇')+'</button></div><div class="err" id="bookerr"></div><button class="back" data-shut="1">‹ 儲物室</button>'}
+async function readButton(b){const l=lib,v=l.book;b.disabled=true;try{const j=await post('/api/book',{dir:v.dir,id:v.id,read:!v.read});v.read=j.read;if(lib===l){const y=window.scrollY||0;draw();window.scrollTo(0,y);loadLib()}}catch(x){b.disabled=false;document.getElementById('bookerr').textContent=x.message}}
 // What the project is, in one line. On its own view the founder can write it (editing: the project whose line is open).
 const guessed=c=>c.guess?' <span class="n">（估嘅）</span>':'';
 function aboutLine(r){const c=r.project.card;return c?'<div class="proj">'+esc(c.what)+guessed(c)+'</div>':''}
@@ -146,7 +176,7 @@ const rest=(P.late||[]).filter(m=>m.other),soon=P.soon||[],bad=P.failing||[],stu
 const inDays=n=>n<=0?'今日':n===1?'聽日':n+'日後';
 const alerts=soon.map(m=>'<div class="row">⏰ '+inDays(m.days)+'到期：'+esc(m.title)+'</div>').concat(stuck.map(w=>'<div class="row">🛑 卡住咗：'+esc(w.title||w.who)+'</div>'),bad.map(t=>'<div class="row">🔁 定時工作連續失敗：'+esc(t)+'</div>')).join('');
 return '<button class="back" data-back="1">‹ 項目</button>'+aboutCard(r)+(g?'<div class="card"><div class="row" style="border:0;padding:0"><div class="g">'+esc(g.title)+'<div class="bar"><b style="width:'+Math.max(0,Math.min(100,g.pct))+'%"></b></div><div class="proj">'+g.total+' 項檢查完成 '+g.done+' 項 · '+a.working+' 個 chat 做緊</div></div><span class="pct">'+g.pct+'%</span></div></div>':'<div class="card"><div class="p">未有目標。'+a.working+' 個 chat 做緊。</div></div>')
-+(alerts?'<div class="q">要留意</div><div class="card">'+alerts+'</div>':'')+ms('而家做緊',P.groups.working)+ms('落後',P.groups.late)+(rest.length?'<div class="q">其他目標落後 · '+rest.length+'</div><div class="card">'+rest.map(m=>'<div class="row" style="display:block">'+esc(m.title)+'<div class="proj">'+esc(m.due)+' 到期 · <span class="late">落後</span></div></div>').join('')+'</div>':'')+ms('之後',P.groups.next)+(P.other.length?'<div class="q">其他做緊嘅嘢 · '+P.other.length+'</div><div class="card">'+doingRows(P.other)+'</div>':'')+ms('已完成',P.groups.done)+memBox()}
++'<div id="lib">'+libBox()+'</div>'+(alerts?'<div class="q">要留意</div><div class="card">'+alerts+'</div>':'')+ms('而家做緊',P.groups.working)+ms('落後',P.groups.late)+(rest.length?'<div class="q">其他目標落後 · '+rest.length+'</div><div class="card">'+rest.map(m=>'<div class="row" style="display:block">'+esc(m.title)+'<div class="proj">'+esc(m.due)+' 到期 · <span class="late">落後</span></div></div>').join('')+'</div>':'')+ms('之後',P.groups.next)+(P.other.length?'<div class="q">其他做緊嘅嘢 · '+P.other.length+'</div><div class="card">'+doingRows(P.other)+'</div>':'')+ms('已完成',P.groups.done)+memBox()}
 // A question or a new goal. What is agreed to is what was drawn here (shown), also when something newer came in.
 function waitCard(x){const w=x.w,k=esc(x.k),goal=w.kind==='goal';shown[x.k]=w;
 const b=(how,text,cls)=>'<button class="b'+(cls||'')+'" data-w="'+k+'" data-do="'+how+'">'+text+'</button>';
@@ -178,12 +208,17 @@ document.addEventListener('click',async e=>{
 if(Date.now()-turned<700&&e.target.closest('.card.next button'))return;
 const rb=e.target.closest('button[data-rule]');if(rb){saveRule(rb);return}
 const mb=e.target.closest('button[data-mem]');if(mb){memButton(mb);return}
+if(e.target.closest('button[data-shut]')){closeBook();return}
+const rd=e.target.closest('button[data-read]');if(rd){readButton(rd);return}
+const tl=e.target.closest('button[data-tool]');if(tl){toolButton(tl);return}
+const ct=e.target.closest('button[data-cat]');if(ct){const c=[...new Set(lib.view.shelf.map(b=>b.category))][ct.dataset.cat];lib.cats[c]=!lib.cats[c];libDraw();return}
+const bk=e.target.closest('[data-book]');if(bk){openBook(bk);return}
 const cb=e.target.closest('button[data-card]');if(cb){cardButton(cb);return}
 const wb=e.target.closest('button[data-do]');if(wb){settle(wb);return}
 if(e.target.closest('button[data-ok]')){note=null;draw();return}
 const sb=e.target.closest('button[data-stop]');if(sb){stop(sb);return}
 const db=e.target.closest('button[data-rem]');if(db){dropReminder(db);return}
-const nav=e.target.closest('button[data-tab]');if(nav){tab=nav.dataset.tab;open=null;seen='';window.scrollTo(0,0);if(data)draw();return}
+const nav=e.target.closest('button[data-tab]');if(nav){tab=nav.dataset.tab;open=null;lib.book=null;seen='';window.scrollTo(0,0);if(data)draw();return}
 const op=e.target.closest('[data-open]');if(op){open=op.dataset.open;tab='projects';draw();window.scrollTo(0,0);return}
 if(e.target.closest('button[data-back]')){open=null;draw();return}
 const all=e.target.closest('button[data-all]');if(all){const t=ticks[all.dataset.all]||(ticks[all.dataset.all]={});document.querySelectorAll('input[data-k="'+CSS.escape(all.dataset.all)+'"]').forEach(c=>{c.checked=true;t[c.dataset.n]=true});return}

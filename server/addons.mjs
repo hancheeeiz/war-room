@@ -46,10 +46,10 @@ export function addonList(store, opts) {
   return store.read('addons').map((a) => ({ ...a, active: addonInForce(a), waitingNow: waitingFor(store, a, opts) }));
 }
 
-// `war-room up`: start each approved add-on that has a start command and is not answering yet.
-export async function startAddons(store) {
+// `war-room up`: start each approved add-on that has a start command and is not answering yet. only: just that one.
+export async function startAddons(store, { only } = {}) {
   const started = [];
-  for (const a of store.read('addons').filter((x) => x.start && addonInForce(x))) {
+  for (const a of store.read('addons').filter((x) => x.start && addonInForce(x) && (!only || x.name === only))) {
     if (a.url) {
       const up = await fetch(a.url, { signal: AbortSignal.timeout(800) }).then(() => true, () => false);
       if (up) continue;

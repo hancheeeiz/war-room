@@ -8,6 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { commanderBrain, recipes, runStatus, startWorker, wakeCommander, which } from './agents.mjs';
 import { teamCalls } from './chats.mjs';
+import { knownProjects } from './brain.mjs';
 import { now, userDir } from './store.mjs';
 import { STUCK_WAITS, blockedOnly, isReady, mayStartCli, toCheck } from './relay.mjs';
 import { searchCatalogue, suggest } from './skills.mjs';
@@ -277,6 +278,17 @@ function saveRegistry(list) {
   fs.writeFileSync(REG(), JSON.stringify(list, null, 2), { mode: 0o600 });
 }
 
+// The ports the projects' own pages use (a lesson page, a dev server): their add-ons and .claude/launch.json. A war-room
+// page on one of them would stand in front of that page.
+function ownPorts(dirs) {
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  const list = (x) => (Array.isArray(x) ? x : []);
+  return new Set(dirs.flatMap((dir) => [
+    ...list(read(path.join(dir, '.warroom', 'addons.json'))).map((a) => Number(String(a?.url).match(/:(\d+)/)?.[1])),
+    ...list(read(path.join(dir, '.claude', 'launch.json'))?.configurations).map((c) => Number(c?.port)),
+  ]).filter(Boolean));
+}
+
 // Each war room gets its own page port, kept stable so the founder's bookmarks keep working.
 export function register(dir) {
   const abs = path.resolve(dir);
@@ -285,8 +297,9 @@ export function register(dir) {
   const have = list.find((p) => p.dir === abs);
   if (have) return have;
   let port = 4818;
+  const own = ownPorts([abs, ...list.map((p) => p.dir), ...knownProjects().map((p) => p.dir)]);
   // 4819 is the phone page's own port.
-  while (port === 4819 || list.some((p) => p.port === port)) port += 1;
+  while (port === 4819 || own.has(port) || list.some((p) => p.port === port)) port += 1;
   const entry = { dir: abs, port, added: now() };
   saveRegistry([...list, entry]);
   return entry;

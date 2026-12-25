@@ -31,6 +31,7 @@ import { whenText } from './broke.mjs';
 import { endsGoal, tellsBreak } from './carryon.mjs';
 import { commanderReach } from './wake.mjs';
 import { projectView } from './projectview.mjs';
+import { book, library, readBook, tool } from './library.mjs';
 import { appChats } from './appchats.mjs';
 import { failingJobs } from './jobs.mjs';
 import { addReminder, comingReminders, endReminder, readAt, tellAt, whenOf } from './reminders.mjs';
@@ -662,6 +663,20 @@ function sendFile(res, id) {
   res.end(file.data);
 }
 
+// The folders of one project, the one its commander works in first (its shelf and tools: library.mjs).
+function placesOf(name) {
+  const mine = rooms().map((p) => ({ dir: p.dir, store: storeOf(p.dir) })).filter((p) => projectName(p.store) === name);
+  if (!mine.length) throw new Error('呢部機搵唔到呢個項目。');
+  const home = mine.length > 1 ? homeOf({ dirs: mine.map((p) => p.dir) }) : mine[0].dir;
+  return mine.sort((a, b) => (b.dir === home) - (a.dir === home));
+}
+const placeAt = (dir) => { const p = rooms().find((x) => x.dir === dir); if (!p) throw new Error('呢部機搵唔到呢個項目。'); return storeOf(p.dir); };
+// Whether the page is open on this Mac: a tool's page (localhost) opens only here.
+function onThisMac(req) {
+  const from = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  return from === '127.0.0.1' || from === '::1' || Object.values(os.networkInterfaces()).flat().some((n) => n?.address === from);
+}
+
 const everything = () => ({ at: new Date().toISOString(), rooms: overview(), talk: thread(), reminders: reminders() });
 
 // Pushes the overview to every open page the moment it changes (checked every 3 seconds, one check for all pages).
@@ -714,7 +729,14 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
       const project = url.searchParams.get('project') || '';
       try { return json(res, 200, { ...remembered({ project, q: url.searchParams.get('q') || '' }), ...(!project && { about: profile({ whole: true }) }) }); } catch (e) { return json(res, 400, { error: e.message }); }
     }
-    if (req.method === 'POST' && ['/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/stop', '/api/rule', '/api/card', '/api/memory', '/api/profile', '/api/reminder'].includes(url.pathname)) {
+    if (req.method === 'GET' && url.pathname === '/api/library') {
+      Promise.resolve().then(() => library(placesOf(url.searchParams.get('project') || ''))).then((l) => json(res, 200, { ...l, here: onThisMac(req) }), (e) => json(res, 400, { error: e.message }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/book') {
+      try { return json(res, 200, book(placeAt(url.searchParams.get('dir')), url.searchParams.get('id'))); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (req.method === 'POST' && ['/api/book', '/api/tool', '/api/decide', '/api/say', '/api/answer', '/api/goal', '/api/stop', '/api/rule', '/api/card', '/api/memory', '/api/profile', '/api/reminder'].includes(url.pathname)) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'JSON only.' });
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'Cross-site request refused.' });
       let body = '';
@@ -737,6 +759,8 @@ export function startHub({ port = HUB_PORT, token = phoneToken(), host = '0.0.0.
           if (url.pathname === '/api/memory') return json(res, 200, { ok: true, line: changeMemory(b) });
           if (url.pathname === '/api/profile') return json(res, 200, { ok: true, line: aboutMe(b) });
           if (url.pathname === '/api/reminder') return json(res, 200, { ok: true, line: dropReminder(b) });
+          if (url.pathname === '/api/book') return json(res, 200, { ok: true, ...readBook(placeAt(b.dir), b) });
+          if (url.pathname === '/api/tool') { tool(placeAt(b.dir), b).then((r) => json(res, 200, { ok: true, ...r }), (e) => json(res, 400, { error: e.message })); return; }
           const ap = decide(b); return json(res, 200, { ok: true, status: ap.status });
         } catch (e) { return json(res, 400, { error: e.message }); }
       });

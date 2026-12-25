@@ -1567,7 +1567,7 @@ export function markRead(store, { id, read = true }) {
 // ── Add-ons: features this war room grows for its founder ───────────
 TOOLS.push({
   name: 'add_feature',
-  description: 'Commander only: register a feature you built in this project for the founder (a lesson page, a tracker, a small tool), so it shows on the war-room page under "Your tools", starts with `war-room up`, and its waiting items reach your brief and the daily check. Give url (a local http://localhost page) and/or start (the command that starts it) and waiting (a command that prints one line per thing waiting for you or the founder, e.g. unanswered questions). It does nothing until the founder approves it on the page; changing a command or the url needs their approval again. remove=true takes it off (the project files stay).',
+  description: 'Commander only: register a feature you built in this project for the founder (a lesson page, a tracker, a small tool), so it shows in the War Room app, in this project, under 工具 (and on the project\'s own page), is started from there, and its waiting items reach your brief and the daily check. Give url (a local http://localhost page) and/or start (the command that starts it) and waiting (a command that prints one line per thing waiting for you or the founder, e.g. unanswered questions). It does nothing until the founder approves it on the page; changing a command or the url needs their approval again. remove=true takes it off (the project files stay).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1601,7 +1601,7 @@ TOOLS.push({
       if (changed) { delete next.sig; delete next.approvedAt; }
       if (i < 0) addons.push(next); else addons[i] = next;
       store.log({ agent: a.agent, event: old ? 'addon_updated' : 'addon_added', id: a.name, text: next.title });
-      return { addon: next, approved: addonInForce(next), next: addonInForce(next) ? 'Still approved: only the title or purpose changed.' : 'Tell the founder in one line: it is on the war-room page under "Your tools", waiting for their approval. Nothing runs until they approve it.' };
+      return { addon: next, approved: addonInForce(next), next: addonInForce(next) ? 'Still approved: only the title or purpose changed.' : 'Tell the founder in one line: it is in the War Room app: 項目 → this project → 工具, waiting for their approval. Nothing runs until they approve it.' };
     });
   },
 });
@@ -1609,7 +1609,7 @@ TOOLS.push({
 // ── The shelf: documents the founder rereads on the page ───────────
 TOOLS.push({
   name: 'shelve',
-  description: 'Commander only: put a Markdown file from this project on the founder\'s shelf, or take it off (remove=true), so the founder can reread it on the war-room page (Shelf tab). The shelf keeps a pointer, not a copy: the page always shows the file as it is now. Only .md files inside this project folder. Use it for learning notes, laws, decisions — anything too long for one memory sentence.',
+  description: 'Commander only: put a Markdown file from this project on the founder\'s shelf, or take it off (remove=true), so the founder can reread it in the War Room app (項目 → this project → 儲物室). The shelf keeps a pointer, not a copy: the page always shows the file as it is now. Only .md files inside this project folder. Use it for learning notes, laws, decisions — anything too long for one memory sentence.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1652,7 +1652,7 @@ TOOLS.push({
       const b = Object.assign(had || { id: nextId(shelf, 'b'), path: r.rel, added: now(), by: a.agent }, { title, category }, a.goalId ? { goalId: a.goalId } : {}, a.topic ? { topic: a.topic } : {});
       if (!had) shelf.push(b);
       store.log({ agent: a.agent, event: had ? 'shelf_updated' : 'shelved', id: b.id, text: title });
-      return { shelved: b, next: 'The founder can read it on the war-room page, Shelf tab.' };
+      return { shelved: b, next: 'The founder can read it in the War Room app: 項目 → this project → 儲物室.' };
     });
   },
 });

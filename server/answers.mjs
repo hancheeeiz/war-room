@@ -35,7 +35,7 @@ const toChat = (store, id, chat) => line(chatReach(store, id), { ...chat, broke:
 export const running = (store, name) => { const r = store.read('runs').filter((x) => x.name === name).pop(); return !!r && runStatus(r) === 'running'; };
 
 // To the commander: its chat when there is one, else one started in the background.
-function toCommander(store, text, { start = true, words } = {}) {
+export function toCommander(store, text, { start = true, words } = {}) {
   founderSays(store, text, { words });
   const cfg = store.config();
   const reach = commanderReach(store);

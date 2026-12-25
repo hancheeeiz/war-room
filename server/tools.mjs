@@ -3,6 +3,7 @@ import { CARD_MOST, FROM_FOUNDER, RULE_MOST, addBrainRule, brainBrief, brainRule
 import { TICKED, allMemory, bringBack, chatsOwn, covers, founderWord, giveWay, giveWayElsewhere, isRule, locate, newestFirst, notedBy, projectNames, ruleInForce, rulePayload, rulesInForce, search, setMemory, tidy, twins, wayFor, wayNote } from './memory.mjs';
 import { WAY_MOST, aboutAYes, approvedWay, roomForWay, wayAsk } from './ways.mjs';
 import path from 'node:path';
+import { IDEAS_MOST, addIdea, helpDue, looked } from './ideas.mjs';
 import { ADDON_NAME, LOCAL_URL, addonInForce, addonList } from './addons.mjs';
 import { createDebate, launchDebate, runStatus, startWorker, stoppedWorkers } from './agents.mjs';
 import { inboxCounts, oldOpenWork, outsideTeam, tidyInbox } from './engine.mjs';
@@ -566,6 +567,7 @@ export function brief(store, agent) {
       if (w.error) return [`- ${x.name} (${x.title}): its waiting check failed (${w.error}); fix it`];
       return [`- ${x.name} (${x.title}): ${w.items.length ? `${w.items.length} waiting` : 'nothing waiting'}`, ...w.items.slice(0, 5).map((l) => `  · ${l.slice(0, 160)}`)];
     }));
+    add([`## What would help the founder get there? (look once, now; you suggest, they choose)`, `For each goal below: first register what this project already has for the founder and War Room does not know (a lesson page, a tracker, a simulator) with add_feature. Then think of what they must learn, decide or keep up to reach it, from what memory says about them. Work that needs a skill: find_skills, in plain words of the trade, never a name or detail of this project. Something worth building for them: suggest_feature (${IDEAS_MOST} waiting at most, only what truly helps). Nothing needed: suggest_feature with the goalId and nothing: true. Do not ask the founder in chat.`], helpDue(store).map((g) => `- ${g.id} ${clip(g.title, 160)}`));
     const learning = active.map((g) => [g, learningDue(store, g)]).filter(([g, due]) => due.length && ['approved', 'active'].includes(g.status));
     add(['## Learning notes still to write (one short note each, then shelve it with goalId and topic)'], learning.map(([g, due]) => `- ${g.id}: ${due.join('; ')}`));
     if (team.length) add(['## Your team (route each piece of work to the right role; hire adds one)'], team.map((m) => `- ${m.name}: ${m.role}${m.does ? ` — ${m.does}` : ''} (${m.use || 'claude'}${m.model ? ` ${m.model}` : ''})`), { now: true });
@@ -1567,7 +1569,7 @@ export function markRead(store, { id, read = true }) {
 // ── Add-ons: features this war room grows for its founder ───────────
 TOOLS.push({
   name: 'add_feature',
-  description: 'Commander only: register a feature you built in this project for the founder (a lesson page, a tracker, a small tool), so it shows on the war-room page under "Your tools", starts with `war-room up`, and its waiting items reach your brief and the daily check. Give url (a local http://localhost page) and/or start (the command that starts it) and waiting (a command that prints one line per thing waiting for you or the founder, e.g. unanswered questions). It does nothing until the founder approves it on the page; changing a command or the url needs their approval again. remove=true takes it off (the project files stay).',
+  description: 'Commander only: register a feature you built in this project for the founder (a lesson page, a tracker, a small tool), so it shows in the War Room app, in this project, under 工具 (and on the project\'s own page), is started from there, and its waiting items reach your brief and the daily check. Give url (a local http://localhost page) and/or start (the command that starts it) and waiting (a command that prints one line per thing waiting for you or the founder, e.g. unanswered questions). It does nothing until the founder approves it on the page; changing a command or the url needs their approval again. remove=true takes it off (the project files stay).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1601,15 +1603,41 @@ TOOLS.push({
       if (changed) { delete next.sig; delete next.approvedAt; }
       if (i < 0) addons.push(next); else addons[i] = next;
       store.log({ agent: a.agent, event: old ? 'addon_updated' : 'addon_added', id: a.name, text: next.title });
-      return { addon: next, approved: addonInForce(next), next: addonInForce(next) ? 'Still approved: only the title or purpose changed.' : 'Tell the founder in one line: it is on the war-room page under "Your tools", waiting for their approval. Nothing runs until they approve it.' };
+      return { addon: next, approved: addonInForce(next), next: addonInForce(next) ? 'Still approved: only the title or purpose changed.' : 'Tell the founder in one line: it is in the War Room app: 項目 → this project → 工具, waiting for their approval. Nothing runs until they approve it.' };
     });
+  },
+});
+
+TOOLS.push({
+  name: 'suggest_feature',
+  description: 'Commander only: propose a feature you could build in this project to help the founder reach a goal (a lesson page with a quiz, a tracker, a simulator). The founder says yes or no in the War Room app, 項目 → this project → 建議; build nothing before their yes. nothing: true when a goal needs nothing now.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      agent: AGENT, goalId: str('The goal it helps with.'),
+      title: str('What it is, one short line in Traditional Chinese, at most 40 characters.'), why: str('What it does for the founder, one plain line in Traditional Chinese, at most 100 characters.'),
+      nothing: { type: 'boolean', description: 'This goal was looked at and needs no new feature now.' },
+    },
+    required: ['agent', 'goalId'],
+  },
+  run: (store, a) => {
+    needCommander(store, a.agent);
+    if (!store.read('goals').some((g) => g.id === a.goalId)) throw new Refused(`No goal ${a.goalId}.`);
+    if (a.nothing) { looked(store, a.goalId); return { noted: a.goalId }; }
+    if (!a.title?.trim() || !a.why?.trim()) throw new Refused('Give a title and why, or nothing: true.');
+    if (a.title.trim().length > 40 || a.why.trim().length > 100) throw new Refused('Too long: title at most 40 characters, why at most 100. The founder must get it in 5 seconds.');
+    if (agentSecret(`${a.title} ${a.why}`)) throw new Refused('This looks like a secret. Leave it out.');
+    const out = addIdea(store, a);
+    if (out.refused) throw new Refused(out.refused);
+    looked(store, a.goalId);
+    return { ...out, next: 'It waits in the app. Build nothing yet: their yes reaches you as a message.' };
   },
 });
 
 // ── The shelf: documents the founder rereads on the page ───────────
 TOOLS.push({
   name: 'shelve',
-  description: 'Commander only: put a Markdown file from this project on the founder\'s shelf, or take it off (remove=true), so the founder can reread it on the war-room page (Shelf tab). The shelf keeps a pointer, not a copy: the page always shows the file as it is now. Only .md files inside this project folder. Use it for learning notes, laws, decisions — anything too long for one memory sentence.',
+  description: 'Commander only: put a Markdown file from this project on the founder\'s shelf, or take it off (remove=true), so the founder can reread it in the War Room app (項目 → this project → 儲物室). The shelf keeps a pointer, not a copy: the page always shows the file as it is now. Only .md files inside this project folder. Use it for learning notes, laws, decisions — anything too long for one memory sentence.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1652,7 +1680,7 @@ TOOLS.push({
       const b = Object.assign(had || { id: nextId(shelf, 'b'), path: r.rel, added: now(), by: a.agent }, { title, category }, a.goalId ? { goalId: a.goalId } : {}, a.topic ? { topic: a.topic } : {});
       if (!had) shelf.push(b);
       store.log({ agent: a.agent, event: had ? 'shelf_updated' : 'shelved', id: b.id, text: title });
-      return { shelved: b, next: 'The founder can read it on the war-room page, Shelf tab.' };
+      return { shelved: b, next: 'The founder can read it in the War Room app: 項目 → this project → 儲物室.' };
     });
   },
 });
@@ -1697,12 +1725,13 @@ TOOLS.push(
 
 TOOLS.push({
   name: 'find_skills',
-  description: 'Find skills for a piece of work. Returns the installed skills that fit (any agent can read their SKILL.md), and, when online is true or nothing installed fits, searches the public skills catalogue and saves the most trusted results as suggestions on the founder\'s page. Installing needs the founder\'s approval there; never install a skill yourself.',
+  description: 'Find skills for a piece of work. Returns the installed skills that fit (any agent can read their SKILL.md), and, when online is true or nothing installed fits, searches the public skills catalogue and saves the most trusted results as suggestions on the founder\'s page. Installing needs the founder\'s approval there; never install a skill yourself. The query goes to a public website: plain words of the trade only, never a name, story or detail of this project.',
   inputSchema: { type: 'object', properties: { agent: AGENT, query: str('What the work is, in a few words, e.g. "make a short product video".'), online: { type: 'boolean', description: 'Search the catalogue even if an installed skill fits.' } }, required: ['agent', 'query'] },
   run: async (store, a) => {
     const fit = matchSkills(a.query, installedSkills(path.dirname(store.root), { fresh: true }), 5);
     const out = { installed: fit.map(({ name, description, file, strong }) => ({ name, sure: strong, description: description.slice(0, 200), file })) };
     if (fit.some((x) => x.strong) && !a.online) return { ...out, next: 'Use these: name them in create_task skills, or read the SKILL.md yourself.' };
+    if (store.config().skillSearch === false) return { ...out, online: 'Off for this project (skillSearch: false). Use what is installed.' };
     try {
       const results = await searchCatalogue(a.query);
       const added = suggest(store, { need: a.query, query: a.query, results });

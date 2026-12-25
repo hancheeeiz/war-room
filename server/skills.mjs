@@ -133,6 +133,11 @@ async function getJson(url, ms = 8000) {
   return r.json();
 }
 
+// War Room searches by itself only with plain words of the trade: a task's title can hold a name or a detail of a project
+// that must not leave this computer.
+const TRADE = new Set(`accessibility ads agent analytics android animation api app audio auth authentication aws azure backend billing blog brand browser calendar chart charts chat cli cloud cms code color component components copywriting css dashboard data database debug debugging deploy deployment design docker docs documentation domain email embedding excel expo figma firebase firestore flutter form forms frontend game git github graph graphql html icon icons illustration image images infrastructure ios javascript kotlin kubernetes landing layout learning lesson lessons localization login logo maps markdown marketing migration mobile monitoring music native newsletter nextjs node notifications onboarding payment payments pdf performance photo podcast postgres presentation pricing prototype push python quiz react redis refactor research responsive review rules rust screenshot screenshots script search security seo server simulation slides social spreadsheet sql store stripe subscription supabase svg swift swiftui tailwind telegram testing tests threejs translation tutorial typescript typography ui unity usability ux video voice vue web webhook website widget writing`.split(' '));
+export const tradeWords = (title) => words(title).filter((w) => TRADE.has(w)).join(' ');
+
 export async function searchCatalogue(query, { minStars = 500, limit = 3 } = {}) {
   const data = await getJson(`https://skills.sh/api/search?q=${encodeURIComponent(query)}`);
   const raw = (data.skills || []).filter((s) => SOURCE.test(s.source || '') && SKILL.test(s.skillId || s.name || ''));
